@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { takeGenieRun } from './limits.ts';
-import { cleanText, readCode, saveVersion, wishHistory } from './store.ts';
+import { cleanText, projectMemory, readCode, saveVersion, wishHistory } from './store.ts';
 import type { Game } from './store.ts';
 
 export type GenieEvent =
@@ -14,9 +14,9 @@ export type GenieEvent =
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   grantWish(o: {
-    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[];
+    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
-  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown> }>;
+  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
 };
 export type GenieLoader = () => Promise<GenieModule | null>;
 
@@ -91,6 +91,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
             code: await readCode(game.id, 'draft'),
             wish: text,
             history: await wishHistory(game.id),
+            memory: await projectMemory(game.id),
             signal: abort.signal,
             // 'done' and 'error' are the server's to send.
             onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error') emit(e); },
@@ -98,7 +99,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
           const result = await Promise.race([work, aborted]);
           abort.signal.throwIfAborted();
           const summary = cleanText(result.summary, 2000);
-          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary });
+          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) });
           await onSaved?.(version);
           emit({ type: 'done', version, summary, tweaks: result.tweaks });
         } catch (err) {

@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { applyEdit, tidySummary } from './code.ts';
+import { applyEdit, takeMemory, tidySummary } from './code.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
 import { GenieError } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
@@ -48,6 +48,11 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
   let tests = 0;
   let cutOffs = 0;
   let streamFailures = 0;
+
+  const granted = (text: string): WishResult => {
+    const noted = takeMemory(text);
+    return { code, summary: tidySummary(noted.text), ...(noted.remember.length && { remember: noted.remember }) };
+  };
 
   async function runTest() {
     if (++tests > MAX_TESTS) throw new Exhausted();
@@ -160,13 +165,13 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         continue;
       }
 
-      const text = pending.join(' ');
+      const text = pending.join('\n');
       if (code === o.code) throw new GenieError(text ? tidySummary(text) : 'The Genie did not change the game. Try wording the wish differently.');
-      if (passing === code) return { code, summary: tidySummary(text) };
+      if (passing === code) return granted(text);
 
       // The model finished without testing its final file.
       const result = await runTest();
-      if (result.ok) return { code, summary: tidySummary(text) };
+      if (result.ok) return granted(text);
       messages.push({ role: 'user', content: `The final game.js fails testing. Fix it, then test_game.\n${result.errors.join('\n')}` });
     }
     throw new Exhausted();

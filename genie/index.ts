@@ -63,11 +63,16 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
       ok = true;
       return { code: writeTweaks(o.code, plan.tweaks), summary: plan.summary!, tweaks: plan.tweaks };
     }
+    if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     warmBrowser(); // ready by the time the code is written
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     const build = (m?: string) => client
       ? run.time('model', () => runApiWish(input, { client, test: testGame, model: m }))
-      : runCliWish(input, { test: testGame, meter: run, model: m });
+      : runCliWish(input, {
+        test: testGame, meter: run, model: m,
+        // a second look costs time, so only for big builds, and only when asked for
+        review: !m && process.env.GENIE_REVIEW === '1',
+      });
     let result;
     try {
       result = await build(model);

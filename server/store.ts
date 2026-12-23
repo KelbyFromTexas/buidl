@@ -11,7 +11,7 @@ export type Game = {
 };
 export type Version = { n: number; note: string; at: number };
 export type Template = { name: string; title: string; blurb: string };
-type Stored = Version & { parent?: number; wish?: string; summary?: string };
+type Stored = Version & { parent?: number; wish?: string; summary?: string; remember?: string[] };
 
 export const MAX_CODE_BYTES = 512 * 1024;
 const MAX_VERSIONS = 500;
@@ -163,7 +163,7 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
   return readFile(codeFile(id, n), 'utf8');
 }
 
-export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string }): Promise<number> {
+export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }): Promise<number> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     if (typeof code !== 'string' || Buffer.byteLength(code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
@@ -198,6 +198,15 @@ export async function wishHistory(id: string, limit = 12): Promise<{ wish: strin
     if (v.wish !== undefined) out.unshift({ wish: v.wish, summary: v.summary ?? '' });
   }
   return out;
+}
+
+/** Lasting facts the genie noted along the way to the current draft, oldest first. */
+export async function projectMemory(id: string, limit = 30): Promise<string[]> {
+  const game = await mustGet(id);
+  const byN = new Map((await readVersions(id)).map((v) => [v.n, v]));
+  const out: string[] = [];
+  for (let v = byN.get(game.draft); v; v = byN.get(v.parent ?? 0)) out.unshift(...(v.remember ?? []));
+  return [...new Set(out)].slice(-limit);
 }
 
 export function setDraft(id: string, n: number): Promise<void> {

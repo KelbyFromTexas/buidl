@@ -57,3 +57,21 @@ test('edit blocks change only what they name', async () => {
   );
   assert.match(done.code, /const b = 3/);
 });
+
+test('the genie keeps notes, shows a plan, and fixes what the screenshot shows', async () => {
+  const plan = await planWish('a whole new game mode', field, async () => '{"route":"deep","plan":["Build the arena","Add rounds"]}');
+  assert.deepEqual(plan.steps, ['Build the arena', 'Add rounds']);
+  const inputs: string[] = [];
+  const replies = [
+    'Done.\nREMEMBER: the owner likes blue\n<<<<<<< SEARCH\nconst b = 2;\n=======\nconst b = 3;\n>>>>>>> REPLACE',
+    '<<<<<<< SEARCH\nconst b = 3;\n=======\nconst b = 4;\n>>>>>>> REPLACE',
+  ];
+  const done = await runCliWish(
+    { gameId: 'g', code: 'export default {};\nconst b = 2;\n', wish: 'w', history: [], memory: ['no <violence>'], onEvent: () => {} },
+    { ask: async (_s, input) => (inputs.push(input), replies.shift()!), test: async () => ({ ok: true, errors: [], screenshot: Buffer.from('x') }), review: true },
+  );
+  assert.match(inputs[0]!, /<project_memory>\n- no  violence>/);
+  assert.match(done.code, /const b = 4/);
+  assert.deepEqual(done.remember, ['the owner likes blue']);
+  assert.equal(done.summary, 'Done.');
+});

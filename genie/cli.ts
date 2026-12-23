@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_MODEL, effort } from './api.ts';
-import { applyBlocks, extractCode, tidySummary } from './code.ts';
+import { applyBlocks, extractCode, takeMemory, tidySummary } from './code.ts';
 import type { Meter, Usage } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
 import { GenieError } from './types.ts';
@@ -19,12 +19,12 @@ const MAX_OUTPUT = 5_000_000;
 
 /** One model call: system prompt and user input in, reply text out. */
 export type Ask = (system: string, input: string, signal?: AbortSignal, o?: AskOptions) => Promise<string>;
-export type AskOptions = { model?: string; usage?: (u: Usage) => void };
+export type AskOptions = { model?: string; usage?: (u: Usage) => void; image?: Buffer };
 
 export const SMALL_MODEL = () => process.env.GENIE_ROUTER_MODEL || 'claude-haiku-5-5';
 export const FAST_MODEL = () => process.env.GENIE_FAST_MODEL || 'claude-sonnet-5-6';
 
-export function cliArgs(systemFile: string, model = process.env.GENIE_MODEL || DEFAULT_MODEL): string[] {
+export function cliArgs(systemFile: string, model = process.env.GENIE_MODEL || DEFAULT_MODEL, image = false): string[] {
   return [
     '-p',
     '--tools', '',
@@ -34,7 +34,8 @@ export function cliArgs(systemFile: string, model = process.env.GENIE_MODEL || D
     '--safe-mode',
     '--no-session-persistence',
     '--system-prompt-file', systemFile,
-    '--output-format', 'json',
+    // a picture can only be sent as a stream of messages, and then the reply is a stream too
+    ...(image ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : ['--output-format', 'json']),
     '--model', model,
     '--effort', effort(),
   ];
@@ -63,7 +64,7 @@ export const askCli: Ask = async (system, input, signal, o = {}) => {
     await writeFile(systemFile, system);
     signal?.throwIfAborted();
     const out = await new Promise<string>((resolve, reject) => {
-      const child = spawn(process.env.GENIE_CLI_PATH || 'claude', cliArgs(systemFile, o.model), {
+      const child = spawn(process.env.GENIE_CLI_PATH || 'claude', cliArgs(systemFile, o.model, !!o.image), {
         cwd: dir, env: cliEnv(), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -87,10 +88,18 @@ export const askCli: Ask = async (system, input, signal, o = {}) => {
         else if (!stdout.trim()) reject(new GenieError(`The claude CLI failed (exit ${status}). ${stderr.trim().slice(-300)}`));
         else resolve(stdout);
       });
-      child.stdin.end(input.replaceAll('@', AT));
+      const text = input.replaceAll('@', AT);
+      child.stdin.end(o.image
+        ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [
+          { type: 'text', text },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: o.image.toString('base64') } },
+        ] } })}\n`
+        : text);
     });
-    const reply = parseCliOutput(out);
-    o.usage?.(cliUsage(out));
+    // in a stream the answer is the line of type "result"
+    const last = o.image ? out.split('\n').findLast((l) => l.includes('"type":"result"')) ?? out : out;
+    const reply = parseCliOutput(last);
+    o.usage?.(cliUsage(last));
     return reply.replaceAll(AT, '@');
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -118,7 +127,7 @@ export function parseCliOutput(out: string): string {
   return data.result;
 }
 
-export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; meter?: Meter; model?: string }): Promise<WishResult> {
+export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; meter?: Meter; model?: string; review?: boolean }): Promise<WishResult> {
   const ask = deps.ask ?? askCli;
   const meter = deps.meter;
   const timed = <T>(key: 'context' | 'model' | 'test', work: () => Promise<T>) => (meter ? meter.time(key, work) : work());
@@ -126,6 +135,23 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   const base = wishPrompt(o);
   let input = base;
   let file = o.code; // what edit blocks apply to
+
+  /** One look at the screenshot. A fix is kept only if it applies and still passes. */
+  async function review(done: WishResult, image: Buffer): Promise<WishResult | null> {
+    try {
+      const reply = await timed('model', () => ask(system,
+        `${wishPrompt({ ...o, code: done.code })}\n\nThis wish has been carried out and the game passes its test; the screenshot shows it running. If the wished change is visible and framed well, reply with just OK. Otherwise fix it with edit blocks.`,
+        o.signal, { model: deps.model, usage: meter?.use, image }));
+      if (!reply.includes('<<<<<<< SEARCH')) return null;
+      const fixed = applyBlocks(done.code, reply).code;
+      const again = await timed('test', () => deps.test(fixed, { signal: o.signal }));
+      o.onEvent({ type: 'test', ok: again.ok, errors: again.errors });
+      return again.ok ? { ...done, code: fixed } : null;
+    } catch {
+      o.signal?.throwIfAborted();
+      return null; // the version that passed stands
+    }
+  }
 
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     o.signal?.throwIfAborted();
@@ -160,7 +186,13 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
       const result = await timed('test', () => deps.test(tested, { signal: o.signal }));
       o.signal?.throwIfAborted();
       o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
-      if (result.ok) return { code, summary: tidySummary(text) };
+      if (result.ok) {
+        const noted = takeMemory(text);
+        const done = { code, summary: tidySummary(noted.text), ...(noted.remember.length && { remember: noted.remember }) };
+        if (!deps.review || !result.screenshot) return done;
+        o.onEvent({ type: 'status', text: 'Looking at what I made...' });
+        return (await review(done, result.screenshot)) ?? done;
+      }
       errors = result.errors;
     }
     file = code.slice(0, MAX_CODE_CHARS);

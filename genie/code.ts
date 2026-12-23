@@ -36,6 +36,13 @@ export function applyBlocks(code: string, reply: string): { code: string; text: 
   return { code: out, text: reply.replace(block, '').replace(/^```\w*[ \t]*$/gm, '').trim() };
 }
 
+/** Takes the `REMEMBER: ...` lines out of a reply. */
+export function takeMemory(text: string): { text: string; remember: string[] } {
+  const line = /^REMEMBER:[ \t]*(.+?)[ \t]*$/gm;
+  const remember = [...text.matchAll(line)].map((m) => m[1]!.slice(0, 200)).slice(0, 3);
+  return { text: text.replace(line, '').trim(), remember };
+}
+
 export function tidySummary(text: string): string {
   const s = text.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').trim();
   if (!s) return 'Your wish is granted.';

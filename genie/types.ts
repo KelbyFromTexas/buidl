@@ -12,12 +12,14 @@ export type WishInput = {
   code: string;
   wish: string;
   history: { wish: string; summary: string }[];
+  /** Lasting facts noted on earlier wishes. */
+  memory?: string[];
   onEvent: (e: GenieEvent) => void;
   signal?: AbortSignal;
 };
 
 /** `tweaks` is set when only settings changed: a running game can apply them without restarting. */
-export type WishResult = { code: string; summary: string; tweaks?: Record<string, unknown> };
+export type WishResult = { code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] };
 
 /** The game tester. Providers take it as a dependency so they can be tested without Chrome. */
 export type Tester = typeof testGame;

@@ -816,3 +816,12 @@ describe('identity', () => {
     assert.deepEqual((await api('/api/me/friends', { token: ann.token, body: { id: bob.user.id, remove: true } })).json.friends, []);
   });
 });
+
+test('memory follows the draft, so undo forgets it', async () => {
+  const g = await store.createGame({ ownerId: 'u', title: 'm', template: 'blank' });
+  await store.saveVersion(g.id, 'export default {}', 'a', { wish: 'a', summary: 'a', remember: ['likes blue'] });
+  await store.saveVersion(g.id, 'export default {}', 'b', { wish: 'b', summary: 'b', remember: ['no violence'] });
+  assert.deepEqual(await store.projectMemory(g.id), ['likes blue', 'no violence']);
+  await store.setDraft(g.id, 2);
+  assert.deepEqual(await store.projectMemory(g.id), ['likes blue']);
+});
