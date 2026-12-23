@@ -19,8 +19,11 @@ type Session = { key: CryptoKeyPair; address: string; to: string; mint: string; 
 type Link = { signer: Signer; address: string; network: Network };
 export type Answer = { ok: boolean; error?: string; signature?: string; state?: object };
 
-/** What the owner of a game does with its token, from the studio. A game cannot ask for these. */
-export type OwnAsk = { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
+/** What people do with a game's token on our own pages. A game cannot ask for these. */
+export type OwnAsk =
+  | { do: 'launch'; name: string; symbol: string }
+  | { do: 'trade'; side: 'buy' | 'sell'; amount: string; symbol: string; out?: string; atLeast?: string; fee?: string }
+  | { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
 
 type Desk = {
   signers: Signer[];
@@ -273,16 +276,39 @@ async function closed(game: string, order: string, again?: () => Promise<unknown
   throw new Error('No answer from the network yet. It will show up here once it is through.');
 }
 
-/** The owner's own steps, from the studio: makes a token, or fills the reward pot. Resolves with the token, or null for no. */
-export function ownTransaction(id: string, ask: OwnAsk, network: Network, from?: string): Promise<Prepared['token']> {
-  const game = `own:${id}`;
+/** Steps from our own pages: makes or launches a token, trades it, or fills the reward pot. Resolves with the token, or null for no. */
+export function ownTransaction(id: string, asked: OwnAsk, network: Network, from?: string): Promise<Prepared['token']> {
+  const game = `own:${id}`, ask = { ...asked };
   const turn = queue.then(async () => {
     try {
       desk.set({ open: { game, ask, only: network, step: 'choose', since: Date.now() } });
       if (!(await pressed())) return null;
       const link = desk.get().open?.link;
       if (!link) return null;
-      if (from && link.address !== from) throw new Error(`Use the treasury wallet for this, ${short(from)}`);
+      if (from && link.address !== from) throw new Error(`Use this wallet for it: ${short(from)}`);
+      if (ask.do === 'launch') {
+        const done = await approve(game, ask, link, async () => ({ prepared: await api.launch(id, { network: network.id, name: ask.name, symbol: ask.symbol, from: link.address }) }));
+        if (!done) return null;
+        for (let i = 0; i < 90; i++) {
+          if (i % 5 === 0) await api.sendLaunch(id, done.tx); // the same one: it can only ever count once
+          await wait(i < 10 ? 700 : 2000);
+          const seen = await api.launched(id).catch(() => null);
+          if (seen?.launch?.status === 'done') return done.prepared.token;
+          if (seen && !seen.launch) throw new Error('It did not go through. Nothing was launched.');
+        }
+        throw new Error('No answer from the network yet. It will show up here once it is through.');
+      }
+      if (ask.do === 'trade') {
+        const done = await approve(game, ask, link, async () => {
+          // made again for a slow reader, it still keeps what was promised the first time
+          const t = await api.trade(id, { from: link.address, side: ask.side, amount: ask.amount, atLeast: ask.atLeast });
+          if (!ask.atLeast) Object.assign(ask, { out: t.out, atLeast: t.atLeast, fee: t.fee });
+          return { prepared: t.prepared };
+        });
+        if (!done) return null;
+        await deliver(network.id, done.tx, done.prepared.lastValid);
+        return done.prepared.token;
+      }
       const want = ask.do === 'create' ? { ...ask, from: link.address } : { do: 'session', from: link.address, key: ask.to, amount: ask.amount, mint: ask.mint };
       const done = await approve(game, ask, link, async () => ({ prepared: await api.prepare(network.id, want) }));
       if (!done) return null;

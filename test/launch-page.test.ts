@@ -1,0 +1,102 @@
+// The whole way in a browser: the owner launches a token in the studio, a player buys it on the play page, the fees are shared out.
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import * as k from '@solana/kit';
+import { chromium, type Page } from 'playwright-core';
+import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { startServers } from '../server/app.ts';
+import { createChain } from '../server/chain.ts';
+import { createLauncher } from '../server/launch.ts';
+import { openLedger } from '../server/ledger.ts';
+import { fakeWallet } from './fake-wallet.ts';
+import { hasMeteora, hasValidator, startValidator } from './validator.ts';
+
+const root = path.resolve(import.meta.dirname, '..');
+const ready = hasValidator && hasMeteora && existsSync(path.join(root, 'web', 'dist', 'index.html'));
+test('a launch from the studio to a player and back', { skip: ready ? false : 'needs a test chain with Meteora and the built site' }, async () => {
+  await mkdir(path.join(root, 'data', 'scratch'), { recursive: true });
+  const tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'launch-page-'));
+  process.env.DATA_DIR = tmp;
+  delete process.env.TEMPLATES_DIR;
+  const [v, browser] = await Promise.all([startValidator(), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
+  const networks = [{ id: 'localnet', name: 'Test chain', url: v.url, test: true, sends: true }];
+  const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, chain: { networks } });
+  const errors: string[] = [];
+  const person = async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const raw = [...publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)];
+    const signer = await k.createKeyPairSignerFromBytes(new Uint8Array([...privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32), ...raw]));
+    const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+    page.setDefaultTimeout(20_000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(NO_POINTER_LOCK);
+    await page.addInitScript(fakeWallet, { jwk: privateKey.export({ format: 'jwk' }), address: signer.address as string, raw });
+    const enter = async () => {
+      await page.goto(s.appOrigin);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Test wallet' }).click();
+      await page.locator('a.who', { hasText: signer.address.slice(0, 4) }).waitFor();
+      return page.evaluate(() => JSON.parse(localStorage.getItem('genie.session')!).token as string);
+    };
+    return { address: signer.address as string, signer, page, enter, desk: page.getByRole('dialog', { name: 'Wallet' }) };
+  };
+  const shot = (page: Page, n: string) => (process.env.SHOTS ? page.screenshot({ path: path.join(process.env.SHOTS, `${n}.png`) }) : null);
+  try {
+    const [owner, ann] = await Promise.all([person(), person()]);
+    const books = openLedger({ file: ':memory:', testCredits: true });
+    const pad = createLauncher({ chain: createChain({ networks }), ledger: books, networks });
+    await Promise.all([owner.address, ann.address, await pad.claimer()].map((a) => v.fund(a, 5)));
+    const [token] = await Promise.all([owner.enter(), ann.enter(), v.token(ann.signer, ann.address, 5_000_000_000n, 6).then((quote) => pad.setUp('localnet', { quote, start: 5000, graduate: 69_000, send: true }))]);
+    books.close();
+    const post = async (p: string, body: object) => (await fetch(`${s.appOrigin}/api/${p}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json() as any;
+    const g = await post('games', { title: 'Lamp town' });
+    await post(`games/${g.id}/publish`, {});
+
+    const o = owner.page;
+    await o.goto(`${s.appOrigin}/g/${g.id}`);
+    await o.getByRole('button', { name: 'Token', exact: true }).click();
+    const f = o.locator('.token fieldset', { hasText: 'Launch a token for this game' });
+    await f.getByLabel('Name').fill('Lamp Coin');
+    await f.getByLabel('Symbol').fill('lamp');
+    await shot(o, 'l1');
+    await f.getByRole('button', { name: /^Launch it/ }).click();
+    await owner.desk.getByRole('button', { name: 'Test wallet' }).click();
+    await owner.desk.getByText('a billion of them').waitFor();
+    await shot(o, 'l2');
+    await owner.desk.getByRole('button', { name: 'Approve' }).click();
+    await o.getByText('LAMP, launched by this game').waitFor();
+
+    const a = ann.page;
+    await a.goto(`${s.appOrigin}/p/${g.id}`);
+    await a.getByRole('button', { name: 'Buy LAMP' }).click();
+    const t = a.getByRole('region', { name: 'Trade LAMP' });
+    await t.getByLabel('Pay, in USDC').fill('200');
+    await shot(a, 'l3');
+    await t.getByRole('button', { name: 'See the price' }).click();
+    await ann.desk.getByRole('button', { name: 'Test wallet' }).click();
+    await ann.desk.getByText('after a fee of 5 USDC').waitFor();
+    await shot(a, 'l4');
+    await ann.desk.getByRole('button', { name: 'Approve' }).click();
+    await t.getByText('You bought LAMP.').waitFor();
+
+    await o.reload();
+    await o.getByRole('button', { name: 'Token', exact: true }).click();
+    await o.locator('.sums', { hasText: 'Fees waiting$4' }).waitFor();
+    await o.getByRole('button', { name: 'Collect now' }).click();
+    await o.getByText('$4 collected and shared out.').waitFor();
+    await o.locator('.sums', { hasText: 'Paid to the genie$2' }).waitFor();
+    await shot(o, 'l5');
+    await o.getByRole('button', { name: 'Budget', exact: true }).click();
+    await o.getByText('Trading fees').waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await s.close();
+    await v.stop();
+    await rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});

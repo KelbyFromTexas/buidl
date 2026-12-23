@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Gate, type Item, type Reward, type TokenDesk, type TokenSettings } from './api.ts';
+import { LaunchPanel } from './Launch.tsx';
 import { ProveWallet } from './WalletDesk.tsx';
 import { desk, ownTransaction, short } from './wallet.ts';
 
@@ -62,6 +63,8 @@ export function Token({ gameId, published }: { gameId: string; published: boolea
     <div className="token">
       {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
       <h3>Token</h3>
+      <LaunchPanel gameId={gameId} wallets={mine} hasToken={!!s} onLaunched={() => void api.tokenDesk(gameId).then(show)} />
+      {!s && <p className="muted">Or use a token that exists already:</p>}
       <label>Network
         <select value={f.network} onChange={(e) => set({ network: e.target.value })}>
           {networks.map((n) => <option key={n.id} value={n.id}>{n.name}{n.test ? ' (play money)' : n.sends ? '' : ' (doors only, no payments)'}</option>)}

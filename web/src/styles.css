@@ -217,6 +217,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 
 .token { display: grid; gap: 12px; }
 .token h3 { margin: 10px 0 0; }
+.token progress { width: 100%; accent-color: var(--gold, #f3b54a); }
+.token .sums { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; }
+.token .sums dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.trade { padding: 12px 0; text-align: left; }
 .token p { margin: 0; }
 .token label { display: grid; gap: 4px; }
 .token fieldset { display: grid; gap: 10px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; }
