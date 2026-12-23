@@ -13,6 +13,8 @@ import { cleanText } from './store.ts';
 export type Purse = { spend(dollars: number): void; empty(): boolean; end(): void };
 /** How one collection of trading fees is divided, in millionths of a dollar. */
 export type Shares = { total: bigint; inference: bigint; rewards: bigint; creator: bigint; platform: bigint };
+/** Dollars on their way into a budget. */
+export type Deposit = { id: string; game: string; network: string; amount: number; hash: string; valid: string; sig: string | null; state: 'open' | 'sent' | 'done' | 'failed' | 'expired' };
 export type Kind = 'wish' | 'plan' | 'picture' | 'effect' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 
 const MILLION = 1_000_000;
@@ -34,6 +36,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
     CREATE INDEX IF NOT EXISTS jobs_open ON jobs(game, state);
     CREATE TABLE IF NOT EXISTS claims(sig TEXT PRIMARY KEY, game TEXT NOT NULL, network TEXT NOT NULL, total INTEGER NOT NULL CHECK(total>0), inference INTEGER NOT NULL, rewards INTEGER NOT NULL, creator INTEGER NOT NULL, platform INTEGER NOT NULL, credits INTEGER NOT NULL, valid TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, CHECK(inference+rewards+creator+platform=total));
     CREATE UNIQUE INDEX IF NOT EXISTS claims_one ON claims(game) WHERE state='sent';
+    CREATE TABLE IF NOT EXISTS deposits(id TEXT PRIMARY KEY, game TEXT NOT NULL, network TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0), hash TEXT NOT NULL UNIQUE, valid TEXT NOT NULL, sig TEXT UNIQUE, state TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS deposits_game ON deposits(game, state);
     CREATE TRIGGER IF NOT EXISTS lines_stay BEFORE UPDATE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never changed'); END;
     CREATE TRIGGER IF NOT EXISTS lines_keep BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never removed'); END;`);
   // what the work cost the site, next to what the game was charged
@@ -69,8 +73,11 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
 
   const lines = (game: string, limit: number) => (db.prepare(`SELECT * FROM (SELECT n, kind, amount, ref, note, at, SUM(amount) OVER (ORDER BY n) after FROM lines WHERE game=?) ORDER BY n DESC LIMIT ?`).all(game, limit) as { n: number; kind: string; amount: number; ref: string; note: string; at: number; after: number }[]);
 
+  const deposit = (id: string) => (db.prepare('SELECT * FROM deposits WHERE id=?').get(id) as Deposit | undefined) ?? null;
+
   return {
     markup,
+    testCredits: o.testCredits,
     /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost the site, when that is known; else the limit for one job is held. */
     hold(game: string, kind: Kind, note: string, price?: number): Purse | null {
       const id = newId();
@@ -102,6 +109,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
       const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };
       return {
         on: !!r.on_, test: true, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
+        coming: text(one("SELECT SUM(amount) n FROM deposits WHERE game=? AND state='sent'", game)),
         usualWish: usual.n === null ? null : text(Math.round(usual.n)),
         lines: lines(game, 100).map((l) => ({ n: l.n, kind: l.kind, amount: text(l.amount), note: l.note, at: l.at, after: text(l.after) })),
       };
@@ -141,6 +149,32 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
       const r = db.prepare("SELECT COUNT(*) times, COALESCE(SUM(total),0) total, COALESCE(SUM(inference),0) inference, COALESCE(SUM(rewards),0) rewards, COALESCE(SUM(creator),0) creator, COALESCE(SUM(platform),0) platform FROM claims WHERE game=? AND state='done'").get(game) as Record<string, number>;
       return { times: r.times!, total: text(r.total!), inference: text(r.inference!), rewards: text(r.rewards!), creator: text(r.creator!), platform: text(r.platform!) };
     },
+    deposit,
+    /** A payment that was built but not signed yet. A game has one of these at a time; asking again forgets the last. */
+    depositOpen(d: { id: string; game: string; network: string; amount: bigint; hash: string; valid: string }): void {
+      all(() => {
+        db.prepare("DELETE FROM deposits WHERE game=? AND state='open'").run(d.game);
+        db.prepare("INSERT INTO deposits VALUES(?,?,?,?,?,?,NULL,'open',?)").run(d.id, d.game, d.network, Number(d.amount), d.hash, d.valid, Date.now());
+      });
+    },
+    /** Signed and about to leave. Null when it is not the payment that was asked for. */
+    depositSent(game: string, id: string, hash: string, sig: string): Deposit | null {
+      return all(() => {
+        const d = deposit(id);
+        if (!d || d.game !== game || d.hash !== hash) return null;
+        if (d.state === 'open') db.prepare("UPDATE deposits SET state='sent', sig=? WHERE id=?").run(sig, id);
+        return deposit(id);
+      });
+    },
+    depositEnd(id: string, state: 'done' | 'failed' | 'expired'): void {
+      all(() => {
+        const d = deposit(id);
+        if (d?.state !== 'sent') return; // closed already: a payment counts once
+        db.prepare('UPDATE deposits SET state=? WHERE id=?').run(state, id);
+        if (state === 'done') line(d.game, 'deposit', d.amount, d.sig!, 'USDC added');
+      });
+    },
+    depositsSent: (game?: string) => (db.prepare(`SELECT id FROM deposits WHERE state='sent' ${game ? 'AND game=?' : ''}`).all(...(game ? [game] : [])) as { id: string }[]).map((d) => d.id),
     csv(game: string): string {
       // a cell that starts like a formula is made plain, as spreadsheets would run it
       const cell = (s: string) => `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;

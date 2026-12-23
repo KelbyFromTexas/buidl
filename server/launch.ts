@@ -345,6 +345,9 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     }
   }
 
-  return { claimer: async () => (await claimerKey()).address as string, setUp, prepare, send, view, trade, collect, collectAll };
+  /** What counts as the dollar on a network, if anything does. */
+  const dollar = async (id: string): Promise<string | null> => (await pads())[id]?.quote ?? USDC[id] ?? null;
+
+  return { dollar, claimer: async () => (await claimerKey()).address as string, setUp, prepare, send, view, trade, collect, collectAll };
 }
 export type Launcher = ReturnType<typeof createLauncher>;

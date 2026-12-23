@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import * as k from '@solana/kit';
 import { chromium, type Page } from 'playwright-core';
-import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
 import { createChain } from '../server/chain.ts';
 import { createLauncher } from '../server/launch.ts';

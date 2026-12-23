@@ -22,6 +22,7 @@ export type Answer = { ok: boolean; error?: string; signature?: string; state?: 
 /** What people do with a game's token on our own pages. A game cannot ask for these. */
 export type OwnAsk =
   | { do: 'launch'; name: string; symbol: string }
+  | { do: 'fund'; amount: string }
   | { do: 'trade'; side: 'buy' | 'sell'; amount: string; symbol: string; out?: string; atLeast?: string; fee?: string }
   | { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
 
@@ -295,6 +296,22 @@ export function ownTransaction(id: string, asked: OwnAsk, network: Network, from
           const seen = await api.launched(id).catch(() => null);
           if (seen?.launch?.status === 'done') return done.prepared.token;
           if (seen && !seen.launch) throw new Error('It did not go through. Nothing was launched.');
+        }
+        throw new Error('No answer from the network yet. It will show up here once it is through.');
+      }
+      if (ask.do === 'fund') {
+        let deposit = '';
+        const done = await approve(game, ask, link, async () => {
+          const d = await api.deposit(id, { network: network.id, from: link.address, amount: ask.amount });
+          deposit = d.id;
+          return { prepared: d.prepared };
+        });
+        if (!done) return null;
+        for (let i = 0; i < 90; i++) {
+          const { status } = await api.sendDeposit(id, deposit, done.tx).catch((e) => { if (i > 5) throw e; return { status: 'sent' }; }); // the same one: it can only ever count once
+          if (status === 'done') return done.prepared.token;
+          if (status === 'failed' || status === 'expired') throw new Error('It did not go through. Nothing was paid.');
+          await wait(i < 10 ? 700 : 2000);
         }
         throw new Error('No answer from the network yet. It will show up here once it is through.');
       }
