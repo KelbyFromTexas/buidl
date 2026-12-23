@@ -149,6 +149,9 @@ export async function plan(goal: string, signal?: AbortSignal): Promise<string[]
   }
 }
 
+/** A bot plays the game for a while. No model is used. */
+export const playtest = (code: string, signal?: AbortSignal) => testGame(code, { bot: 20, seed: Date.now() % 100000 + 1, signal });
+
 /** Keeps internal details (paths, request ids, account messages) out of what players see. */
 function friendly(err: unknown): Error {
   if (err instanceof GenieError) return err;

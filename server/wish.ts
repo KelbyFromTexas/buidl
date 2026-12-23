@@ -11,9 +11,12 @@ export type GenieEvent =
   | { type: 'test'; ok: boolean; errors: string[] }
   | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> } | { type: 'error'; message: string };
 
+export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number } };
+
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   plan?(goal: string, signal?: AbortSignal): Promise<string[]>;
+  playtest?(code: string, signal?: AbortSignal): Promise<Playtest & { screenshot?: Buffer }>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
@@ -39,6 +42,7 @@ export type WishOptions = {
 export function createWisher(load: GenieLoader, o: WishOptions) {
   const running = new Map<string, AbortController>(); // by game id
   const byIp = new Map<string, number>(); // runs in progress per address
+  const testing = new Set<string>(); // owners with a bot playing
 
   async function genie(): Promise<GenieModule | null> {
     const m = await load();
@@ -49,6 +53,23 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId),
     abortAll(): void { for (const c of running.values()) c.abort(); },
+
+    /** Free of model calls, so it works with the genie asleep; one bot per owner at a time. */
+    async playtest(user: User, gameId: string): Promise<Playtest & { screenshot?: string }> {
+      const module = await load();
+      if (!module?.playtest) throw new HttpError(503, 'Play-testing is not available on this server');
+      if (testing.has(user.id) || testing.size >= o.concurrency) throw new HttpError(429, 'A bot is already playing. Try again in a moment.');
+      testing.add(user.id);
+      try {
+        const r = await module.playtest(await readCode(gameId, 'draft'), AbortSignal.timeout(90_000));
+        return { ok: r.ok, errors: r.errors, stats: r.stats, screenshot: r.screenshot?.toString('base64') };
+      } catch (err) {
+        console.error('playtest:', err);
+        throw new HttpError(502, 'The bot could not play this game');
+      } finally {
+        testing.delete(user.id);
+      }
+    },
 
     /** A plan costs a model call, so it counts as a wish. */
     async plan(ip: string, user: User, text: string): Promise<string[]> {

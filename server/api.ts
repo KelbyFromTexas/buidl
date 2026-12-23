@@ -221,6 +221,10 @@ export function createApi(o: ApiOptions) {
         const text = wishText((await readBody(req)).text);
         return o.wisher.run(req, res, ip, user, game, text);
       }
+      if (is('POST', 'games/:/playtest')) {
+        const { user, game } = await owned(req, gid);
+        return sendJson(res, 200, await o.wisher.playtest(user, game.id));
+      }
       if (is('POST', 'games/:/plan')) {
         const { user } = await owned(req, gid);
         mayWish(user);

@@ -208,8 +208,13 @@ export async function boot({ appOrigin, gameUrl }) {
   const draw = () => {
     try {
       if (world.postEffects && wanted !== world.postEffects) compose((wanted = world.postEffects)).catch(report);
+      // count every pass of the game, and not the genie drawn after it
+      renderer.info.autoReset = false;
+      renderer.info.reset();
       if (composer) composer.render();
       else renderer.render(world.scene, world.camera);
+      status.calls = renderer.info.render.calls;
+      status.triangles = renderer.info.render.triangles;
       genie.render(renderer);
     } catch (e) { report(e); }
   };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Game, type Version } from '../api.ts';
+import { api, type Game, type Playtest, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
 import { forgetPlace, GameFrame, type FrameError } from '../GameFrame.tsx';
 import { errorWish } from '../protocol.ts';
@@ -16,7 +16,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | null;
+type Drawer = 'history' | 'board' | 'test' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -35,6 +35,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = usePlan(id);
   const [planning, setPlanning] = useState(false);
+  const [report, setReport] = useState<Playtest | 'playing' | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
 
@@ -107,6 +108,15 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     }
     setPlanning(false);
   };
+  const testIt = async () => {
+    setDrawer('test');
+    setReport('playing');
+    try {
+      setReport(await api.playtest(id));
+    } catch (e) {
+      setReport({ ok: false, errors: [e instanceof Error ? e.message : String(e)] });
+    }
+  };
   // Never sent directly: the text comes from game code, so the owner reads it in the composer first.
   const fix = () => {
     setText(errorWish(frameErrors));
@@ -160,6 +170,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <span className="spacer" />
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
+        <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
         <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
         <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
         <button className="primary" disabled={busy || run.running || game.live === game.draft} onClick={() => change(() => api.publish(id))}>
@@ -201,7 +212,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           )}
         {drawer && (
           <aside className="drawer">
-            {drawer === 'history' ? (
+            {drawer === 'test' ? (
+              <TestReport report={report} onFix={(errors) => { setText(errorWish(errors.map((message) => ({ message, stack: '' })))); setDrawer(null); input.current?.focus(); }} />
+            ) : drawer === 'history' ? (
             <ul className="history">
               {[...versions].reverse().map((v) => (
                 <li key={v.n} className={v.n === game.draft ? 'current' : ''}>
@@ -271,5 +284,24 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         </div>
       </form>
     </main>
+  );
+}
+
+function TestReport({ report, onFix }: { report: Playtest | 'playing' | null; onFix(errors: string[]): void }) {
+  if (!report || report === 'playing') return <p className="muted">A bot is playing your game for 20 seconds…</p>;
+  const { stats } = report;
+  return (
+    <div className="report">
+      <p><b>{report.ok ? 'Nothing broke' : 'The bot found problems'}</b></p>
+      {report.errors.map((e) => <p key={e} className="bad">{e.slice(0, 200)}</p>)}
+      {!report.ok && <button className="primary" onClick={() => onFix(report.errors.slice(0, 3))}>Ask the genie to fix</button>}
+      {stats && (
+        <p className="muted">
+          {stats.calls} draw calls, {stats.triangles.toLocaleString()} triangles, {stats.fps} frames a second in the test browser
+          {(stats.calls > 500 || stats.triangles > 500_000) && '. Heavy for a phone.'}
+        </p>
+      )}
+      {report.screenshot && <img src={`data:image/png;base64,${report.screenshot}`} alt="Where the bot ended up" />}
+    </div>
   );
 }

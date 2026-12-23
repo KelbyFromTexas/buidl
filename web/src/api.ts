@@ -39,6 +39,11 @@ export type Metrics = {
   }[];
 };
 
+export type Playtest = {
+  ok: boolean; errors: string[]; screenshot?: string;
+  stats?: { seconds: number; fps: number; calls: number; triangles: number };
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -85,6 +90,7 @@ export const api = {
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
   publish: (id: string) => post<Game>(`${g(id)}/publish`),
+  playtest: (id: string) => post<Playtest>(`${g(id)}/playtest`, {}),
   plan: (id: string, text: string) => post<{ steps: string[] }>(`${g(id)}/plan`, { text }),
   wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),
   pitch: (id: string, text: string) => post<Wish>(`${g(id)}/wishes`, { text }),

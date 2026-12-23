@@ -9,7 +9,9 @@ import type { Browser, Route } from 'playwright-core';
 import { frameCsp } from '../server/csp.ts';
 import { MAX_CODE_CHARS } from './prompt.ts';
 
-export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer };
+export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats };
+type Options = { signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -116,7 +118,7 @@ function bounded<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise
 }
 class TimedOut extends Error {}
 
-type Probe = { status: string; errors: string[]; frames: number } | null;
+type Probe = { status: string; errors: string[]; frames: number; calls: number; triangles: number } | null;
 // Runs in every document before anything else, so the game cannot have replaced what it captures.
 // It removes WebRTC (a second layer behind engine/early.js: UDP ignores the proxy and request interception),
 // caps what console calls send to this process, and installs the probe. The probe returns one primitive
@@ -134,7 +136,7 @@ const GUARD = `(() => {
   Object.defineProperty(window, '__probe', { configurable: false, writable: false, value: () => {
     const g = window.__genie;
     if (!g) return '';
-    let out = cut(g.status, 20) + '\\x01' + (+g.frames || 0);
+    let out = cut(g.status, 20) + '\\x01' + (+g.frames || 0) + '\\x01' + (+g.calls || 0) + '\\x01' + (+g.triangles || 0);
     const list = g.errors;
     const n = list ? +list.length || 0 : 0;
     for (let i = 0; i < n && i < 20; i++) {
@@ -148,15 +150,15 @@ const GUARD = `(() => {
 
 function parseProbe(raw: unknown): Probe {
   if (typeof raw !== 'string' || !raw) return null;
-  const [status = '', frames, ...errors] = raw.split('\x01');
-  return { status, frames: Number(frames) || 0, errors: errors.slice(0, 20) };
+  const [status = '', frames, calls, triangles, ...errors] = raw.split('\x01');
+  return { status, frames: Number(frames) || 0, calls: Number(calls) || 0, triangles: Number(triangles) || 0, errors: errors.slice(0, 20) };
 }
 
 /**
  * ok:false means the game is at fault. Failures of the tester itself (no Chrome, no engine) throw instead,
  * so that nobody tries to "fix" a good game.
  */
-export async function testGame(code: string, opts: { signal?: AbortSignal; timeoutMs?: number; quick?: boolean } = {}): Promise<TestResult> {
+export async function testGame(code: string, opts: Options = {}): Promise<TestResult> {
   if (code.length > MAX_CODE_CHARS) return { ok: false, errors: [`game.js is over the ${MAX_CODE_CHARS} character limit`] };
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
   await acquire();
@@ -213,7 +215,7 @@ async function takeBrowser(): Promise<Browser> {
   return browser?.isConnected() ? browser : launch();
 }
 
-async function run(browser: Browser, code: string, frameHtml: string, opts: { signal?: AbortSignal; timeoutMs?: number; quick?: boolean }): Promise<TestResult> {
+async function run(browser: Browser, code: string, frameHtml: string, opts: Options): Promise<TestResult> {
   const errors = new Set<string>();
   const note = (text: string) => {
     if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
@@ -285,9 +287,50 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: { si
     await look();
   };
 
+  // A player with no plan: holds keys, jumps, presses the action keys and drags the camera about.
+  let stats: Stats | undefined;
+  const wander = async (seconds: number) => {
+    let n = opts.seed ?? 1;
+    const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
+    const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]!;
+    await page.mouse.click(400, 225);
+    await look();
+    const first = (probe as Probe)?.frames ?? 0;
+    const from = Date.now();
+    while (Date.now() - from < seconds * 1000) {
+      const move = pick(['KeyW', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+      await page.keyboard.down(move);
+      await page.keyboard.press(pick(['Space', 'KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'Digit1']), { delay: 40 });
+      if (rand() < 0.3) {
+        await page.mouse.move(100 + rand() * 600, 80 + rand() * 300);
+        await page.mouse.down();
+        await page.mouse.move(100 + rand() * 600, 80 + rand() * 300, { steps: 4 });
+        await page.mouse.up();
+      }
+      await sleep(200 + rand() * 600);
+      await page.keyboard.up(move);
+      await look();
+      if ((probe as Probe)?.status !== 'running') break;
+    }
+    const took = (Date.now() - from) / 1000;
+    const end = probe as Probe;
+    if (end) stats = { seconds: Math.round(took), fps: Math.round((end.frames - first) / took), calls: end.calls, triangles: end.triangles };
+  };
+  const boot = async () => {
+    await page.goto(`${GAME}/frame?g=testgame00&v=draft&test=1`, { waitUntil: 'commit', timeout: BOOT_MS });
+    const bootBy = Date.now() + BOOT_MS;
+    while (Date.now() < bootBy) {
+      await look();
+      const state = probe as Probe;
+      if (state && (state.status === 'error' || (state.status === 'running' && state.frames > 0))) return;
+      await sleep(100);
+    }
+  };
+  const bot = opts.bot ? async () => { await boot(); if ((probe as Probe)?.status === 'running') await wander(opts.bot!); } : null;
+
   let froze = false;
   try {
-    await bounded(play(), opts.timeoutMs ?? TIMEOUT_MS, opts.signal);
+    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000, opts.signal);
   } catch (err) {
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
@@ -310,5 +353,5 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: { si
     else if (state.status !== 'running') note(`The game did not reach the running state (status: ${state.status}).`);
     else if (state.frames < MIN_FRAMES) note(`The game drew only ${state.frames} frames in several seconds: it is far too slow.`);
   }
-  return { ok: errors.size === 0, errors: [...errors], screenshot };
+  return { ok: errors.size === 0, errors: [...errors], screenshot, stats };
 }

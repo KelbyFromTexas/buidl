@@ -140,3 +140,5 @@ ul { list-style: none; margin: 0; padding: 0; }
 .steps li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .steps li.now { white-space: normal; display: list-item; }
 .steps ol { font-size: 14px; }
+
+.report img { width: 100%; border-radius: 8px; }
