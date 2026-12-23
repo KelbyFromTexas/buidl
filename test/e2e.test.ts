@@ -24,6 +24,7 @@ const skip = !built ? 'web app not built (npm run build)' : !browser ? 'Google C
 // Adds a line of HUD text to the game, so a granted wish and an undo are both visible on screen.
 const fakeGenie: GenieModule = {
   genieMode: () => 'api',
+  async playtest() { return {ok:true,errors:[],stats:{seconds:1,fps:60,calls:4,triangles:20}}; },
   async grantWish({ code, wish, onEvent }) {
     onEvent({ type: 'status', text: 'The stand-in genie is thinking' });
     onEvent({ type: 'say', text: 'As you wish <img src=x onerror="window.pwned=1">' });
@@ -79,7 +80,8 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   async function running(page: Page): Promise<Frame> {
     let last: unknown = null;
     for (let i = 0; i < 200; i++) {
-      const frame = page.frames().find((f) => f.url().includes('/frame?'));
+      const active = await page.locator('iframe[data-game-frame="active"], .frame iframe:not([data-game-frame])').first().elementHandle({timeout:500}).catch(()=>null);
+      const frame = await active?.contentFrame();
       const state = await frame?.evaluate(() => {
         const g = (globalThis as any).__genie;
         return g && { status: g.status, errors: g.errors, frames: g.frames };
@@ -105,6 +107,16 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     await page.getByLabel('Your name').fill(name);
     await page.getByRole('button', { name: 'Play as guest' }).click();
   };
+  const publish = async (page:Page,version:number) => {
+    await page.getByRole('button',{name:'Test it',exact:true}).click();
+    await page.getByRole('button',{name:`Run v${version}`,exact:true}).click();
+    await page.getByRole('heading',{name:`Passed · v${version}`,exact:true}).waitFor();
+    await page.getByRole('button',{name:'Return to game',exact:true}).click();
+    await page.getByRole('button',{name:'Publish',exact:true}).click();
+    await page.getByLabel('I reviewed this exact playable revision.').check();
+    await page.getByRole('button',{name:`Publish v${version}`,exact:true}).click();
+    await page.getByRole('button',{name:'Published',exact:true}).waitFor();
+  };
 
   let owner: Page;
   let friend: Page;
@@ -126,7 +138,7 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   });
 
   test('two players on the published link see each other and one shared boss health', async () => {
-    await owner.getByRole('button', { name: 'Publish', exact: true }).click();
+    await publish(owner,1);
     link = await owner.getByLabel('Link for friends').inputValue();
     const a = await open(900, 600);
     await a.goto(link);
@@ -157,13 +169,17 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   test('wish, undo and publish in the studio', async () => {
     await owner.getByRole('textbox', { name: 'Your wish' }).fill('a tower');
     await owner.getByRole('button', { name: 'Wish', exact: true }).click();
-    await owner.getByText('done: a tower').waitFor();
+    await owner.getByRole('button',{name:'Review changes',exact:true}).click();
+    await owner.getByRole('button',{name:'Apply candidate',exact:true}).click();
+    await owner.getByText('done: a tower',{exact:true}).first().waitFor();
     assert.equal(await owner.evaluate(() => !!((globalThis as any).pwned || document.querySelector('.said img'))), false);
     await until(owner, 'wish visible in the game', async () => (await (await running(owner)).getByText('GRANTED a tower').count()) === 1);
 
     await owner.getByRole('button', { name: 'History' }).click();
-    await owner.getByRole('button', { name: 'Restore' }).last().click();
-    await owner.locator('.history li.current').getByText('v1').waitFor();
+    await owner.getByRole('button', { name: 'Restore as new' }).last().click();
+    await owner.locator('.history li.current').getByText(/^v3 ·/).waitFor();
+    assert.equal(await store.readCode(id,3),await store.readCode(id,1));
+    await owner.getByRole('button',{name:'Return to game',exact:true}).click();
     await until(owner, 'undo visible in the game', async () => {
       const frame = await running(owner);
       return (await bossPercent(frame)) === 100 && (await frame.getByText('GRANTED a tower').count()) === 0;
@@ -179,13 +195,12 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     await friend.getByRole('button', { name: /^Vote/ }).click();
     await friend.locator('.vote[aria-pressed=true]').waitFor();
 
-    await owner.getByRole('button', { name: 'Wish board' }).click();
+    await owner.getByLabel('Project tools').selectOption('board');
     await owner.getByRole('button', { name: 'Grant' }).click();
-    await owner.getByText('done: make it snow').waitFor();
-    await owner.getByRole('button', { name: 'Wish board' }).click();
+    await owner.getByText('done: make it snow',{exact:true}).first().waitFor();
     await owner.locator('.board li.granted').waitFor();
-    await owner.getByRole('button', { name: 'Publish', exact: true }).click();
-    await owner.getByRole('button', { name: 'Published' }).waitFor();
+    await owner.getByRole('button',{name:'Return to game',exact:true}).click();
+    await publish(owner,4);
 
     await friend.reload();
     await until(friend, 'granted wish is live', async () => (await (await running(friend)).getByText('GRANTED make it snow').count()) === 1);
@@ -209,7 +224,8 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     const sent: string[] = [];
     page.on('request', (r) => { if (r.url().endsWith('/wish')) sent.push(r.url()); });
     await page.getByRole('button', { name: 'Fix this' }).click();
-    const text = await page.getByRole('textbox', { name: 'Your wish' }).inputValue();
+    const text = await page.getByRole('button',{name:'Diagnostic ×',exact:true}).getAttribute('title') ?? '';
+    assert.match(await page.getByRole('textbox', { name: 'Your wish' }).inputValue(),/Fix the attached runtime error/);
     assert.match(text, /<error_output>\n.*kaboom C:\/secret\.txt[\s\S]*<\/error_output>$/);
     assert.ok(!text.includes('?k='), 'the draft key stays out of the wish');
     await page.waitForTimeout(500);
