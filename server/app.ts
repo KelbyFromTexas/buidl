@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createApi } from './api.ts';
 import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
+import { gameData, closeGameData } from './game-data.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
 import { liveFromEnv } from './live.ts';
@@ -61,6 +62,8 @@ function listen(server: Server, port: number, host: string): Promise<number> {
 export async function startServers(o: ServerOptions = {}) {
   const env = process.env;
   const live = o.live === undefined ? liveFromEnv(env) : o.live;
+  const storage = dataDir();
+  gameData(storage); // migrate old boards and shop books before accepting requests
   const host = o.host ?? (env.HOST || '127.0.0.1');
   const appServer = createServer();
   const gameServer = createServer();
@@ -171,6 +174,7 @@ export async function startServers(o: ServerOptions = {}) {
       appServer.closeAllConnections();
       gameServer.closeAllConnections();
       await Promise.all(closed);
+      closeGameData(storage);
       setTimeout(() => ledger.close(), 0); // after the last runs have closed their accounts
     },
   };

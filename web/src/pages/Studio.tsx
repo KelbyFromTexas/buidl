@@ -6,15 +6,16 @@ import { Builders, HereNow, LiveFrame } from '../Builders.tsx';
 import { useTeam } from '../team.ts';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
+import { Cubes, type CubeState } from '../Cubes.tsx';
 import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
-import { idle, runs, runWish } from '../runs.ts';
+import { consumeLive, idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
-import { Lamp, Notice, ShareLink } from '../ui.tsx';
+import { Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 import { justDeleted } from './Home.tsx';
 
@@ -54,25 +55,25 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [link] = useState<EditLink>(() => ({ onScene() {}, onLayout() {}, onUndo() {} }));
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
+  const builds = !!team;
+  const request = useRef(0);
 
   const restart = () => {
     setFrameErrors([]);
     setReload((r) => r + 1);
   };
   const refresh = useCallback(async () => {
+    const seq = ++request.current;
     try {
       const g = await api.game(id);
       const t = auth.get().user ? await api.team(id) : null;
+      if (seq !== request.current) return;
       setError('');
       setTeam(t);
       setGame(g);
-      document.title = `${g.title} · Genie studio`;
-      if (t) {
-        const { key } = await api.draftKey(id);
-        setDraftKey((old) => old || key); // changing it would reload the game
-        setVersions(await api.versions(id));
-      }
+      document.title = `${g.title} · BUIDL Studio`;
     } catch (e) {
+      if (seq !== request.current) return;
       if (e instanceof ApiError && e.status === 404) setGame(null); // deleted, or not a builder any more
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -80,12 +81,47 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const t = useTeam(id, team, game?.draft, run.finished, refresh);
   const locked = run.running || t.busy; // the genie may be working for somebody else
   const saved = () => { t.saved(); void refresh(); };
+  /** The editor already shows version `n`. Anything newer comes as news, so it never restarts the game under it. */
+  const arranged = (n: number, mine: boolean) => { if (mine) t.saved(); setGame((g) => g && { ...g, draft: n }); };
   const [picked, setPicked] = useState('');
   useEffect(() => { t.at(drawer === 'edit' ? 'world' : drawer === 'code' ? 'code' : 'play', picked); }, [drawer, picked, t.at, t.up]);
 
   useEffect(() => {
     if (!restoring) void refresh();
+    return () => { request.current++; };
   }, [refresh, restoring, user?.id]);
+
+  // A draft key is valid across edits. Renew just before expiry because changing it restarts the frame.
+  useEffect(() => {
+    if (!builds) return;
+    let gone = false;
+    let timer = 0;
+    const renew = async () => {
+      try {
+        const { key } = await api.draftKey(id);
+        if (gone) return;
+        setDraftKey(key);
+        const expiry = Number(key.split('.')[0]) * 1000;
+        const delay = Number.isFinite(expiry) ? Math.max(30_000, expiry - Date.now() - 60_000) : 3_600_000;
+        timer = window.setTimeout(renew, delay);
+      } catch (e) {
+        if (gone) return;
+        setError(e instanceof Error ? e.message : String(e));
+        timer = window.setTimeout(renew, 30_000);
+      }
+    };
+    void renew();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [id, builds]);
+  useEffect(() => {
+    if (!builds || drawer !== 'history') return;
+    let gone = false;
+    api.versions(id).then(
+      (list) => { if (!gone) setVersions(list); },
+      (e) => { if (!gone) setError(e.message); },
+    );
+    return () => { gone = true; };
+  }, [id, builds, drawer, game?.draft]);
 
   // Reload the game when a run changes the draft (only for runs that finish while this page is open).
   const seen = useRef(run.finished);
@@ -98,7 +134,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   useEffect(() => {
     if (!game) return;
     // a settings-only version is applied to the running game instead (the `tweaks` prop below)
-    if (draft.current !== undefined && draft.current !== game.draft && run.live?.version !== game.draft) restart();
+    if (run.live?.version === game.draft) consumeLive(id, run.live);
+    else if (draft.current !== undefined && draft.current !== game.draft) restart();
     draft.current = game.draft;
   }, [game]);
 
@@ -194,6 +231,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     : last
       ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
       : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+  // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
+  const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
   return (
     <main className="studio">
@@ -202,19 +241,25 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {players > 0 && <span className="muted">{players} here</span>}
         <HereNow here={t.here} onOpen={() => setDrawer('builders')} />
         <span className="spacer" />
+        <div className="tools" role="group" aria-label="Build">
         <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
         <button aria-pressed={drawer === 'assets'} onClick={() => toggle('assets')}>Library</button>
         <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
+        </div>
+        <div className="tools" role="group" aria-label="Project">
         <button aria-pressed={drawer === 'builders'} onClick={() => toggle('builders')}>Builders</button>
         {owner && <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>}
         {owner && <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>}
         {owner && <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>}
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
+        </div>
+        <div className="tools" role="group" aria-label="Playback">
         <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
         <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
         <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
+        </div>
         {/* the version on screen, which may not be the newest: nobody publishes what they have not seen */}
         {owner && <button className="primary" disabled={busy || locked || game.live === game.draft} onClick={() => change(() => api.publish(id, game.draft))}>
           {game.live === game.draft ? 'Published' : 'Publish'}
@@ -236,7 +281,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       <LiveFrame gameOrigin={config.gameOrigin} t={t} />
       <div className="stage">
         {draftKey && <GameFrame
-          key={reload}
+          key={`${reload}:${draftKey}`}
           gameOrigin={config.gameOrigin}
           gameId={id}
           version="draft"
@@ -265,7 +310,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (
-              <Editor key={`${reload}${locked}`} gameId={id} draft={game.draft} link={link} locked={locked} news={t.news} others={t.here} onSelect={setPicked} onSaved={saved} place={place} onPlaced={() => setPlace(null)} />
+              <Editor key={`${reload}${locked}`} gameId={id} draft={game.draft} link={link} locked={locked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
             ) : drawer === 'assets' ? (
               <Assets gameId={id} gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'code' ? (
@@ -340,7 +385,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         )}
         {plan && <Steps plan={plan} running={run.running} failed={last?.kind === 'error'} onBuild={(step) => wish(step)} onChange={setPlan} />}
         <div className="line">
-          <Lamp size={30} />
+          <Cubes size={40} state={cubes} label={`Genie: ${cubes}`} />
           <textarea
             ref={input}
             value={text}

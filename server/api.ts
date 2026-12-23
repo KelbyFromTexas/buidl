@@ -85,6 +85,15 @@ function wishText(raw: unknown): string {
   return text;
 }
 
+/** A game's code without its arrangement, to tell a moved tree from new code. */
+function bare(code: string): string {
+  try {
+    return writeLayout(code, {}).trimEnd();
+  } catch {
+    return code; // a layout line the editor cannot read counts as code
+  }
+}
+
 export function createApi(o: ApiOptions) {
   /** Prices as a game pays them. */
   const offers = o.maker.offers.map((x) => ({ ...x, price: x.price * o.ledger.markup, fromPicture: x.fromPicture * o.ledger.markup }));
@@ -145,7 +154,7 @@ export function createApi(o: ApiOptions) {
         const old = await store.readCode(id, base);
         layout = mergeLayouts(readLayout(old), layout, readLayout(code));
         if (!layout) throw new HttpError(409, 'Together with what others added, that is more than one game can hold');
-        sameCode = writeLayout(old, {}) === writeLayout(code, {});
+        sameCode = bare(old) === bare(code);
       }
       const done = (version: number) => ({ version, tweaks: readTweaks(code), layout, sameCode });
       if (base !== draft && sameLayout(layout, readLayout(code))) return done(draft);
@@ -410,7 +419,7 @@ export function createApi(o: ApiOptions) {
         const [old, code, versions] = await Promise.all([store.readCode(game.id, from), store.readCode(game.id, game.draft), store.listVersions(game.id)]);
         return sendJson(res, 200, {
           ...news, by: versions.find((v) => v.n === game.draft)?.by ?? builders.ownerName(game.id), layout: readLayout(code), tweaks: readTweaks(code),
-          sameCode: writeLayout(old, {}) === writeLayout(code, {}),
+          sameCode: bare(old) === bare(code),
         });
       }
       throw new HttpError(404, 'Not found');

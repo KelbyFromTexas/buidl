@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_MODEL, effort } from './api.ts';
+import { estimate } from './budget.ts';
 import { applyBlocks, extractCode, takeMemory, tidySummary } from './code.ts';
 import type { Meter, Usage } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
@@ -98,9 +99,16 @@ export const askCli: Ask = async (system, input, signal, o = {}) => {
     });
     // in a stream the answer is the line of type "result"
     const last = o.image ? out.split('\n').findLast((l) => l.includes('"type":"result"')) ?? out : out;
-    const reply = parseCliOutput(last);
-    o.usage?.(cliUsage(last));
-    return reply.replaceAll(AT, '@');
+    // A truncated reply or refusal can still have billable usage.
+    try {
+      return parseCliOutput(last).replaceAll(AT, '@');
+    } finally {
+      if (o.usage) {
+        let used: Usage | undefined;
+        try { used = cliUsage(last); } catch { /* parseCliOutput reports invalid JSON */ }
+        if (used) o.usage(used);
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -130,20 +138,24 @@ export function parseCliOutput(out: string): string {
 export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; meter?: Meter; model?: string; review?: boolean }): Promise<WishResult> {
   const ask = deps.ask ?? askCli;
   const meter = deps.meter;
-  const timed = <T>(key: 'context' | 'model' | 'test', work: () => Promise<T>) => (meter ? meter.time(key, work) : work());
+  const timed = <T>(key: 'context' | 'test', work: () => Promise<T>) => (meter ? meter.time(key, work) : work());
   const system = await timed('context', () => systemPrompt('claude-cli'));
   const base = wishPrompt(o);
   let input = base;
   let file = o.code; // what edit blocks apply to
 
   const modelName = deps.model || process.env.GENIE_MODEL || DEFAULT_MODEL;
+  const request = (text: string, image?: Buffer) => {
+    const call = () => ask(system, text, o.signal, { model: deps.model, usage: (u) => meter?.use(u, modelName), image });
+    return meter ? meter.time('model', call, estimate(modelName, Buffer.byteLength(system) + Buffer.byteLength(text) + (image?.length ?? 0), 64_000)) : call();
+  };
 
   /** One look at the screenshot. A fix is kept only if it applies and still passes. */
   async function review(done: WishResult, image: Buffer): Promise<WishResult | null> {
     try {
-      const reply = await timed('model', () => ask(system,
+      const reply = await request(
         `${wishPrompt({ ...o, code: done.code })}\n\nThis wish has been carried out and the game passes its test; the screenshot shows it running. If the wished change is visible and framed well, reply with just OK. Otherwise fix it with edit blocks.`,
-        o.signal, { model: deps.model, usage: (u) => meter?.use(u, modelName), image }));
+        image);
       if (!reply.includes('<<<<<<< SEARCH')) return null;
       const fixed = applyBlocks(done.code, reply).code;
       const again = await timed('test', () => deps.test(fixed, { signal: o.signal }));
@@ -158,7 +170,7 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     o.signal?.throwIfAborted();
     o.onEvent({ type: 'status', text: attempt === 1 ? 'The Genie is writing...' : 'The Genie is fixing its spell...' });
-    const reply = await timed('model', () => ask(system, input, o.signal, { model: deps.model, usage: (u) => meter?.use(u, modelName) }));
+    const reply = await request(input);
     o.signal?.throwIfAborted();
     let { code, text } = extractCode(reply);
     if (code === null && reply.includes('<<<<<<< SEARCH')) {

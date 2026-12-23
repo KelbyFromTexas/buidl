@@ -94,7 +94,7 @@ export function WalletDesk() {
               {p?.token && ask.do !== 'create' && ask.do !== 'launch' && <><dt>Token</dt><dd title={p.token.mint}><code>{short(p.token.mint)}</code></dd></>}
               <dt>From</dt><dd title={link?.address}><code>{short(link?.address ?? '')}</code></dd>
               <dt>Network</dt><dd>{link?.network.name}{link?.network.test ? ' (play money)' : <strong> (real money)</strong>}</dd>
-              {p && <><dt>Fee</dt><dd>{p?.sponsored ? 'paid by Genie' : `about ${p?.fee} SOL${ask.do === 'trade' ? ', plus about 0.002 SOL the first time you hold it' : p?.opensAccount ? ', plus about 0.002 SOL to open the receiver’s token account' : ''}${ask.do === 'create' || ask.do === 'launch' ? ', plus about 0.02 SOL the network keeps for a new token' : ''}`}</dd></>}
+              {p && <><dt>Fee</dt><dd>{p?.sponsored ? 'paid by BUIDL' : `about ${p?.fee} SOL${ask.do === 'trade' ? ', plus about 0.002 SOL the first time you hold it' : p?.opensAccount ? ', plus about 0.002 SOL to open the receiver’s token account' : ''}${ask.do === 'create' || ask.do === 'launch' ? ', plus about 0.02 SOL the network keeps for a new token' : ''}`}</dd></>}
             </dl>
             {(ask.do === 'send' || ask.do === 'session' || ask.do === 'burn') && ask.note && <p className="muted">The game says: “{ask.note}”</p>}
             {step === 'waiting' && <p role="status">Sent. Waiting for the network…</p>}

@@ -19,7 +19,7 @@ export function Tools() {
   const [error, setError] = useState('');
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
   const load = useCallback(() => api.keys().then(setKeys, fail), []);
-  useEffect(() => { document.title = 'Outside tools · Genie'; }, []);
+  useEffect(() => { document.title = 'Outside tools · BUIDL'; }, []);
   useEffect(() => { if (user && !restoring) void load(); else setKeys([]); }, [user?.id, restoring, load]);
 
   const make = async () => {

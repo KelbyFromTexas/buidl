@@ -13,8 +13,10 @@ const DOING: Record<string, string> = { nothing: 'nothing (the genie can use it)
 const SAVE_AFTER = 3000;
 
 /** The visual editor's panel. The game frame does the editing; this keeps the undo list and saves. */
-export function Editor({ gameId, draft, link, locked, onSaved, place, onPlaced, news, others, onSelect }: {
-  gameId: string; draft: number; link: EditLink; locked: boolean; onSaved(): void;
+export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, onPlaced, news, others, onSelect }: {
+  gameId: string; draft: number; link: EditLink; locked: boolean; onSaved(version: number, mine: boolean): void;
+  /** The code changed too, so the game has to start again. */
+  onReload(): void;
   /** A version somebody else saved, and what the others have selected. */
   news: News | null; others: { name: string; on: string }[]; onSelect(key: string): void;
   /** Something from the library to add as soon as the editor is ready. */
@@ -48,7 +50,8 @@ export function Editor({ gameId, draft, link, locked, onSaved, place, onPlaced, 
         adopt(sent, layout, version);
         if (sameCode) applyLive(gameId, version, tweaks); // the running game already shows this version
         setState(n.dirty ? 'unsaved' : 'saved');
-        onSaved();
+        if (sameCode) onSaved(version, true);
+        else onReload();
       },
       (e) => {
         n.dirty = true;
@@ -131,7 +134,7 @@ export function Editor({ gameId, draft, link, locked, onSaved, place, onPlaced, 
     if (!ready || !n || !news?.sameCode || !news.layout || n.saving) return; // a save in progress brings it along
     if (news.draft !== n.base) adopt(n.synced, news.layout, news.draft);
     applyLive(gameId, news.draft, news.tweaks ?? {});
-    onSaved();
+    onSaved(news.draft, false);
   }, [ready, news]);
   const picked = scene?.selected?.key ?? '';
   useEffect(() => { onSelect(picked); return () => onSelect(''); }, [picked]);

@@ -1,16 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ProveWallet } from './WalletDesk.tsx';
+import { Cubes } from './Cubes.tsx';
 import { auth, cancelSignIn, guestSignIn, randomName, startPrivyLogin } from './auth.ts';
-
-export function Lamp({ size = 28 }: { size?: number }) {
-  return (
-    <svg className="lamp" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
-      <path d="M6 27h22c4 0 7-3 13-7 0 6-5 13-13 15l1 5H15l1-5c-6-1-10-4-10-8z" fill="var(--brass)" />
-      <path d="M17 26c0-3 3-5 6-5s6 2 6 5z" fill="var(--brass)" />
-      <path className="wisp" d="M39 17c-5-3 3-6-1-11 7 3 7 9 1 11z" fill="var(--smoke)" />
-    </svg>
-  );
-}
 
 export function SignInDialog({ privy }: { privy: boolean }) {
   const { privyError } = auth.use();
@@ -31,8 +22,8 @@ export function SignInDialog({ privy }: { privy: boolean }) {
   return (
     <div className="veil" onKeyDown={(e) => e.key === 'Escape' && cancelSignIn()}>
       <form className="dialog" onSubmit={submit} role="dialog" aria-modal="true" aria-label="Sign in">
-        <Lamp size={44} />
-        <h2>Who is wishing?</h2>
+        <Cubes size={56} />
+        <h2>Who is building?</h2>
         <label>
           Your name
           <input autoFocus value={name} maxLength={24} onChange={(e) => setName(e.target.value)} />

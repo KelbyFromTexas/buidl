@@ -535,11 +535,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
 
   // ---- thing replication (host -> everyone, only what changed, in chunks) ----
-  function entryOf(id) {
+  function entryOf(id, skipUnchanged = false) {
     const thing = world.things.get(id);
     const state = thing ? thing.state : net.pending.get(id);
     if (!state) return null;
     const json = JSON.stringify(state, round);
+    if (skipUnchanged && json === thing?.sent) return null;
     const text = `[${JSON.stringify(id)},${json}]`;
     const size = bytes(text) + 1;
     if (size > MAX_THING) {
@@ -551,6 +552,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   function sendThings() {
     const t = clock();
     if (t - net.thingsAt < THINGS_EVERY || !roomToSend()) return;
+    // Rate-limit the scan itself, even when nothing changed and no packet goes out.
+    net.thingsAt = t;
     const chunk = [];
     let used = 0;
     const add = (e) => {
@@ -560,11 +563,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       return true;
     };
     let to;
-    let dirtyFirst = false;
-    for (const thing of world.things.values()) if (thing.sent === null) { dirtyFirst = true; break; }
     // a newcomer's snapshot takes every other turn, so the others keep moving meanwhile
     const joiner = net.joiners.entries().next().value;
-    if (joiner && !(net.snapshotTurn === false && dirtyFirst)) {
+    if (joiner && net.snapshotTurn !== false) {
       const [id, left] = joiner;
       while (left.length) {
         const e = entryOf(left[left.length - 1]);
@@ -584,10 +585,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       const start = net.cursor;
       for (let n = 0; n < ids.length; n++) {
         const i = (start + n) % ids.length;
-        const e = entryOf(ids[i]);
+        const e = entryOf(ids[i], net.refresh <= 0);
         if (!e) continue;
         const changed = e.json !== e.thing.sent;
-        if (!changed && net.refresh <= 0) continue;
         if (!add(e)) { net.cursor = i; break; } // the rest go first next time
         if (!changed) {
           net.refresh--;
@@ -597,7 +597,6 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       }
     }
     if (!chunk.length) return;
-    net.thingsAt = t;
     const msg = { t: 'event', name: '#things', data: JSON.parse(`[${chunk.join(',')}]`) };
     if (to !== undefined) msg.to = to;
     transmit(msg);
@@ -619,6 +618,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const t = clock();
     flushEvents();
     if (t - net.stateAt >= STATE_EVERY && roomToSend()) {
+      net.stateAt = t;
       const r = (v) => Math.round(v * 100) / 100;
       const s = { p: [r(me.pos.x), r(me.pos.y), r(me.pos.z)], y: r(me.yaw), d: me.data };
       if (me.emote) s.e = me.emote;
@@ -628,15 +628,16 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (me.inside) s.i = me.inside;
       const json = JSON.stringify(s);
       if (json !== net.stateSent || t - net.stateBeat >= 1) {
-        net.stateAt = net.stateBeat = t;
+        net.stateBeat = t;
         net.stateSent = json;
         transmit({ t: 'state', s });
       }
     }
     if (world.isHost && t - net.sharedAt >= SHARED_EVERY && roomToSend()) {
+      net.sharedAt = t;
       const json = JSON.stringify(world.shared);
       if (json !== net.sharedSent || t - net.sharedBeat >= 2) {
-        net.sharedAt = net.sharedBeat = t;
+        net.sharedBeat = t;
         net.sharedSent = json;
         transmit({ t: 'shared', s: world.shared });
       }
@@ -701,7 +702,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     /** Remembered for this player in this game, up to 16 KB of plain data. */
     set(value) {
       const text = JSON.stringify(value ?? null);
-      if (text.length > 16000) throw new Error('world.save.set: a save is at most 16 KB');
+      if (bytes(text) > 16 * 1024) throw new Error('world.save.set: a save is at most 16 KB');
       saved = JSON.parse(text);
       onSave?.(cloneData(saved));
     },
@@ -716,7 +717,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.keep = (value) => {
     if (!world.isHost) return;
     const text = JSON.stringify(value ?? null);
-    if (text.length > 6000) throw new Error('world.keep: a kept world is at most 6 KB');
+    if (bytes(text) > 6 * 1024) throw new Error('world.keep: a kept world is at most 6 KB');
     world.kept = JSON.parse(text);
     keepNext = { s: world.kept };
   };
@@ -759,6 +760,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         world.spectating = msg.watching === true;
         world.kept = msg.kept ?? null;
         dropAvatar(me.id);
+        trail.clear();
         me.id = String(msg.id);
         for (const id of [...world.players.keys()]) removePlayer(id);
         // one bad player must not stop the host, the shared state and everyone else from arriving
@@ -1106,6 +1108,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function removePlayer(id) {
     world.players.delete(id);
+    trail.delete(id);
     dropAvatar(id);
   }
   function animateAvatar(player, dt, visible) {

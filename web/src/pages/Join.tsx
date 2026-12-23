@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { navigate } from '../router.tsx';
-import { Lamp, Notice } from '../ui.tsx';
+import { Cubes } from '../Cubes.tsx';
+import { Notice } from '../ui.tsx';
 
 /** The invite sits behind the #, so it is never sent to a server or another site by the browser itself. */
 export function Join({ id }: { id: string }) {
@@ -24,7 +25,7 @@ export function Join({ id }: { id: string }) {
   };
   return (
     <main className="center">
-      <Lamp size={64} />
+      <Cubes size={64} />
       <h1>Build this game together</h1>
       <p>You are invited to edit its world and code. The other builders will see your name.</p>
       {error && <Notice bad>{error}</Notice>}

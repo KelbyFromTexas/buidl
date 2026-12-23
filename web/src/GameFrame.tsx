@@ -52,7 +52,7 @@ export function GameFrame(props: Props) {
   const { gameOrigin, gameId, version, draftKey } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
-  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'save-error'>('loading');
   const [online, setOnline] = useState(true);
   const [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -90,9 +90,16 @@ export function GameFrame(props: Props) {
     const kept = keeper(gameId, latest.current.player.id);
     let badgeTimer = 0;
     const init = async () => {
-      const { avatar, save } = await kept.load();
-      const { player } = latest.current;
-      if (!closed) post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save, at: places.get(gameId) });
+      try {
+        const { avatar, save } = await kept.load();
+        if (closed) return;
+        const { player } = latest.current;
+        heard = performance.now();
+        setPhase('running');
+        post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save, at: version === 'draft' ? places.get(gameId) : undefined });
+      } catch {
+        if (!closed) setPhase('save-error');
+      }
     };
 
     const connect = () => {
@@ -139,9 +146,8 @@ export function GameFrame(props: Props) {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       const message = parseFrameMessage(event.data);
       if (!message) return;
-      if (message.type === 'ready' || heard) heard = performance.now();
+      if (heard) heard = performance.now();
       if (message.type === 'ready') {
-        setPhase('running');
         void init();
         if (latest.current.paused) post({ type: 'pause', paused: true });
         if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
@@ -242,9 +248,9 @@ export function GameFrame(props: Props) {
         />
       )}
       {phase === 'loading' && <div className="frame-note">Summoning the world…</div>}
-      {(phase === 'stuck' || phase === 'left' || phase === 'frozen') && (
+      {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'save-error') && (
         <div className="frame-note solid">
-          <p>{phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
+          <p>{phase === 'save-error' ? 'Could not load your saved progress. Your save is unchanged.' : phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
           <button onClick={() => setAttempt((a) => a + 1)}>Try again</button>
         </div>
       )}

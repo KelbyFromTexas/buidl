@@ -100,7 +100,8 @@ test('a finished wish is reused once per other game, and only for identical inpu
   process.env.DATA_DIR = await mkdtemp(path.join(tmpdir(), 'cache-'));
   const o = { gameId: 'a', code: field, wish: 'A boss!', history: [], onEvent: () => {} };
   const key = await cacheKey(o);
-  assert.equal(await cacheKey({ ...o, gameId: 'b', wish: ' a boss ' }), key);
+  assert.equal(await cacheKey({ ...o, gameId: 'b' }), key);
+  assert.notEqual(await cacheKey({ ...o, gameId: 'b', wish: ' a boss ' }), key);
   assert.notEqual(await cacheKey({ ...o, code: `${field} ` }), key);
   await remember(key, 'a', { code: 'x', summary: 's' });
   assert.equal(await recall(key, 'a'), null, 'asking again means trying again');
