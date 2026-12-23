@@ -8,6 +8,7 @@ import type { RawData, WebSocket } from 'ws';
 import { isId } from './files.ts';
 import { parseVersion } from './frame.ts';
 import { clientIp } from './limits.ts';
+import { hostingOf } from './hosting.ts';
 import { cleanAvatar, loadWorld, storeWorld } from './players.ts';
 import { cleanText, getGame, resolveVersion } from './store.ts';
 
@@ -29,7 +30,9 @@ type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<st
 /** Where a room's kept world lives, and what was there when this player arrived. */
 type World = { game: string; key: string; kept: unknown };
 type Session = { base: string; key: string; id: string; expires: number };
-type Want = { resume: string | null; watch: boolean };
+type Want = { resume: string | null; watch: boolean; seat: number; cap: number };
+/** Traffic for one game since the server started. */
+export type Stats = { messages: number; bytes: number; peak: number; since: number };
 
 export function createRooms(o: {
   allowedOrigins: Set<string>; helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -42,6 +45,13 @@ export function createRooms(o: {
   const sessions = new Map<string, Session>(); // resume token -> who it was
   const alive = new WeakSet<WebSocket>();
   const open = new Map<string, number>(); // sockets per address, and per address and room
+  const traffic = new Map<string, Stats>(); // game id -> what it has used
+  const statsOf = (game: string) => {
+    let s = traffic.get(game);
+    if (!s) traffic.set(game, (s = { messages: 0, bytes: 0, peak: 0, since: Date.now() }));
+    return s;
+  };
+  const online = (game: string) => [...rooms].reduce((n, [key, room]) => n + (key.startsWith(`${game}:`) && !key.startsWith(`${game}:draft`) ? room.players.size : 0), 0);
   const count = (key: string) => open.get(key) ?? 0;
   const add = (key: string, by: number) => {
     const n = count(key) + by;
@@ -74,15 +84,17 @@ export function createRooms(o: {
 
   /** A dropped player goes back where they were; others fill the busiest public room that has space. */
   function place(base: string, isPublic: boolean, want: Want, back: Session | undefined): string {
-    if (back && (rooms.get(back.key)?.sockets.size ?? 0) < ROOM_CAP) return back.key;
+    if (back && (rooms.get(back.key)?.sockets.size ?? 0) < want.cap) return back.key;
     if (!isPublic) return base;
+    // a room picked from the lobby: that one, or "full"
+    if (want.seat) return want.seat === 1 ? base : `${base}#${want.seat - 1}`;
     const size = (key: string) => rooms.get(key)?.sockets.size ?? 0;
     let best = '';
     let free = '';
-    for (let i = 0; i < MAX_SOCKETS / ROOM_CAP + 1; i++) {
+    for (let i = 0; i < MAX_SOCKETS / want.cap + 1; i++) {
       const key = i ? `${base}#${i}` : base;
       const n = size(key);
-      if (n && (want.watch || n < ROOM_CAP) && (!best || n > size(best))) best = key;
+      if (n && (want.watch || n < want.cap) && (!best || n > size(best))) best = key;
       if (!n && !free) free = key;
     }
     return best || free || base;
@@ -98,7 +110,7 @@ export function createRooms(o: {
     let room = rooms.get(key);
     if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), shared: {}, kept: world?.kept ?? null }));
     const seats = want.watch ? room.watchers : room.sockets;
-    if (seats.size >= (want.watch ? WATCH_CAP : ROOM_CAP)) return ws.close(4000, 'Room is full');
+    if (seats.size >= (want.watch ? WATCH_CAP : want.cap)) return ws.close(4000, 'Room is full');
     const r = room;
     seats.add(ws);
     let watching = false;
@@ -125,6 +137,9 @@ export function createRooms(o: {
       }
       tokens -= 1;
       if (binary) return;
+      const stats = statsOf(base.slice(0, base.indexOf(':')));
+      stats.messages++;
+      stats.bytes += (raw as Buffer).length;
       try {
         handle(JSON.parse(raw.toString()));
       } catch {
@@ -153,6 +168,8 @@ export function createRooms(o: {
         const id = back && !r.players.has(back.id) ? back.id : randomBytes(6).toString('hex');
         me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: null };
         r.players.set(me.id, me);
+        const game = base.slice(0, base.indexOf(':'));
+        statsOf(game).peak = Math.max(statsOf(game).peak, online(game));
         if (want.resume && back) sessions.delete(want.resume);
         if (sessions.size < MAX_SESSIONS) {
           token = randomBytes(18).toString('base64url');
@@ -235,7 +252,12 @@ export function createRooms(o: {
     if (code !== null && !CODE.test(code)) return reject(socket, '400 Bad Request');
     const version = v === 'draft' ? `${g}:draft` : `${g}:${n}`;
     const key = code ? `${version}:p:${code}` : version;
-    const want = { resume: url.searchParams.get('r'), watch: url.searchParams.get('watch') === '1' };
+    const { maxPlayers, access } = hostingOf(game);
+    // Invite only: there is no public room to walk into. The owner's draft has its own key.
+    if (access === 'invite' && code === null && v !== 'draft') return reject(socket, '403 Forbidden');
+    const seat = Number(url.searchParams.get('seat') ?? 0);
+    if (!Number.isInteger(seat) || seat < 0 || seat > MAX_SOCKETS) return reject(socket, '400 Bad Request');
+    const want = { resume: url.searchParams.get('r'), watch: url.searchParams.get('watch') === '1', seat, cap: maxPlayers };
     const ip = clientIp(req, o.trustProxy ?? false);
     const inRoom = `${ip} ${key}`;
     if (count(ip) >= (o.socketsPerIp ?? SOCKETS_PER_IP) || count(inRoom) >= (o.socketsPerIpPerRoom ?? SOCKETS_PER_IP_PER_ROOM)) {
@@ -250,8 +272,30 @@ export function createRooms(o: {
     wss.handleUpgrade(req, socket, head, (ws) => join(key, !code && v !== 'draft', want, world, ws));
   }
 
+  /** Who is in a game right now. Public rooms are listed; private ones are only counted, never named. */
+  function snapshot(game: string, live: number | null) {
+    const listed: { seat: number; players: number }[] = [];
+    let privateRooms = 0;
+    let privatePlayers = 0;
+    let watching = 0;
+    for (const [key, room] of rooms) {
+      if (!key.startsWith(`${game}:`)) continue;
+      watching += room.watchers.size;
+      if (key.includes(':p:')) {
+        privateRooms++;
+        privatePlayers += room.players.size;
+        continue;
+      }
+      const [base, over] = key.slice(game.length + 1).split('#');
+      if (base === String(live) && room.players.size) listed.push({ seat: Number(over ?? 0) + 1, players: room.players.size });
+    }
+    listed.sort((a, b) => a.seat - b.seat);
+    return { rooms: listed, online: online(game), watching, privateRooms, privatePlayers, stats: statsOf(game) };
+  }
+
   return {
     upgrade,
+    snapshot,
     close(): void {
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();

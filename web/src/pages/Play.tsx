@@ -3,6 +3,7 @@ import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
 import { fromLink, Trade } from '../Launch.tsx';
+import { Lobby } from '../Multiplayer.tsx';
 import { LICENSES } from './Packs.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
@@ -47,10 +48,11 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [broken, setBroken] = useState(false);
   const [liked, setLiked] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
-  const [{ room, watch }] = useState(() => {
+  const [lobby, setLobby] = useState(false);
+  const [{ room, watch, seat }] = useState(() => {
     const q = new URLSearchParams(location.search);
     const code = q.get('room') ?? '';
-    return { room: /^[a-z0-9]{4,12}$/.test(code) ? code : '', watch: q.get('watch') === '1' };
+    return { room: /^[a-z0-9]{4,12}$/.test(code) ? code : '', watch: q.get('watch') === '1', seat: Math.max(0, Math.trunc(Number(q.get('seat')) || 0)) };
   });
   // a full reload: the room is chosen when the game connects
   const go = (params: Record<string, string>) => location.assign(`/p/${id}?${new URLSearchParams(params)}`);
@@ -67,6 +69,11 @@ export function Play({ config, id }: { config: Config; id: string }) {
     );
   }, [id, restoring]);
   const live = game ? game.live !== null : false;
+  // Invite only: arriving without a code starts your own room to invite people into.
+  const inviteOnly = game?.hosting?.access === 'invite';
+  useEffect(() => {
+    if (inviteOnly && !room) newRoom();
+  }, [inviteOnly, room]);
   const [pass, setPass] = useState<{ key?: string | null; closed?: string } | null>(null);
   const [knock, setKnock] = useState(0);
   useEffect(() => {
@@ -114,12 +121,13 @@ export function Play({ config, id }: { config: Config; id: string }) {
         ) : (
           <button onClick={newRoom}>Private room</button>
         )}
+        {!inviteOnly && <button aria-expanded={lobby} onClick={() => { setLobby((d) => !d); setDrawer(false); setTrading(false); }}>Lobby</button>}
         <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}>{watch ? 'Join in' : 'Watch'}</button>
         {owner && <Link className="button" href={`/g/${id}`}>Edit</Link>}
         {live && <button aria-pressed={liked} onClick={like}>{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
         <button onClick={remix}>Remix</button>
-        {coin && <button aria-expanded={trading} onClick={() => { setTrading((d) => !d); setDrawer(false); }}>Buy {coin}</button>}
-        <button aria-expanded={drawer} onClick={() => { setDrawer((d) => !d); setTrading(false); }}>
+        {coin && <button aria-expanded={trading} onClick={() => { setTrading((d) => !d); setDrawer(false); setLobby(false); }}>Buy {coin}</button>}
+        <button aria-expanded={drawer} onClick={() => { setDrawer((d) => !d); setTrading(false); setLobby(false); }}>
           Wishes
         </button>
         {document.fullscreenEnabled && (
@@ -135,7 +143,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
       <div className="stage">
         {game.live === null ? (
           <Notice>This game has not been published yet.</Notice>
-        ) : !pass ? (
+        ) : !pass || (inviteOnly && !room) ? (
           <p className="muted">Opening…</p>
         ) : pass.closed ? (
           <div className="door">
@@ -154,12 +162,14 @@ export function Play({ config, id }: { config: Config; id: string }) {
             version="live"
             draftKey={pass.key ?? undefined}
             room={room}
+            seat={seat}
             watch={watch}
             player={playerFor(user)}
             onPlayers={setPlayers}
             onError={() => setBroken(true)}
           />
         )}
+        {lobby && <aside className="drawer"><Lobby gameId={id} here={players} onJoin={(n) => go(n ? { seat: String(n) } : {})} onPrivate={newRoom} /></aside>}
         {trading && <aside className="drawer"><Trade gameId={id} /></aside>}
         {drawer && (
           <aside className="drawer">

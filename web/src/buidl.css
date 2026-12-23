@@ -182,3 +182,6 @@ button.card:hover:not(:disabled) { background: none; border-color: transparent; 
   #root:has(> .studio) > header.shell, #root:has(> .play) > header.shell { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* multiplayer panels */
+.manifest { margin: 0; padding: 10px; background: var(--well); border: 1px solid var(--border-subtle); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

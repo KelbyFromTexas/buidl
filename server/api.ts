@@ -26,6 +26,8 @@ import { findAddons } from '../engine/addons.js';
 import * as metrics from '../genie/metrics.ts';
 import * as players from './players.ts';
 import { HttpError } from './errors.ts';
+import { cleanHosting, hostingOf, manifest } from './hosting.ts';
+import type { createRooms } from './rooms.ts';
 import { ROOT, withLock } from './files.ts';
 import { clientIp, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
@@ -37,6 +39,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
+  rooms: ReturnType<typeof createRooms>;
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean; wishers: Set<string> | null; live: Live | null;
@@ -483,6 +486,20 @@ export function createApi(o: ApiOptions) {
       }
       const gid = arg ?? '';
       if (is('GET', 'games/:')) return sendJson(res, 200, await visible(gid, viewer(req)));
+      if (is('GET', 'games/:/multiplayer')) {
+        const game = await visible(gid, viewer(req));
+        const now = o.rooms.snapshot(game.id, game.live);
+        const owner = viewer(req)?.id === game.ownerId;
+        return sendJson(res, 200, {
+          manifest: manifest(game), rooms: hostingOf(game).access === 'open' ? now.rooms : [], online: now.online,
+          owner: owner ? { watching: now.watching, privateRooms: now.privateRooms, privatePlayers: now.privatePlayers, ...now.stats } : null,
+        });
+      }
+      if (is('PUT', 'games/:/multiplayer')) {
+        const { game } = await owned(req, gid);
+        await store.setHosting(game.id, cleanHosting(await readBody(req)));
+        return sendJson(res, 200, manifest((await store.getGame(game.id))!));
+      }
       if (is('GET', 'games/:/code')) {
         const { game } = await building(req, gid);
         return sendJson(res, 200, { version: game.draft, code: await store.readCode(game.id, game.draft) });

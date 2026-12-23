@@ -22,6 +22,8 @@ type Props = {
   /** A private room code, and whether to only watch. */
   room?: string;
   watch?: boolean;
+  /** A public room picked in the lobby; without it the server chooses. */
+  seat?: number;
   gameOrigin: string;
   gameId: string;
   version: 'draft' | 'live';
@@ -61,7 +63,7 @@ export function GameFrame(props: Props) {
   latest.current = props;
   const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
   const src = `${gameOrigin}/frame?${query}`;
-  const extra = `${props.room ? `&room=${encodeURIComponent(props.room)}` : ''}${props.watch ? '&watch=1' : ''}`;
+  const extra = `${props.room ? `&room=${encodeURIComponent(props.room)}` : ''}${props.watch ? '&watch=1' : ''}${props.seat ? `&seat=${props.seat}` : ''}`;
 
   // The frame has an opaque origin, so '*' is the only target that reaches it. Nothing secret is sent.
   const post = (message: object) => frame.current?.contentWindow?.postMessage({ genie: 1, ...message }, '*');

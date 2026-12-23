@@ -15,10 +15,18 @@ export type Game = {
   cover?: number;
   likes?: number;
   plays?: number;
+  hosting?: { maxPlayers: number; access: 'open' | 'invite' };
   uses?: { pack: string; title: string; by: string; license: string; share: number }[];
 };
 /** Where friends play it. */
 export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
+export type Hosting = NonNullable<Game['hosting']>;
+export type Multiplayer = {
+  manifest: Hosting & Record<string, unknown>;
+  rooms: { seat: number; players: number }[];
+  online: number;
+  owner: null | { watching: number; privateRooms: number; privatePlayers: number; messages: number; bytes: number; peak: number; since: number };
+};
 export type Template = { name: string; title: string; blurb: string };
 export type Version = { n: number; note: string; at: number; by?: string };
 /** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
@@ -206,6 +214,8 @@ export const api = {
   keys: () => get<Key[]>('/api/keys'),
   makeKey: (name: string, scopes: string[], dayLimit?: string) => post<Key & { key: string }>('/api/keys', { name, scopes, dayLimit }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
+  multiplayer: (id: string) => get<Multiplayer>(`${g(id)}/multiplayer`),
+  setHosting: async (id: string, h: Hosting) => (await send(`${g(id)}/multiplayer`, h, 'PUT')).json() as Promise<Multiplayer['manifest']>,
   // building together
   /** Null when the visitor does not build this game. */
   team: async (id: string) => { const t = await get<Team | { me: null }>(`${g(id)}/builders`); return t.me === null ? null : t; },

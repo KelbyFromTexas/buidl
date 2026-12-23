@@ -1,0 +1,93 @@
+// The lobby players see, and the hosting panel the owner sees.
+import { useEffect, useState } from 'react';
+import { api, type Hosting, type Multiplayer } from './api.ts';
+
+const EVERY = 4000;
+
+/** Who is in the game, refreshed while the panel is open. */
+function useMultiplayer(gameId: string, here = 0) {
+  const [data, setData] = useState<Multiplayer | null>(null);
+  const [error, setError] = useState('');
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    let gone = false;
+    const look = () => api.multiplayer(gameId).then(
+      (m) => { if (!gone) { setData(m); setError(''); } },
+      (e) => { if (!gone) setError(e.message); },
+    );
+    void look();
+    const timer = setInterval(look, EVERY);
+    return () => { gone = true; clearInterval(timer); };
+  }, [gameId, again, here]);
+  return { data, error, refresh: () => setAgain((n) => n + 1) };
+}
+
+export function Lobby({ gameId, here, onJoin, onPrivate }: { gameId: string; here: number; onJoin(seat?: number): void; onPrivate(): void }) {
+  const { data, error } = useMultiplayer(gameId, here); // looks again as people come and go
+  if (!data) return <p className={error ? 'bad' : 'muted'}>{error || 'Looking for players…'}</p>;
+  const max = data.manifest.maxPlayers;
+  return (
+    <div className="token">
+      <h3>{data.online} playing now</h3>
+      <div className="row">
+        <button className="primary" onClick={() => onJoin()}>Quick join</button>
+        <button onClick={onPrivate}>New private room</button>
+      </div>
+      {!data.rooms.length && <p className="muted">No public rooms are open. Quick join starts one.</p>}
+      <ul className="lines">
+        {data.rooms.map((r) => (
+          <li key={r.seat}>
+            <span>Room {r.seat} <small className="muted">{r.players} of {max}</small></span>
+            <button disabled={r.players >= max} onClick={() => onJoin(r.seat)}>{r.players >= max ? 'Full' : `Join room ${r.seat}`}</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function HostingPanel({ gameId }: { gameId: string }) {
+  const { data, error, refresh } = useMultiplayer(gameId);
+  const [form, setForm] = useState<Hosting | null>(null);
+  const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (data && !form) setForm({ maxPlayers: data.manifest.maxPlayers, access: data.manifest.access });
+  }, [data, form]);
+  if (!data || !form) return <p className={error ? 'bad' : 'muted'}>{error || 'Looking for players…'}</p>;
+  const s = data.owner;
+  const save = () => api.setHosting(gameId, form).then(
+    () => { setNote({ text: 'Saved. It applies to players who join from now on.' }); refresh(); },
+    (e) => setNote({ bad: true, text: e.message }),
+  );
+  return (
+    <div className="token">
+      <h3>Hosting</h3>
+      <p className="muted">Every game is hosted on shared rooms: no server to set up, and nothing to pay while nobody plays.</p>
+      <form className="token" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <label>Players per room<input type="number" min={1} max={24} value={form.maxPlayers} onChange={(e) => setForm({ ...form, maxPlayers: Number(e.target.value) })} /></label>
+        <label>Who can join
+          <select value={form.access} onChange={(e) => setForm({ ...form, access: e.target.value as Hosting['access'] })}>
+            <option value="open">Anyone, in public rooms</option>
+            <option value="invite">Invite only</option>
+          </select>
+        </label>
+        <button className="primary">Save hosting</button>
+        {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
+      </form>
+      <h3>Right now</h3>
+      <ul className="lines">
+        <li><span>Playing the published game</span><span className="sum">{data.online}</span></li>
+        {s && <>
+          <li><span>Private rooms</span><span className="sum">{s.privateRooms} ({s.privatePlayers} players)</span></li>
+          <li><span>Watching</span><span className="sum">{s.watching}</span></li>
+          <li><span>Most at once</span><span className="sum">{s.peak}</span></li>
+          <li><span>Messages received</span><span className="sum">{s.messages.toLocaleString()}</span></li>
+          <li><span>Data received</span><span className="sum">{(s.bytes / 1024).toFixed(1)} KB</span></li>
+        </>}
+      </ul>
+      {s && <small className="muted">Counted since the server started, {new Date(s.since).toLocaleString()}.</small>}
+      <h3>genie.config.json</h3>
+      <pre className="manifest">{JSON.stringify(data.manifest, null, 2)}</pre>
+    </div>
+  );
+}

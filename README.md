@@ -190,3 +190,13 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
   transfer to the site's fee key that carries the deposit's own number; 1 USDC becomes $1 of budget once it has landed, and
   only once. It cannot be taken out again. From 1 to 1000 at a time, on test networks only until the review.
 - `test/chain.test.ts`, `test/funding.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's programs; `test/validator.ts` says where they go.
+
+## Multiplayer hosting
+
+Every game shares the same rooms (`server/rooms.ts`): the server relays messages and never runs game code, and one
+player in each room simulates. In the Studio, **Multiplayer** sets players per room (1 to 24) and whether the game
+is open or invite only, and shows who is playing and what it has received since the server started (kept in memory).
+On the play page, **Lobby** lists public rooms; private room codes are never listed.
+
+- `GET /api/games/:id/multiplayer` — the game's manifest, public rooms and player count; the owner also gets traffic.
+- `PUT /api/games/:id/multiplayer` — `{ "maxPlayers": 8, "access": "open" | "invite" }`, owner only.
