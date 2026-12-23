@@ -559,6 +559,35 @@ function createUi(world) {
   const corners = {};
   for (const node of layer.querySelectorAll('[data-pos]')) corners[node.dataset.pos] = node;
 
+  function drawMap(node, { dots, yaw }) {
+    const size = 120, mid = size / 2;
+    let map = node.firstChild;
+    if (!map) {
+      node.append((map = document.createElement('canvas')));
+      map.width = map.height = size;
+    }
+    const g = map.getContext('2d');
+    g.clearRect(0, 0, size, size);
+    g.beginPath();
+    g.arc(mid, mid, mid - 2, 0, Math.PI * 2);
+    g.fillStyle = '#14102bb3';
+    g.fill();
+    for (const [x, z, color] of dots) {
+      g.fillStyle = color;
+      g.fillRect(mid + x * (mid - 8) - 3, mid + z * (mid - 8) - 3, 6, 6);
+    }
+    g.save();
+    g.translate(mid, mid);
+    g.rotate(-yaw);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.moveTo(0, -7);
+    g.lineTo(5, 6);
+    g.lineTo(-5, 6);
+    g.fill();
+    g.restore();
+  }
+
   function renderItem(key, item) {
     const sig = JSON.stringify(item);
     let entry = made.get(key);
@@ -583,6 +612,7 @@ function createUi(world) {
     }
     entry.sig = sig;
     if (item.type === 'text') entry.node.textContent = item.text;
+    else if (item.type === 'map') drawMap(entry.node, item);
     else if (item.type === 'bar') {
       entry.node.firstChild.style.width = item.value * 100 + '%';
       entry.node.lastChild.textContent = item.label;

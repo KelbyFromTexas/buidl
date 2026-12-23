@@ -269,6 +269,17 @@ Plain local data. For multiplayer, the host owns it and copies `x.save()` into `
 - `play.match({ min, countdown, seconds, rest, onPhase })`: host calls `update(dt, playerCount)`; `phase`, `left`,
   `score(id)`, `winner()`.
 
+## `world.ai`, `world.gen` and menus
+- `ai.agent(object, { speed, brain(agent, dt) })`: walks on the ground around solids. `goTo(point)`,
+  `follow(player or object, gap)`, `wander(radius)`, `stop()`, `moving`. `agent.talk(dialogueTree)` adds a Talk prompt.
+  Host moves shared characters and copies the position into a `world.thing`.
+- `ai.path(from, to)` returns points or null. `ai.bt.sequence / selector / when(test) / do(run)` build behavior trees
+  to call from `brain`. `ai.boss(fighter, [{ below: 0.5, enter() {} }])`, call `update()`.
+- `gen.dungeon({ width, height, rooms })` returns `{ rows, rooms }` for `fx.tilemap(rows, { '#': { color, height } })`.
+- `gen.weather('rain'|'snow'|'fog'|'storm'|'clear')`. For rolling or procedural terrain use `kit.terrain`.
+- `hud.menu(title, ['Sword', 'Bow'], (index, item) => {})` (up to 5; keys and touch buttons; `hud.menu(null)` closes),
+  `hud.map([{ x, z, color }], { radius })` each frame for a mini map, `hud.board(title, { name: score })`.
+
 ## `world.fx`: rendering extras
 - `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle', { at, rate, color, size })` returns `{ at, stop() }`.

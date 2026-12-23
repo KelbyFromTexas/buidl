@@ -3,6 +3,7 @@
 import { createKit } from './kit.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
 import { installControls, LOOKING } from './controls.js';
@@ -1302,6 +1303,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try {
       stepCore(dt);
       stepAnim(dt);
+      stepAi(dt);
+      stepMenu();
       game.update?.(world, dt);
       world.physics?.step(dt);
       updateThings(dt);
@@ -1327,10 +1330,43 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
   };
 
+  // menus, the mini map and the leaderboard sit on the HUD
+  let menu = null; // { items, onPick }
+  const MENU_KEYS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB'];
+  world.hud.menu = (title, items = [], onPick) => {
+    world.hud.clear('menu');
+    for (const key of MENU_KEYS) world.hud.clear(key);
+    menu = title == null ? null : { items: items.slice(0, MENU_KEYS.length), onPick };
+    if (!menu) return;
+    const lines = menu.items.map((item, i) => `${MENU_KEYS[i].slice(3)}: ${item}`);
+    world.hud.text('menu', [title, ...lines].join('\n'), 'center');
+    menu.items.forEach((item, i) => world.hud.button(MENU_KEYS[i], String(item).slice(0, 12)));
+  };
+  function stepMenu() {
+    if (!menu) return;
+    const i = menu.items.findIndex((_, n) => input.pressed(MENU_KEYS[n]));
+    if (i < 0) return;
+    const { items, onPick } = menu;
+    world.hud.menu(null);
+    onPick?.(i, items[i]);
+  }
+  /** points: [{ x, z, color }] in world units; you are the middle, north (-z) is up. Call it again to update. */
+  world.hud.map = (points = [], { radius = 40, pos = 'top-right' } = {}) => {
+    const near = (v) => Math.round(clamp(v / radius, -1, 1) * 100) / 100;
+    const dots = points.slice(0, 100).map((p) => [near(p.x - me.pos.x), near(p.z - me.pos.z), String(p.color ?? '#fff')]);
+    world.hud.items.set('map', { type: 'map', pos, dots, yaw: Math.round(me.yaw * 10) / 10 });
+  };
+  /** scores: { name: points } or [[name, points]]; best first. */
+  world.hud.board = (title, scores, { pos = 'top-right', top = 5 } = {}) => {
+    const list = (Array.isArray(scores) ? [...scores] : Object.entries(scores ?? {})).sort((a, b) => b[1] - a[1]).slice(0, top);
+    world.hud.text('board', [title, ...list.map(([name, score], i) => `${i + 1}. ${name}  ${score}`)].join('\n'), pos);
+  };
+
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.fx = createFx(world);
   world.play = createPlay(world);
+  const stepAi = installWorldAi(world);
   const stepAnim = installAnim(world);
   const controls = installControls(world, { walk, pushOut, clamp });
   return world;
