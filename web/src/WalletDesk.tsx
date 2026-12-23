@@ -50,9 +50,9 @@ export function WalletDesk() {
   const chosen: Network | undefined = only ?? networks.find((n) => n.id === network) ?? networks[0];
   const unit = p?.token ? p.token.symbol || 'tokens' : 'SOL';
   const choose = (id: string) => { setNetwork(id); try { localStorage.setItem(REMEMBER, id); } catch { /* this tab only */ } };
-  const own = ask.do === 'create' || ask.do === 'allow' || ask.do === 'launch' || ask.do === 'trade';
+  const own = ask.do === 'create' || ask.do === 'allow' || ask.do === 'launch' || ask.do === 'trade' || ask.do === 'fund';
   const title = { send: 'Send this?', session: 'Allow small payments?', end: 'End the play session?', burn: 'Burn this for good?', buy: item?.burn ? `Burn for ${item.title}?` : `Buy ${item?.title}?`,
-    prove: 'Show that this wallet is yours?', claim: 'Show that this wallet is yours?', create: 'Make this token?', allow: 'Fill the reward pot?', launch: 'Launch this token?', trade: ask.do === 'trade' && ask.side === 'sell' ? 'Sell these?' : 'Buy these?' }[ask.do as string];
+    prove: 'Show that this wallet is yours?', claim: 'Show that this wallet is yours?', create: 'Make this token?', allow: 'Fill the reward pot?', launch: 'Launch this token?', fund: 'Pay for this game’s genie?', trade: ask.do === 'trade' && ask.side === 'sell' ? 'Sell these?' : 'Buy these?' }[ask.do as string];
   const busy = step === 'signing' || step === 'waiting';
   return (
     <div className="veil" onKeyDown={(e) => e.key === 'Escape' && !busy && answerDesk(false)}>
@@ -78,6 +78,7 @@ export function WalletDesk() {
             {item && <p className="sum">{item.price} {unit}</p>}
             {ask.do === 'create' && <p className="sum">{ask.supply} {ask.symbol}</p>}
             {ask.do === 'launch' && <><p className="sum">{ask.symbol}</p><p>“{ask.name}”, a billion of them, all on the market. You get none unless you buy. Nobody can make more, freeze it or rename it, you included.</p></>}
+            {ask.do === 'fund' && <><p className="sum">{ask.amount} USDC</p><p>It becomes ${ask.amount} in this game’s budget. The genie spends it; it cannot be taken out again.</p></>}
             {ask.do === 'trade' && <><p className="sum">{ask.side === 'buy' ? `${ask.amount} USDC` : `${ask.amount} ${ask.symbol}`}</p><p>You get about {spaced(ask.out)} {ask.side === 'buy' ? ask.symbol : 'USDC'}, and never less than {spaced(ask.atLeast)}. That is after a fee of {ask.fee} USDC.</p></>}
             {ask.do === 'allow' && <p className="sum">up to {ask.amount} {unit}</p>}
             {(ask.do === 'burn' || item?.burn) && <p>Burned tokens are gone. Nobody receives them and nobody can bring them back.</p>}
