@@ -151,6 +151,12 @@ export function createChain(o: ChainOptions) {
         const said = a && a.owner === METADATA ? readNames(Buffer.from((a.data as unknown as [string])[0], 'base64')) : null;
         names.set(`${network} ${unknown[i]}`, said ?? { name: '', symbol: '' });
       });
+      // newer tokens, such as those of pump.fun, carry their name themselves
+      const rest = unknown.filter((m) => !names.get(`${network} ${m}`)!.name);
+      if (rest.length) (await ask(rpc.getMultipleAccounts(rest, { encoding: 'jsonParsed' }))).value.forEach((a, i) => {
+        const own = (a?.data as any)?.parsed?.info?.extensions?.find((e: any) => e.extension === 'tokenMetadata')?.state;
+        if (own && own.mint === rest[i]) names.set(`${network} ${rest[i]}`, { name: cleanText(own.name, 40), symbol: cleanText(own.symbol, 12) });
+      });
     }
     return (m: string) => names.get(`${network} ${m}`) ?? { name: '', symbol: '' };
   }
@@ -341,5 +347,6 @@ function why(err: unknown, logs: readonly string[]): string {
   if (/AccountNotFound|could not find account|InvalidAccountData/i.test(text)) return 'The wallet has none of that here';
   if (/OwnerMismatch|"Custom":"?4\b/i.test(text)) return 'This session is over or was replaced';
   if (/frozen/i.test(text)) return 'That token is frozen';
+  console.error('solana try:', text.slice(-900));
   return 'The test run failed, so nothing was sent';
 }

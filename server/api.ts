@@ -366,7 +366,7 @@ export function createApi(o: ApiOptions) {
     if (is('GET', 'games/:/coin.json') || is('GET', 'games/:/coin.png')) {
       const open = { ...APP_HEADERS, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' };
       if (sub === 'coin.json') {
-        const card = await o.launcher.card(arg ?? '');
+        const card = await o.launcher.card(arg ?? '', Number(url.searchParams.get('v') ?? 1));
         res.writeHead(200, { ...open, 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(card));
         return;
       }

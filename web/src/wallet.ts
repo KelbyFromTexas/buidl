@@ -23,7 +23,7 @@ export type Answer = { ok: boolean; error?: string; warning?: string; signature?
 export type OwnAsk =
   | { do: 'launch'; name: string; symbol: string; website: string; x: string }
   | { do: 'fund'; amount: string }
-  | { do: 'trade'; side: 'buy' | 'sell'; amount: string; symbol: string; out?: string; atLeast?: string; fee?: string }
+  | { do: 'trade'; side: 'buy' | 'sell'; amount: string; symbol: string; coin: string; out?: string; atLeast?: string; fee?: string }
   | { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
 
 type Desk = {

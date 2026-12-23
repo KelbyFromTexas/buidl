@@ -16,6 +16,8 @@ export type Purse = { spend(dollars: number): void; empty(): boolean; end(): voi
 export type Spender = { id: string; name: string; day: number };
 /** How one collection of trading fees is divided, in millionths of a dollar. */
 export type Shares = { total: bigint; inference: bigint; rewards: bigint; creator: bigint; platform: bigint };
+/** What was paid on in $PUMP itself and never became dollars, in its smallest units (millionths too). */
+export type Coins = { creator: bigint; platform: bigint };
 /** Dollars on their way into a budget. */
 export type Deposit = { id: string; game: string; network: string; amount: number; hash: string; valid: string; sig: string | null; state: 'open' | 'sent' | 'done' | 'failed' | 'expired' };
 export type Kind = 'wish' | 'plan' | 'picture' | 'effect' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
@@ -46,6 +48,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
   // what the work cost the site, next to what the game was charged
   if (!(db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'cost')) db.exec('ALTER TABLE jobs ADD COLUMN cost INTEGER NOT NULL DEFAULT 0');
   if (!(db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'who')) db.exec('ALTER TABLE jobs ADD COLUMN who TEXT');
+  for (const c of ['coin_creator', 'coin_platform']) if (!(db.prepare('PRAGMA table_info(claims)').all() as { name: string }[]).some((x) => x.name === c)) db.exec(`ALTER TABLE claims ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 0`);
   db.exec('CREATE INDEX IF NOT EXISTS jobs_who ON jobs(who, at) WHERE who IS NOT NULL');
   const markup = o.markup ?? 2; // a game pays this many times what its work costs the site
   if (!(markup >= 1 && markup <= 100)) throw new Error('PRICE_MARKUP must be a number from 1 to 100');
@@ -143,9 +146,9 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
       });
     },
     /** Trading fees on their way in, written down before the transaction leaves: a crash is then looked up, never repeated. One at a time for each game. */
-    claimSent(c: { sig: string; game: string; network: string; valid: string; real?: boolean } & Shares): void {
+    claimSent(c: { sig: string; game: string; network: string; valid: string; real?: boolean; coins?: Coins } & Shares): void {
       // real fees always become credits; play money only where test credits are allowed at all
-      db.prepare("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?,'sent',?)").run(c.sig, c.game, c.network, Number(c.total), Number(c.inference), Number(c.rewards), Number(c.creator), Number(c.platform), c.real || o.testCredits ? 1 : 0, c.valid, Date.now());
+      db.prepare("INSERT INTO claims(sig,game,network,total,inference,rewards,creator,platform,credits,valid,state,at,coin_creator,coin_platform) VALUES(?,?,?,?,?,?,?,?,?,?,'sent',?,?,?)").run(c.sig, c.game, c.network, Number(c.total), Number(c.inference), Number(c.rewards), Number(c.creator), Number(c.platform), c.real || o.testCredits ? 1 : 0, c.valid, Date.now(), Number(c.coins?.creator ?? 0n), Number(c.coins?.platform ?? 0n));
     },
     claimEnd(sig: string, state: 'done' | 'failed' | 'expired'): void {
       all(() => {
@@ -157,8 +160,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
     },
     claimOpen: (game: string) => (db.prepare("SELECT sig, network, valid FROM claims WHERE game=? AND state='sent'").get(game) as { sig: string; network: string; valid: string } | undefined) ?? null,
     claimed(game: string) {
-      const r = db.prepare("SELECT COUNT(*) times, COALESCE(SUM(total),0) total, COALESCE(SUM(inference),0) inference, COALESCE(SUM(rewards),0) rewards, COALESCE(SUM(creator),0) creator, COALESCE(SUM(platform),0) platform FROM claims WHERE game=? AND state='done'").get(game) as Record<string, number>;
-      return { times: r.times!, total: text(r.total!), inference: text(r.inference!), rewards: text(r.rewards!), creator: text(r.creator!), platform: text(r.platform!) };
+      const r = db.prepare("SELECT COUNT(*) times, COALESCE(SUM(total),0) total, COALESCE(SUM(inference),0) inference, COALESCE(SUM(rewards),0) rewards, COALESCE(SUM(creator),0) creator, COALESCE(SUM(platform),0) platform, COALESCE(SUM(coin_creator),0) coins FROM claims WHERE game=? AND state='done'").get(game) as Record<string, number>;
+      return { times: r.times!, total: text(r.total!), inference: text(r.inference!), rewards: text(r.rewards!), creator: text(r.creator!), platform: text(r.platform!), creatorCoins: text(r.coins!) };
     },
     deposit,
     /** A payment that was built but not signed yet. A game has one of these at a time; asking again forgets the last. */

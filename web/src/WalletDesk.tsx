@@ -79,7 +79,7 @@ export function WalletDesk() {
             {ask.do === 'create' && <p className="sum">{ask.supply} {ask.symbol}</p>}
             {ask.do === 'launch' && <><p className="sum">{ask.symbol}</p><p>“{ask.name}”, a billion of them, all on the market. You get none unless you buy. Nobody can make more, freeze it or rename it, you included.</p></>}
             {ask.do === 'fund' && <><p className="sum">{ask.amount} USDC</p><p>It becomes ${ask.amount} in this game’s budget. The genie spends it; it cannot be taken out again.</p></>}
-            {ask.do === 'trade' && <><p className="sum">{ask.side === 'buy' ? `${ask.amount} USDC` : `${ask.amount} ${ask.symbol}`}</p><p>You get about {spaced(ask.out)} {ask.side === 'buy' ? ask.symbol : 'USDC'}, and never less than {spaced(ask.atLeast)}. That is after a fee of {ask.fee} USDC.</p></>}
+            {ask.do === 'trade' && <><p className="sum">{ask.side === 'buy' ? `${ask.amount} ${ask.coin}` : `${ask.amount} ${ask.symbol}`}</p><p>You get about {spaced(ask.out)} {ask.side === 'buy' ? ask.symbol : ask.coin}, and never less than {spaced(ask.atLeast)}. That is after a fee of {ask.fee} {ask.coin}.</p></>}
             {ask.do === 'allow' && <p className="sum">up to {ask.amount} {unit}</p>}
             {(ask.do === 'burn' || item?.burn) && <p>Burned tokens are gone. Nobody receives them and nobody can bring them back.</p>}
             {item && !item.burn && <p>It goes to the owner of this game.</p>}

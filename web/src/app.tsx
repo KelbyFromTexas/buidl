@@ -13,6 +13,7 @@ import { Play, PlayNamed } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
 import { Studio } from './pages/Studio.tsx';
 import { Tools } from './pages/Tools.tsx';
+import { Docs } from './pages/Docs.tsx';
 import { Link, usePath } from './router.tsx';
 import { Notice, SignInDialog } from './ui.tsx';
 import { startWallets } from './wallet.ts';
@@ -63,7 +64,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/', 'Discover'], ['/create', 'Create'], ['/games', 'My Games'], ['/packs', 'Marketplace']] as const;
+const NAV = [['/', 'Discover'], ['/create', 'Create'], ['/games', 'My Games'], ['/packs', 'Marketplace'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -130,6 +131,8 @@ export function App() {
         <Dev />
       ) : path === '/packs' ? (
         <Packs key={session} gameOrigin={config.gameOrigin} />
+      ) : path === '/docs' ? (
+        <Docs />
       ) : path === '/tools' ? (
         // Discard the one-time key, including any late response, as soon as its owner leaves.
         <Tools key={session} />

@@ -69,7 +69,7 @@ test('fees count once, only when they landed, and only as credits where those ar
     l.claimEnd('one', 'done'); l.claimEnd('one', 'done');
     claim('three'); l.claimEnd('three', 'expired');
     assert.equal(l.view('g').balance, testCredits ? '4' : '0');
-    assert.deepEqual(l.claimed('g'), { times: 1, total: '8', inference: '4', rewards: '2', creator: '1', platform: '1' });
+    assert.deepEqual(l.claimed('g'), { times: 1, total: '8', inference: '4', rewards: '2', creator: '1', platform: '1', creatorCoins: '0' });
     l.close();
   }
 });
@@ -194,10 +194,10 @@ test('real money: only the wallet that was named collects, and nothing else open
   await writeFile(feeKeyFile, JSON.stringify([...await raw(boss.keyPair.privateKey, 'pkcs8'), ...await raw(boss.keyPair.publicKey, 'raw')]));
   const networks = [{ id: 'mainnet', name: 'Real', url: v.url, test: false, sends: false, launches: true }];
   const books = openLedger({ file: ':memory:', testCredits: false }), chain = createChain({ networks });
-  const none = createLauncher({ chain, ledger: books, networks, feeKeyFile: path.join(tmp, 'nobody.json') });
+  const none = createLauncher({ chain, ledger: books, networks, pump: {}, feeKeyFile: path.join(tmp, 'nobody.json') });
   await assert.rejects(none.setUp('mainnet', { start: 3000, graduate: 25_000, send: true }), /cannot be read/, 'a key is never made up');
   const keeper = await person();
-  const desk = createLauncher({ chain, ledger: books, networks, feeKeyFile, feesTo: keeper.address, origin: 'https://site.example' });
+  const desk = createLauncher({ chain, ledger: books, networks, pump: {}, feeKeyFile, feesTo: keeper.address, origin: 'https://site.example' });
   assert.equal(await desk.claimer('mainnet'), boss.address);
   await Promise.all([owner.address, ann.address, boss.address].map((a) => v.fund(a, 1)));
   const usd = await v.token(ann.signer, ann.address, 10_000_000_000n, 6);
@@ -229,7 +229,7 @@ test('real money: only the wallet that was named collects, and nothing else open
   assert.equal(books.view(game).balance, '10', 'real fees are credits, also where test credits are not allowed');
   // switched off again: nobody new gets in, and nobody who is in gets stuck
   const offNets = networks.map((n) => ({ ...n, launches: false })), offChain = createChain({ networks: offNets });
-  const off = createLauncher({ chain: offChain, ledger: books, networks: offNets, feeKeyFile });
+  const off = createLauncher({ chain: offChain, ledger: books, networks: offNets, pump: {}, feeKeyFile });
   await assert.rejects(off.prepare(me, 'realmoney2', { network: 'mainnet', name: 'Late', symbol: 'LATE', from: owner.address }), /switched off here/);
   await assert.rejects(off.trade(game, { from: ann.address, side: 'buy', amount: '10' }), /switched off here/);
   assert.equal(((await off.view(game, true)) as any).market.stage, 'curve', 'it can still be seen');

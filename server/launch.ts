@@ -1,6 +1,8 @@
-// A game's own token, launched on a Meteora bonding curve and traded for USDC. Every trade pays a fee, and the site
-// collects it and divides it in one transaction. On the real network only where whoever runs the site switched it on
+// A game's own token. On the real network it is a pump.fun coin priced in $PUMP (pump.ts); elsewhere, and for the tokens
+// that were launched before that, a Meteora bonding curve traded for USDC. Every trade pays a fee, and the site collects it
+// and divides it in one transaction, always by the rules of the token's own kind. On the real network only where whoever runs the site switched it on
 // (SOLANA_MAINNET_LAUNCHES=1) and named the wallet's key that collects there (FEE_KEY_FILE).
+import { createHmac } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as k from '@solana/kit';
@@ -11,7 +13,9 @@ import { savedKey, shown, units } from './chain.ts';
 import type { Chain, Network, Prepared } from './chain.ts';
 import { HttpError } from './errors.ts';
 import { dataDir, isId, readJson, withLock, writeAtomic } from './files.ts';
-import type { Ledger, Shares } from './ledger.ts';
+import type { Coins, Ledger, Shares } from './ledger.ts';
+import { ataOf, createPump, PUMP_ON, T22 } from './pump.ts';
+import type { Pump, PumpPlace } from './pump.ts';
 import { cleanText } from './store.ts';
 import * as tokens from './tokens.ts';
 import { walletsOf } from './wallets.ts';
@@ -29,8 +33,21 @@ export function divide(total: bigint): Shares {
   return { total, inference: total - rewards - creator - platform, rewards, creator, platform };
 }
 
+/** The same for a pump.fun coin, in $PUMP: of the 1% fee, 0.3% goes to the creator and 0.2% to the platform as it is. The other half is sold for dollars. */
+export function dividePump(total: bigint): Coins & { sell: bigint } {
+  const creator = (total * 3n) / 10n, platform = total / 5n;
+  return { creator, platform, sell: total - creator - platform };
+}
+/** Those dollars pay for the genie and for the players' rewards, half each. */
+export function divideDollars(total: bigint): Shares {
+  const rewards = total / 2n;
+  return { total, inference: total - rewards, rewards, creator: 0n, platform: 0n };
+}
+
 type Pad = { config: string; quote: string };
 type Launch = {
+  /** Where it was launched. Tokens from before there was a choice are Meteora's. For a pump.fun coin `feesAt` is the address its fees belong to. */
+  kind?: 'pump'; feesAt?: string;
   network: string; mint: string; pool: string; config: string; quote: string; wallet: string; owner: string; name: string; symbol: string;
   website?: string; x?: string; about?: string;
   hash: string; lastValid: string; signature?: string; status: 'open' | 'sent' | 'done'; at: number;
@@ -60,6 +77,19 @@ export const coinPicture = (id: string) => { if (!isId(id)) throw new HttpError(
 const file = (id: string) => { if (!isId(id)) throw new HttpError(404, 'No such game'); return path.join(dataDir(), 'launches', `${id}.json`); };
 const read = (id: string) => readJson<Launch | null>(file(id), null);
 const write = (id: string, l: Launch | null) => writeAtomic(file(id), JSON.stringify(l));
+/** The tokens a game had before the one it has now, oldest first. People still hold them, so they keep their card and their fees are still shared out. */
+const oldFile = (id: string) => file(id).replace(/\.json$/, '.old.json');
+const retired = (id: string) => readJson<Launch[]>(oldFile(id), []);
+/** Takes the token off a game, which can then launch another. Only for whoever runs the site, while it is stopped: scripts/retire-token.ts. */
+export const retire = (id: string): Promise<Launch> => withLock(`launch:${id}`, async () => {
+  const l = await read(id), old = await retired(id);
+  if (l?.status !== 'done') throw new HttpError(409, 'This game has no launched token');
+  // written down among the old ones first: stopped half way, it is there twice and never lost
+  if (!old.some((x) => x.mint === l.mint)) await writeAtomic(oldFile(id), JSON.stringify([...old, l]));
+  await tokens.removeSettings(id); // what the game sold or gave for it
+  await write(id, null);
+  return l;
+});
 const ata = async (owner: string, mint: string) => (await t.findAssociatedTokenPda({ owner: k.address(owner), mint: k.address(mint), tokenProgram: t.TOKEN_PROGRAM_ADDRESS }))[0];
 
 // Meteora's kit is large and only some requests need it
@@ -89,10 +119,25 @@ const tipFor = (limit: number, net: Network) => (net.test ? 0n : BigInt(Math.cei
 /** The parts of a price that both markets give. */
 type Quoted = { includedFeeInputAmount: object; outputAmount: object; minimumAmountOut: object; protocolFee: object; tradingFee?: object; claimingFee?: object; compoundingFee?: object };
 
-export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint; feeKeyFile?: string; feesTo?: string; origin?: string }) {
+export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint; feeKeyFile?: string; feesTo?: string; origin?: string; pump?: Record<string, PumpPlace> }) {
   const least = o.least ?? 1_000_000n; // fees under a dollar wait: collecting them costs more than they are worth
   const checked = new Set<string>();
   const clients = new Map<string, ReturnType<Awaited<ReturnType<typeof load>>['connect']>>();
+
+  const places = o.pump ?? PUMP_ON, pumps = new Map<string, Pump>();
+  /** pump.fun on this network, or null where new tokens are launched with Meteora. */
+  function pumpOn(net: Network): Pump | null {
+    const place = Object.hasOwn(places, net.id) ? places[net.id]! : null;
+    if (place && !pumps.has(net.id)) pumps.set(net.id, createPump(net.url, place));
+    return pumps.get(net.id) ?? null;
+  }
+  const pumpOf = (l: Launch): Pump => pumpOn(netOf(l.network)) ?? (() => { throw new HttpError(503, 'pump.fun is not set up on this network'); })();
+  /** pump.fun keeps fees by creator, not by coin, so every game gets an address of its own. It is worked out from the one key
+   *  that collects fees: a copy of that key is a copy of them all. */
+  async function gameKey(network: string, gameId: string): Promise<k.KeyPairSigner> {
+    const secret = await claimerSecret(network);
+    return k.createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(createHmac('sha256', secret).update(`genie: fees of game ${gameId}`).digest()));
+  }
 
   function netOf(id: unknown): Network {
     const net = o.networks.find((n) => n.id === id);
@@ -109,6 +154,12 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const from = o.feeKeyFile ?? process.env.FEE_KEY_FILE;
     if (!from) throw new HttpError(503, 'No wallet is set up to collect real fees');
     return readFile(from, 'utf8').then((s) => k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(s)))).catch(() => { throw new HttpError(503, 'The key that collects real fees cannot be read'); });
+  }
+  /** The secret half of that key. */
+  async function claimerSecret(id: string): Promise<Uint8Array> {
+    await claimerKey(id); // makes it where it may be made, and says so where it is missing
+    const from = netOf(id).test ? path.join(dataDir(), 'claimer.json') : o.feeKeyFile ?? process.env.FEE_KEY_FILE!;
+    return new Uint8Array(JSON.parse(await readFile(from, 'utf8'))).slice(0, 32);
   }
   async function on(id: unknown) {
     const net = netOf(id), s = await load();
@@ -184,7 +235,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   async function prepare(owner: User, gameId: string, raw: Record<string, unknown>): Promise<Prepared> {
     const net = netOf(raw.network), network = net.id;
     mustBeOn(net);
-    const pad = await padOf(network);
+    const pump = pumpOn(net), pad = pump ? null : await padOf(network);
     const name = cleanText(raw.name, 32), symbol = cleanText(raw.symbol, 10), wallet = String(raw.from);
     if (!name || !symbol || Buffer.byteLength(name) > 32 || Buffer.byteLength(symbol) > 10) throw new HttpError(400, 'A token needs a name (32 letters) and a short symbol (10 letters)');
     const website = link(raw.website, 'The website'), x = xLink(raw.x), about = cleanText(raw.about, 200);
@@ -192,18 +243,31 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     if (!(await walletsOf(owner.id)).some((w) => w.address === wallet)) throw new HttpError(400, 'Add this wallet to your account first');
     if (await tokens.settings(gameId)) throw new HttpError(409, 'This game has a token already. Stop using that one first.');
     await settle(gameId);
-    const { m, key, dbc } = await on(network);
     const mint = await k.generateKeyPairSigner(); // signs its own birth just below, and is then forgotten
+    const before = (await retired(gameId)).length; // each token of a game names a card of its own
+    const uri = o.origin ? `${o.origin}/api/games/${gameId}/coin.json${before ? `?v=${before + 1}` : ''}` : '';
+    const start = (made: { tx: string; lastValid: string }, more: Pick<Launch, 'kind' | 'feesAt' | 'pool' | 'config' | 'quote'>) => withLock(`launch:${gameId}`, async () => {
+      const old = await read(gameId);
+      if (old && old.status !== 'open') throw new HttpError(409, 'This game has launched its token');
+      await write(gameId, { ...more, network, mint: mint.address, wallet, owner: owner.id, name, symbol, website, x, about, hash: tokens.messageHash(made.tx), lastValid: made.lastValid, status: 'open', at: Date.now() });
+    });
+    if (pump) {
+      const feesAt = (await gameKey(network, gameId)).address, quote = pump.place.quote;
+      const born = await pump.create({ mint: mint.address, name, symbol, uri, creator: feesAt, user: wallet });
+      // the creator opens the account their share arrives in; the site opens its own later
+      const mine = t.getCreateAssociatedTokenIdempotentInstruction({ payer: k.createNoopSigner(k.address(wallet)), ata: await ataOf(wallet, quote, T22), owner: k.address(wallet), mint: k.address(quote), tokenProgram: T22 });
+      const made = await o.chain.steps(network, k.address(wallet), [...room(300_000, net), ...born, mine], [mint], tipFor(300_000, net));
+      await start(made, { kind: 'pump', feesAt, pool: '', config: '', quote });
+      return { ...made, opensAccount: false, token: { mint: mint.address, symbol, decimals: DECIMALS } };
+    }
+    if (!pad) throw new HttpError(503, 'Token launches are not set up on this network yet');
+    const { m, key, dbc } = await on(network);
     const pot = (await tokens.rewardKey(gameId)).address, payer = k.createNoopSigner(k.address(wallet)), quote = k.address(pad.quote);
-    const tx = await ask(dbc.creator.createPool({ name, symbol, uri: o.origin ? `${o.origin}/api/games/${gameId}/coin.json` : '', payer: key(wallet), poolCreator: key(wallet), config: key(pad.config), baseMint: key(mint.address) }));
+    const tx = await ask(dbc.creator.createPool({ name, symbol, uri, payer: key(wallet), poolCreator: key(wallet), config: key(pad.config), baseMint: key(mint.address) }));
     const accounts = await Promise.all([wallet, pot].map(async (who) => t.getCreateAssociatedTokenIdempotentInstruction({ payer, ata: await ata(who, pad.quote), owner: k.address(who), mint: quote })));
     const made = await o.chain.steps(network, payer.address, [...room(700_000, net), ...steps(tx as never), ...accounts], [mint], tipFor(700_000, net));
     const pool = m.deriveDbcPoolAddress(key(pad.quote), key(mint.address), key(pad.config)).toBase58();
-    await withLock(`launch:${gameId}`, async () => {
-      const old = await read(gameId);
-      if (old && old.status !== 'open') throw new HttpError(409, 'This game has launched its token');
-      await write(gameId, { network, mint: mint.address, pool, config: pad.config, quote: pad.quote, wallet, owner: owner.id, name, symbol, website, x, about, hash: tokens.messageHash(made.tx), lastValid: made.lastValid, status: 'open', at: Date.now() });
-    });
+    await start(made, { pool, config: pad.config, quote: pad.quote });
     return { ...made, opensAccount: false, token: { mint: mint.address, symbol, decimals: DECIMALS } };
   }
 
@@ -269,8 +333,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   }
 
   /** What wallets and markets show with the token. The token names this address for good, so it stays, also when the game is taken down. */
-  async function card(gameId: string) {
-    const l = await read(gameId);
+  async function card(gameId: string, v = 1) {
+    const l = [...(await retired(gameId)), await read(gameId)][v - 1];
     if (!l) throw new HttpError(404, 'This game has no token');
     const image = `${o.origin ?? ''}/api/games/${gameId}/coin.png`;
     const links = { ...(l.website && { website: l.website }), ...(l.x && { twitter: l.x }) };
@@ -280,10 +344,16 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** What anybody may see: the token and how it is doing. Collected fees are for the owner. */
   async function view(gameId: string, owner: boolean) {
     const all = await pads(), l = await settle(gameId);
-    const networks = o.networks.filter((n) => (n.test || n.launches) && Object.hasOwn(all, n.id)).sort((a, b) => Number(a.test) - Number(b.test)).map(({ id, name, test, sends }) => ({ id, name, test, sends }));
+    const networks = o.networks.filter((n) => (n.test || n.launches) && (pumpOn(n) || Object.hasOwn(all, n.id))).sort((a, b) => Number(a.test) - Number(b.test)).map((n) => ({ id: n.id, name: n.name, test: n.test, sends: n.sends, coin: pumpOn(n) ? 'PUMP' : 'USDC' }));
     if (!l || l.status === 'open') return { networks, launch: null };
-    const launch = { network: l.network, mint: l.mint, quote: l.quote, name: l.name, symbol: l.symbol, status: l.status };
+    const launch = { network: l.network, mint: l.mint, quote: l.quote, name: l.name, symbol: l.symbol, status: l.status, coin: l.kind === 'pump' ? 'PUMP' : 'USDC' };
     if (l.status === 'sent') return { networks, launch };
+    if (l.kind === 'pump') {
+      const pump = pumpOf(l), { owed, ...market } = await pump.look(l.mint, l.feesAt!);
+      if (!owner) return { networks, launch, market };
+      const box = (await o.chain.held(l.network, await ataOf(l.feesAt!, l.quote, T22))) ?? 0n;
+      return { networks, launch, market, fees: { waiting: shown(owed + box, DECIMALS), waitingDollars: (Number(owed + box) / 10 ** DECIMALS) * (await pump.dollars()), ...o.ledger.claimed(gameId) } };
+    }
     const { state, c, full } = await market(l);
     const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
     const price = (Number((moved?.state ?? state).sqrtPrice.toString()) / 2 ** 64) ** 2; // both have six decimals
@@ -301,8 +371,15 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const l = await launched(gameId);
     const wallet = String(raw.from), sell = raw.side === 'sell', amount = units(raw.amount, DECIMALS);
     if (!k.isAddress(wallet) || (raw.side !== 'buy' && !sell)) throw new HttpError(400, 'Buy or sell, and with which wallet?');
+    if (!sell) mustBeOn(netOf(l.network));
+    if (l.kind === 'pump') {
+      const net = netOf(l.network);
+      const q = await pumpOf(l).trade({ mint: l.mint, creator: l.feesAt!, from: wallet, sell, amount, slippageBps: SLIPPAGE_BPS, ...(raw.atLeast === undefined ? {} : { atLeast: units(raw.atLeast, DECIMALS) }) });
+      if (q.min <= 0n) throw new HttpError(400, 'That is too little to trade');
+      const made = await o.chain.steps(l.network, k.address(wallet), [...room(400_000, net), ...q.ix], [], tipFor(400_000, net));
+      return { prepared: { ...made, opensAccount: true, token: { mint: l.mint, symbol: l.symbol, decimals: DECIMALS } }, pays: shown(amount, DECIMALS), out: shown(q.out, DECIMALS), atLeast: shown(q.min, DECIMALS), fee: shown(q.fee, DECIMALS) };
+    }
     const { m, key, n, net } = await on(l.network);
-    if (!sell) mustBeOn(net);
     const { dbc, p, c, state, full } = await market(l);
     const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
     if (full && !moved) throw new HttpError(409, 'This token is moving to the open market. Try again in a few minutes.');
@@ -336,9 +413,10 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   }
 
   /** Collects a game's fees and pays every share, in one transaction: all of it happens or none of it. */
-  const collect = (gameId: string): Promise<{ collected: string | null }> => withLock(`collect:${gameId}`, async () => {
+  const collect = (gameId: string, old?: Launch): Promise<{ collected: string | null; coin?: string }> => withLock(`collect:${gameId}`, async () => {
     if ((await closeClaim(gameId)) === 'waiting') return { collected: null };
-    const l = await launched(gameId);
+    const l = old ?? await launched(gameId);
+    if (l.kind === 'pump') return collectPump(gameId, l);
     const { dbc, state } = await market(l);
     const { key, n } = await on(l.network);
     const claimer = await claimerKey(l.network), me = key(claimer.address), mine = await ata(claimer.address, l.quote);
@@ -365,6 +443,48 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     }
     return { collected: got ? shown(got, DECIMALS) : null };
   });
+  /** Collects a pump.fun coin's fees. First they come to the game's own address, which can be done over and over and costs
+   *  nobody anything. Then one transaction sells half of them for dollars and pays every share: all of it happens or none. */
+  async function collectPump(gameId: string, l: Launch): Promise<{ collected: string | null; coin?: string }> {
+    const pump = pumpOf(l), net = netOf(l.network), claimer = await claimerKey(l.network), mine = await gameKey(l.network, gameId);
+    if (mine.address !== l.feesAt) throw new HttpError(503, 'The key that collects these fees is not the one they were promised to');
+    const { quote, usd } = pump.place, site = (net.test ? '' : o.feesTo ?? process.env.FEES_TO) || claimer.address, pot = (await tokens.rewardKey(gameId)).address;
+    const [box, purse, siteCoins, siteDollars, potDollars, creatorCoins] = await Promise.all([ataOf(mine.address, quote, T22), ataOf(mine.address, usd), ataOf(site, quote, T22), ataOf(site, usd), ataOf(pot, usd), ataOf(l.wallet, quote, T22)]);
+    const { owed } = await pump.look(l.mint, l.feesAt!), one = await pump.dollars();
+    const held = (await o.chain.held(l.network, box)) ?? 0n;
+    if (Number(owed + held) * one < Number(least)) return { collected: null };
+    // only the site's own accounts are opened with its money. The creator's was opened at launch: were it opened again here, closing it would be a way to drain the site
+    const payer = k.createNoopSigner(claimer.address), first: k.Instruction[] = [];
+    for (const [address, owner, mint, tokenProgram] of [[box, mine.address, quote, T22], [purse, mine.address, usd, t.TOKEN_PROGRAM_ADDRESS], [siteCoins, site, quote, T22], [siteDollars, site, usd, t.TOKEN_PROGRAM_ADDRESS], [potDollars, pot, usd, t.TOKEN_PROGRAM_ADDRESS]] as const) {
+      if ((await o.chain.held(l.network, address)) === null) first.push(t.getCreateAssociatedTokenIdempotentInstruction({ payer, ata: address, owner: k.address(owner), mint: k.address(mint), tokenProgram }));
+    }
+    if (first.length && !(await through(l.network, claimer, [...room(200_000, net), ...first]))) return { collected: null };
+    if (owed > 0n && !(await through(l.network, claimer, [...room(300_000, net), ...await pump.gather(l.mint, l.feesAt!, claimer.address)]))) return { collected: null };
+
+    const total = (await o.chain.held(l.network, box)) ?? 0n, s = dividePump(total);
+    if (s.sell <= 0n) return { collected: null };
+    // a sale gives a little more than it promises; that stays in the purse and is shared out the next time
+    const { ix, min } = await pump.change(mine.address, s.sell), d = divideDollars(min + ((await o.chain.held(l.network, purse)) ?? 0n));
+    const from = k.createNoopSigner(mine.address);
+    const coins = (destination: k.Address, amount: bigint) => t.getTransferCheckedInstruction({ source: box, mint: k.address(quote), destination, authority: from, amount, decimals: DECIMALS }, { programAddress: T22 });
+    const dollars = (destination: k.Address, amount: bigint) => t.getTransferInstruction({ source: purse, destination, authority: from, amount });
+    const pays = [coins(creatorCoins, s.creator), coins(siteCoins, s.platform), dollars(potDollars, d.rewards), dollars(siteDollars, d.inference)];
+    // no offer for a place in line here: there is no room left for it in the transaction
+    const made = await o.chain.steps(l.network, claimer.address, [...room(300_000, { ...net, test: true }), ...ix, ...pays], [claimer, mine]);
+    if (!(await landed(gameId, l, made, { ...d, coins: { creator: s.creator, platform: s.platform } }))) return { collected: null };
+    return { collected: shown(total, DECIMALS), coin: 'PUMP' };
+  }
+  /** Sends steps of the site's own that change nobody's books, and waits until they are through. */
+  async function through(network: string, claimer: k.KeyPairSigner, ix: k.Instruction[]): Promise<boolean> {
+    const made = await o.chain.steps(network, claimer.address, ix, [claimer]);
+    const { signature } = await o.chain.send(network, made.tx);
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const { status } = await o.chain.status(network, signature, made.lastValid).catch(() => ({ status: 'waiting' }));
+      if (status !== 'waiting') return status === 'done';
+    }
+    return false;
+  }
   async function openBox(l: Launch, claimer: k.KeyPairSigner, box: { address: k.Address; seed: string }): Promise<k.Instruction[]> {
     const payer = k.createNoopSigner(claimer.address), space = 165n;
     return [
@@ -381,6 +501,10 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
     const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(theirs === mine && source === mine ? [] : [pay(to, s.inference + s.platform)])]);
     const made = await o.chain.steps(l.network, claimer.address, [...room(400_000, netOf(l.network)), ...claim, ...parts], [claimer]);
+    return landed(gameId, l, made, s);
+  }
+  /** Writes a collection down, sends it, and waits for what becomes of it. */
+  async function landed(gameId: string, l: Launch, made: { tx: string; lastValid: string }, s: Shares & { coins?: Coins }): Promise<boolean> {
     o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, real: !netOf(l.network).test, ...s });
     await o.chain.send(l.network, made.tx).catch((err: Error) => console.error('fees:', err.message));
     for (let i = 0; i < 40; i++) {
@@ -395,14 +519,16 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const names = await readdir(path.join(dataDir(), 'launches')).catch(() => [] as string[]);
     for (const f of names) {
       const id = f.replace(/\.json$/, '');
-      if (!f.endsWith('.json') || !isId(id) || (await read(id))?.status !== 'done') continue;
+      if (!f.endsWith('.json') || !isId(id)) continue;
+      for (const old of await retired(id)) await collect(id, old).catch((err: Error) => console.error(`fees of an old token of ${id}:`, err.message));
+      if ((await read(id))?.status !== 'done') continue;
       await collect(id).catch((err: Error) => console.error(`fees of ${id}:`, err.message));
     }
   }
 
   /** What counts as the dollar on a network, if anything does. */
-  const dollar = async (id: string): Promise<string | null> => (await pads())[id]?.quote ?? USDC[id] ?? null;
+  const dollar = async (id: string): Promise<string | null> => (await pads())[id]?.quote ?? (Object.hasOwn(places, id) ? places[id]!.usd : USDC[id]) ?? null;
 
-  return { dollar, claimer: async (id = '') => (await claimerKey(id)).address as string, setUp, prepare, send, card, view, trade, collect, collectAll };
+  return { dollar, claimer: async (id = '') => (await claimerKey(id)).address as string, setUp, prepare, send, card, view, trade, collect: (gameId: string) => collect(gameId), collectAll };
 }
 export type Launcher = ReturnType<typeof createLauncher>;

@@ -175,7 +175,15 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
   and its rooms, against wallets the player has proved. Rewards leave the treasury through a small key per game
   (`data/tokens/<game>.key.json`), never beyond the allowance the owner signed, with limits per player and day, on test
   networks only: until outcomes are decided on a server, a player can fool a game into claiming one.
-- **Launching a token** (`server/launch.ts`): the owner's wallet signs one transaction that makes a token and its pool on a
+- **Launching a token on pump.fun** (`server/pump.ts`, `server/launch.ts`): what the real network uses for new tokens. The owner's
+  wallet signs one transaction that makes a pump.fun coin priced in $PUMP, with a creator fee of 1%, the most pump.fun allows. The
+  rate can never be changed. pump.fun takes a fee of its own on top, and decides where a coin starts and when it moves to the open market.
+  pump.fun keeps fees by creator and not by coin, so each game has a fee address of its own, worked out from `FEE_KEY_FILE` and the
+  game's id: a copy of that one key is a copy of them all. A collection first brings the fees to that address. Then one transaction
+  pays 30% to the creator and 20% to the platform in $PUMP, sells the other half for USDC on pump.fun's own market, and pays that
+  half to the site for the genie and half to the game's reward pot. The wallet of `FEE_KEY_FILE` needs a little SOL for this.
+  `test/pump.test.ts` runs it on pump.fun's own programs. No independent review. The terms below stay with the tokens launched on them.
+- **Launching a token with Meteora** (`server/launch.ts`): test networks, and tokens from before pump.fun. The owner's wallet signs one transaction that makes a token and its pool on a
   Meteora bonding curve, traded for USDC. Every trade pays 2.5%. Meteora keeps 0.5%. The site's fee key (`data/claimer.json`)
   collects the other 2% and, in the same transaction, pays 0.25% to the creator's wallet and 0.5% to the game's reward pot;
   1% for the genie and 0.25% for the platform stay with that key, and the ledger says how much of it is whose. A collection is
@@ -191,7 +199,7 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
 - **Paying with USDC** (`server/funding.ts`): the other way to pay for a game's genie, no token needed. The owner signs one
   transfer to the site's fee key that carries the deposit's own number; 1 USDC becomes $1 of budget once it has landed, and
   only once. It cannot be taken out again. From 1 to 1000 at a time, on test networks only until the review.
-- `test/chain.test.ts`, `test/funding.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's programs; `test/validator.ts` says where they go.
+- `test/chain.test.ts`, `test/funding.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/pump.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's and pump.fun's programs; `test/validator.ts` says where they go.
 
 ## Multiplayer hosting
 

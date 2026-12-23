@@ -28,6 +28,8 @@ import { createWisher, loadGenieModule } from './wish.ts';
 import type { GenieLoader } from './wish.ts';
 
 export type ServerOptions = {
+  /** Where tokens are launched on pump.fun, when that is not the usual places. */
+  pump?: Record<string, import('./pump.ts').PumpPlace>;
   port?: number; gamePort?: number; host?: string;
   appOrigin?: string; gameOrigin?: string;
   engineDir?: string; threeDir?: string; webDir?: string;
@@ -134,7 +136,7 @@ export async function startServers(o: ServerOptions = {}) {
   gamesRepo?.all().catch((err) => console.error('games repo:', (err as Error).message));
   const chainOptions = o.chain ?? { networks: networksFromEnv(), sponsor: env.SOLANA_SPONSOR === '1', sponsorPerUser: num(env.SPONSORED_PER_USER, 100), sponsorPerDay: num(env.SPONSORED_PER_DAY, 2000) };
   const chain = createChain(chainOptions);
-  const launcher = createLauncher({ chain, ledger, networks: chainOptions.networks, origin: appOrigin });
+  const launcher = createLauncher({ chain, ledger, networks: chainOptions.networks, origin: appOrigin, ...(o.pump && { pump: o.pump }) });
   const funding = createFunding({ chain, ledger, launcher, networks: chainOptions.networks });
   let collecting: Promise<void> | null = null;
   const collector = setInterval(() => { collecting ??= funding.settleAll().then(launcher.collectAll).catch((err: Error) => console.error('fees:', err.message)).finally(() => { collecting = null; }); }, num(env.COLLECT_FEES_MINUTES, 10) * 60_000);

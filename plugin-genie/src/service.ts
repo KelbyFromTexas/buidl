@@ -11,7 +11,7 @@ export type Pack = { id: string; title: string; by: string; blurb: string; licen
 export type NewPack = { title: string; blurb: string; license: string; share: number; assets: string[]; addons: string[]; rights: true };
 export type Token = {
   networks: { id: string; name: string; test: boolean }[];
-  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done' };
+  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin?: 'PUMP' | 'USDC' };
   market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
 };
 export type Tested = { ok: boolean; errors: string[]; stats?: { fps: number } | null };

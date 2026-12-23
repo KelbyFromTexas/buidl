@@ -13,25 +13,26 @@ import { createChain } from '../server/chain.ts';
 import { createLauncher } from '../server/launch.ts';
 import { openLedger } from '../server/ledger.ts';
 import { fakeWallet } from './fake-wallet.ts';
-import { hasMeteora, hasValidator, startValidator } from './validator.ts';
+import { hasMeteora, hasPump, hasValidator, startValidator } from './validator.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const ready = hasValidator && hasMeteora && existsSync(path.join(root, 'web', 'dist', 'index.html'));
-for (const real of [false, true]) test(`a launch from the studio to a player and back, with ${real ? 'real' : 'play'} money`, { skip: ready ? false : 'needs a test chain with Meteora and the built site' }, async () => {
+for (const kind of ['play', 'real', 'pump']) { const real = kind !== 'play', pump = kind === 'pump', coin = pump ? 'PUMP' : 'USDC'; test(`a launch from the studio to a player and back, with ${pump ? 'pump.fun and ' : ''}${real ? 'real' : 'play'} money`, { skip: ready && (!pump || hasPump) ? false : 'needs a test chain with Meteora and the built site' }, async () => {
   await mkdir(path.join(root, 'data', 'scratch'), { recursive: true });
   const tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'launch-page-'));
   process.env.DATA_DIR = tmp;
   delete process.env.TEMPLATES_DIR;
-  const [v, browser] = await Promise.all([startValidator(), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
+  const annKeys = generateKeyPairSync('ed25519');
+  const annAddress = k.getAddressDecoder().decode(annKeys.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32));
+  const [v, browser] = await Promise.all([startValidator(pump ? { pump: annAddress } : {}), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
   // "real" is the same private chain, told that it is the real one
   const net = real ? 'mainnet' : 'localnet', networks = [{ id: net, name: 'Test chain', url: v.url, test: !real, sends: !real, launches: true }];
   const feeKey = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
   process.env.FEE_KEY_FILE = path.join(tmp, 'fees.json');
   await writeFile(process.env.FEE_KEY_FILE, JSON.stringify([...Buffer.from(feeKey.d!, 'base64url'), ...Buffer.from(feeKey.x!, 'base64url')]));
-  const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, chain: { networks } });
+  const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, chain: { networks }, ...(!pump && { pump: {} }) }); // Meteora's side; pump.fun's is in pump.test.ts
   const errors: string[] = [];
-  const person = async () => {
-    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const person = async ({ publicKey, privateKey } = generateKeyPairSync('ed25519')) => {
     const raw = [...publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)];
     const signer = await k.createKeyPairSignerFromBytes(new Uint8Array([...privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32), ...raw]));
     const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
@@ -50,11 +51,11 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
   };
   const shot = (page: Page, n: string) => (process.env.SHOTS ? page.screenshot({ path: path.join(process.env.SHOTS, `${n}.png`) }) : null);
   try {
-    const [owner, ann] = await Promise.all([person(), person()]);
+    const [owner, ann] = await Promise.all([person(), person(annKeys)]);
     const books = openLedger({ file: ':memory:', testCredits: true });
-    const pad = createLauncher({ chain: createChain({ networks }), ledger: books, networks });
+    const pad = createLauncher({ chain: createChain({ networks }), ledger: books, networks, pump: {} });
     await Promise.all([owner.address, ann.address, await pad.claimer(net)].map((a) => v.fund(a, 5)));
-    const [token] = await Promise.all([owner.enter(), ann.enter(), v.token(ann.signer, ann.address, 5_000_000_000n, 6).then((quote) => pad.setUp(net, { quote, start: 3000, graduate: 25_000, send: true }))]);
+    const [token] = await Promise.all([owner.enter(), ann.enter(), pump ? null : v.token(ann.signer, ann.address, 5_000_000_000n, 6).then((quote) => pad.setUp(net, { quote, start: 3000, graduate: 25_000, send: true }))]);
     books.close();
     const post = async (p: string, body: object) => (await fetch(`${s.appOrigin}/api/${p}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json() as any;
     const g = await post('games', { title: 'Lamp town' });
@@ -68,7 +69,8 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
     assert.deepEqual([await f.getByLabel('Name').inputValue(), await f.getByLabel('Symbol').inputValue()], ['Lamp Coin', 'LAMP']);
     assert.equal(await owner.desk.count(), 0, 'a link opens no wallet');
     assert.equal(await f.getByText('This is real money.').count(), real ? 1 : 0);
-    await shot(o, 'l1');
+    await f.getByText(pump ? 'It becomes a pump.fun coin' : 'Each trade pays 2.5%').waitFor();
+    await shot(o, `l1${kind}`);
     await f.getByRole('button', { name: `Launch it with ${real ? 'real' : 'play'} money` }).click();
     await owner.desk.getByRole('button', { name: 'Test wallet' }).click();
     await owner.desk.getByText('a billion of them').waitFor();
@@ -89,29 +91,29 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
     const { slug } = (await (await fetch(`${s.appOrigin}/api/games/${g.id}`)).json()) as any;
     await a.goto(`${s.appOrigin}/play/${slug}?trade=sell&amount=1e9`);
     assert.equal(await a.getByRole('region', { name: 'Trade LAMP' }).getByLabel('Sell, in LAMP').inputValue(), '', 'only a plain number');
-    await a.goto(`${s.appOrigin}/play/${slug}?trade=buy&amount=200`);
+    await a.goto(`${s.appOrigin}/play/${slug}?trade=buy&amount=${pump ? 200000 : 200}`);
     const t = a.getByRole('region', { name: 'Trade LAMP' });
-    assert.equal(await t.getByLabel('Pay, in USDC').inputValue(), '200');
+    assert.equal(await t.getByLabel(`Pay, in ${coin}`).inputValue(), pump ? '200000' : '200');
     await t.getByText('A link filled this in').waitFor();
     assert.equal(await ann.desk.count(), 0);
     assert.equal(await t.getByText('This is real money.').count(), real ? 1 : 0);
-    await shot(a, 'l3');
+    await shot(a, `l3${kind}`);
     await t.getByRole('button', { name: 'See the price' }).click();
     await ann.desk.getByRole('button', { name: 'Test wallet' }).click();
-    await ann.desk.getByText('after a fee of 5 USDC').waitFor();
+    await ann.desk.getByText(pump ? /after a fee of 3825\.\d+ PUMP/ : 'after a fee of 5 USDC').waitFor();
     await ann.desk.getByText(real ? '(real money)' : '(play money)').waitFor();
-    await shot(a, 'l4');
+    await shot(a, `l4${kind}`);
     await ann.desk.getByRole('button', { name: 'Approve' }).click();
     await t.getByText('You bought LAMP.').waitFor();
     assert.deepEqual([new URL(a.url()).search, new URL(o.url()).search], ['', ''], 'a used link does not fill it in again');
 
     await o.reload();
     await o.getByRole('button', { name: 'Token', exact: true }).click();
-    await o.locator('.sums', { hasText: 'Fees waiting$4' }).waitFor();
+    await o.locator('.sums', { hasText: pump ? /Fees waiting1,961\.\d+ PUMP \(\$\d/ : 'Fees waiting$4' }).waitFor();
     await o.getByRole('button', { name: 'Collect now' }).click();
-    await o.getByText('$4 collected and shared out.').waitFor();
-    await o.locator('.sums', { hasText: 'Paid to the genie$2' }).waitFor();
-    await shot(o, 'l5');
+    await o.getByText(pump ? /1,961\.\d+ PUMP collected and shared out\./ : '$4 collected and shared out.').waitFor();
+    await o.locator('.sums', { hasText: pump ? /Paid to the genie\$\d.*Paid to you588\.\d+ PUMP/ : 'Paid to the genie$2' }).waitFor();
+    await shot(o, `l5${kind}`);
     await o.getByRole('button', { name: 'Budget', exact: true }).click();
     await o.getByText('Trading fees').waitFor();
     assert.deepEqual(errors, []);
@@ -122,4 +124,4 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
     await v.stop();
     await rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
-});
+}); }

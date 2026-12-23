@@ -73,12 +73,15 @@ export type Network = { id: string; name: string; test: boolean; sends: boolean;
 export type Holdings = { sol: string; tokens: { mint: string; amount: string; decimals: number; name: string; symbol: string; nft: boolean }[] };
 export type Prepared = { tx: string; lastValid: string; fee: string; sponsored: boolean; opensAccount: boolean; token: { mint: string; symbol: string; decimals: number } | null };
 
+/** What a token is bought with: $PUMP for a pump.fun coin, dollars for one of Meteora's. */
+export type Coin = 'PUMP' | 'USDC';
 /** The token a game launched itself, and how it is doing. `fees` is for its owner only. */
 export type Launched = {
-  networks: { id: string; name: string }[];
-  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done' };
+  networks: { id: string; name: string; coin: Coin }[];
+  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin: Coin };
   market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
-  fees?: { waiting: string; times: number; total: string; inference: string; rewards: string; creator: string; platform: string };
+  /** For a pump.fun coin `waiting` counts $PUMP, and `creatorCoins` is what its creator was paid in it. */
+  fees?: { waiting: string; waitingDollars?: number; creatorCoins: string; times: number; total: string; inference: string; rewards: string; creator: string; platform: string };
 };
 export type Item = { id: string; title: string; price: string; burn: boolean; once: boolean; needs: string[] };
 export type Gate = { id: string; title: string; mint: string; min: string };
@@ -200,7 +203,7 @@ export const api = {
   launch: (game: string, want: object) => post<Prepared>(`${g(game)}/launch`, want),
   sendLaunch: (game: string, tx: string) => post(`${g(game)}/launch/send`, { tx }),
   trade: (game: string, want: object) => post<{ prepared: Prepared; pays: string; out: string; atLeast: string; fee: string }>(`${g(game)}/launch/trade`, want),
-  collectFees: (game: string) => post<{ collected: string | null }>(`${g(game)}/launch/collect`, {}),
+  collectFees: (game: string) => post<{ collected: string | null; coin?: Coin }>(`${g(game)}/launch/collect`, {}),
   shop: (game: string) => get<Shop | null>(`${g(game)}/token`),
   pass: (game: string) => get<{ key?: string | null; closed?: string }>(`${g(game)}/token/pass`),
   tokenDesk: (game: string) => get<TokenDesk>(`${g(game)}/token/owner`),

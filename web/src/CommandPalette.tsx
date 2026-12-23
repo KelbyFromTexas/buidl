@@ -9,6 +9,7 @@ const PAGES: Command[] = [
   { label: 'Create a new game', hint: 'Genie', to: '/create' },
   { label: 'My Games', hint: 'Page', to: '/games' },
   { label: 'Marketplace', hint: 'Page', to: '/packs' },
+  { label: 'Docs: how it all works', hint: 'Page', to: '/docs' },
   { label: 'Your profile', hint: 'Page', to: '/me' },
   { label: 'Outside tools and access keys', hint: 'Page', to: '/tools' },
 ];

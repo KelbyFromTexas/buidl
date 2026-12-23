@@ -181,7 +181,7 @@ export const token = action('GENIE_TOKEN', 'Look at the token a Genie game launc
   async (g, a) => {
     const game = await g.find(a.game), t = await traded(g, game), m = t.market;
     const stage = m.stage === 'open' ? 'It trades on the open market.' : m.stage === 'moving' ? 'It is moving to the open market.' : `It has raised ${usd(m.raised)} of the ${usd(m.goal)} it needs to move to the open market.`;
-    return { text: `${q(t.name)} (${q(t.symbol)}) of ${game.title}, ${money(t.test)}: ${usd(m.price)} each, ${usd(m.value)} for all of them. ${stage}`, data: { ...about(game), mint: t.mint, price: m.price, value: m.value, stage: m.stage } };
+    return { text: `${q(t.name)} (${q(t.symbol)}) of ${game.title}, ${money(t.test)}: ${usd(m.price)} each, ${usd(m.value)} for all of them. It is bought with ${t.coin === 'PUMP' ? '$PUMP' : 'USDC'}. ${stage}`, data: { ...about(game), mint: t.mint, price: m.price, value: m.value, stage: m.stage } };
   });
 
 // These two make a link and nothing else. The site has no way for a key to launch or trade, and this plugin holds no wallet.
@@ -199,7 +199,7 @@ export const prepareLaunch = action('GENIE_PREPARE_LAUNCH', 'Fill in the launch 
   });
 
 export const prepareTrade = action('GENIE_PREPARE_TRADE', 'Fill in buying or selling a Genie game’s token and give the person a link. Trades nothing: they open the link, see the exact price and sign with their own wallet. Never advise whether to buy or sell.',
-  ['BUY_TOKEN', 'SELL_TOKEN'], [GAME, { name: 'side', description: 'buy or sell', required: true, schema: { type: 'string', enum: ['buy', 'sell'] } }, { name: 'amount', description: 'As the person said it: USDC to pay when buying, tokens to sell when selling', required: true, schema: { type: 'string', maxLength: 20 } }],
+  ['BUY_TOKEN', 'SELL_TOKEN'], [GAME, { name: 'side', description: 'buy or sell', required: true, schema: { type: 'string', enum: ['buy', 'sell'] } }, { name: 'amount', description: 'What to pay when buying, in the coin the token is priced in ($PUMP or USDC, see GENIE_TOKEN), or tokens to sell when selling. Never turn dollars into $PUMP yourself: ask the person', required: true, schema: { type: 'string', maxLength: 20 } }],
   'Buy 5 dollars of the Moon Farm token', { game: 'Moon Farm', side: 'buy', amount: '5' },
   async (g, a, tell) => {
     const side = a.side, amount = String(a.amount).trim();
@@ -210,7 +210,7 @@ export const prepareTrade = action('GENIE_PREPARE_TRADE', 'Fill in buying or sel
     if (t.market.stage === 'moving') throw new Error('This token is moving to the open market. Try again in a few minutes.');
     const url = `${g.api.url}/play/${game.slug}?${new URLSearchParams({ trade: side, amount })}`;
     await tell(url);
-    return { text: `Nothing is traded yet. The person has the link to ${side === 'buy' ? `buy ${q(t.symbol)} for ${amount} USDC` : `sell ${amount} ${q(t.symbol)}`} with ${money(t.test)}. The price now is ${usd(t.market.price)} each and can change; each trade pays a 2.5% fee. They see the exact amounts on the page before they sign.`, data: { ...about(game), url } };
+    return { text: `Nothing is traded yet. The person has the link to ${side === 'buy' ? `buy ${q(t.symbol)} for ${amount} ${t.coin ?? 'USDC'}` : `sell ${amount} ${q(t.symbol)}`} with ${money(t.test)}. The price now is ${usd(t.market.price)} each and can change; each trade pays ${t.coin === 'PUMP' ? '1% to the game and its site, and a fee to pump.fun' : 'a 2.5% fee'}. They see the exact amounts on the page before they sign.`, data: { ...about(game), url } };
   });
 
 export const actions = [createGame, wish, playtest, publish, undo, readCode, library, findPacks, getPack, sharePack, token, prepareLaunch, prepareTrade];
