@@ -4,7 +4,8 @@
 //   deep:    the large model builds something new
 import { findAddons, installAddon, removeAddon } from '../engine/addons.js';
 import type { Addon } from '../engine/addons.js';
-import { cleanTweaks, readTweaks, SCHEMA, writeTweaks } from '../engine/tweaks.js';
+import { cleanTweaks, MAX_ADDS, readTweaks, SCHEMA, writeTweaks } from '../engine/tweaks.js';
+import { GenieError } from './types.ts';
 
 export type Route = 'instant' | 'addon' | 'fast' | 'deep';
 export type Plan = { route: Route; tweaks?: Record<string, unknown>; summary?: string; steps?: string[]; code?: string };
@@ -58,7 +59,11 @@ function fought(code: string, key: string): boolean {
 
 function instant(code: string, patch: Record<string, unknown>): Plan | null {
   const now = readTweaks(code) as Record<string, any>;
-  if (patch.add) patch = { ...patch, add: [...(now.add ?? []), ...(Array.isArray(patch.add) ? patch.add : [])] };
+  if (Array.isArray(patch.add)) {
+    const add = [...(now.add ?? []), ...patch.add];
+    if (add.length > MAX_ADDS) throw new GenieError(`This game already has too many additions for that wish. The limit is ${MAX_ADDS} batches.`);
+    patch = { ...patch, add };
+  }
   const clean = cleanTweaks(patch) as Record<string, any>;
   const keys = Object.keys(clean);
   if (!keys.length || keys.some((k) => fought(code, k))) return null;
@@ -155,6 +160,7 @@ export async function planWish(wish: string, code: string, classify?: Classify, 
     return steps.length ? { route: 'deep', steps } : { route: 'deep' };
   } catch (err) {
     signal?.throwIfAborted();
+    if (err instanceof GenieError) throw err;
     return { route: 'deep' }; // a broken router must never break a wish
   }
 }

@@ -12,8 +12,9 @@ type Entry = { result: WishResult; games: string[] };
 
 export async function cacheKey(o: WishInput): Promise<string> {
   const engine = await readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8');
-  const wish = o.wish.toLowerCase().replace(/\s+/g, ' ').replace(/[.!\s]+$/, '').trim();
-  return createHash('sha256').update(JSON.stringify([engine, o.code, wish, o.history, o.memory ?? [], o.assets ?? []])).digest('hex');
+  // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
+  const context = [engine, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 
 export async function recall(key: string, gameId: string): Promise<WishResult | null> {

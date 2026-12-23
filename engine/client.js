@@ -110,7 +110,8 @@ export async function boot({ appOrigin, gameUrl }) {
 
   if (framed) {
     post('ready');
-    await Promise.race([inited, new Promise((r) => setTimeout(r, 4000))]);
+    // The parent owns retries. Starting without its reply would lose both the save and the room.
+    await inited;
   }
   const online = framed && !!player;
 

@@ -26,7 +26,7 @@ export function Profile() {
   };
 
   useEffect(() => {
-    document.title = 'Your profile · Genie';
+    document.title = 'Your profile · BUIDL';
     if (user) run(api.me());
     else setMe(null);
   }, [user?.id]);

@@ -31,7 +31,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
     return (
       <fieldset>
         <legend>Launch a token for this game</legend>
-        <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to Genie and 0.5% to Meteora, which runs the market.</p>
+        <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to BUIDL and 0.5% to Meteora, which runs the market.</p>
         <label>Name<input value={f.name} maxLength={32} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label>Symbol<input value={f.symbol} maxLength={10} onChange={(e) => setF({ ...f, symbol: e.target.value.toUpperCase() })} /></label>
         {wallets.length > 1 && (

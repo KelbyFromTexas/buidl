@@ -1,9 +1,9 @@
-// The community wish board: anyone signed in pitches and votes, the owner grants.
-import { readdir } from 'node:fs/promises';
-import path from 'node:path';
+// Each wish has one global id. The database enforces one vote per person.
+import type { DatabaseSync } from 'node:sqlite';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
-import { dataDir, isId, newId, readJson, withLock, writeAtomic } from './files.ts';
+import { isId, newId } from './files.ts';
+import { gameData, transaction } from './game-data.ts';
 
 export type Wish = {
   id: string; gameId: string; userId: string; name: string; text: string;
@@ -12,72 +12,61 @@ export type Wish = {
 const MAX_PER_GAME = 200;
 const MAX_OPEN_PER_USER = 20;
 
-const boardDir = () => path.join(dataDir(), 'wishes');
-const boardFile = (gameId: string) => {
-  if (!isId(gameId)) throw new HttpError(404, 'No such game');
-  return path.join(boardDir(), `${gameId}.json`);
-};
-const load = (gameId: string) => readJson<Wish[]>(boardFile(gameId), []);
-
-/** What a client may see: a vote count, not who voted. */
+/** A viewer may see a count and their own vote. */
 export function publicWish(w: Wish, viewer?: User | null) {
   const { voters, ...rest } = w;
   return { ...rest, votes: voters.length, voted: viewer ? voters.includes(viewer.id) : false };
 }
 
+const selectWish = `SELECT w.*, (SELECT json_group_array(userId) FROM votes WHERE wish=w.id) voters FROM wishes w`;
+function decode(row: Record<string, unknown>): Wish {
+  const { grantedVersion, voters, ...w } = row;
+  return { ...w, voters: JSON.parse(String(voters)), ...(grantedVersion === null ? {} : { grantedVersion }) } as Wish;
+}
+function get(db: DatabaseSync, id: string): Wish | null {
+  const row = db.prepare(`${selectWish} WHERE w.id=?`).get(id);
+  return row ? decode(row) : null;
+}
+
 export async function listWishes(gameId: string): Promise<Wish[]> {
-  return (await load(gameId)).sort((a, b) => b.voters.length - a.voters.length || a.at - b.at);
+  if (!isId(gameId)) throw new HttpError(404, 'No such game');
+  return gameData().prepare(`${selectWish} WHERE w.gameId=?`).all(gameId).map(decode)
+    .sort((a, b) => b.voters.length - a.voters.length || a.at - b.at);
 }
 
 export async function findWish(wid: string): Promise<Wish | null> {
-  if (!isId(wid)) return null;
-  let files: string[];
-  try {
-    files = await readdir(boardDir());
-  } catch {
-    return null;
-  }
-  for (const f of files) {
-    const gameId = f.replace(/\.json$/, '');
-    if (!f.endsWith('.json') || !isId(gameId)) continue;
-    const hit = (await load(gameId)).find((w) => w.id === wid);
-    if (hit) return hit;
-  }
-  return null;
+  return isId(wid) ? get(gameData(), wid) : null;
 }
 
-export function addWish(gameId: string, user: User, text: string): Promise<Wish> {
-  return withLock(`board:${gameId}`, async () => {
-    const all = await load(gameId);
-    if (all.filter((w) => w.userId === user.id && w.grantedVersion === undefined).length >= MAX_OPEN_PER_USER) {
-      throw new HttpError(429, 'You have enough open wishes on this game');
-    }
-    if (all.length >= MAX_PER_GAME) {
-      // Make room by dropping the oldest granted or least wanted wish.
-      const victim = [...all].sort((a, b) =>
-        Number(b.grantedVersion !== undefined) - Number(a.grantedVersion !== undefined) ||
-        a.voters.length - b.voters.length || a.at - b.at)[0]!;
-      all.splice(all.indexOf(victim), 1);
+export async function addWish(gameId: string, user: User, text: string): Promise<Wish> {
+  if (!isId(gameId)) throw new HttpError(404, 'No such game');
+  const db = gameData();
+  return transaction(db, () => {
+    const count = db.prepare('SELECT COUNT(*) n FROM wishes WHERE gameId=? AND userId=? AND grantedVersion IS NULL');
+    if (Number(count.get(gameId, user.id)!.n) >= MAX_OPEN_PER_USER) throw new HttpError(429, 'You have enough open wishes on this game');
+    if (Number(db.prepare('SELECT COUNT(*) n FROM wishes WHERE gameId=?').get(gameId)!.n) >= MAX_PER_GAME) {
+      db.prepare(`DELETE FROM wishes WHERE id=(SELECT id FROM wishes WHERE gameId=?
+        ORDER BY grantedVersion IS NOT NULL DESC, (SELECT COUNT(*) FROM votes WHERE wish=wishes.id), at, rowid LIMIT 1)`).run(gameId);
     }
     const wish: Wish = { id: newId(), gameId, userId: user.id, name: user.name, text, at: Date.now(), voters: [] };
-    all.push(wish);
-    await writeAtomic(boardFile(gameId), JSON.stringify(all));
+    db.prepare('INSERT INTO wishes (id,gameId,userId,name,text,at) VALUES (?,?,?,?,?,?)')
+      .run(wish.id, gameId, user.id, wish.name, text, wish.at);
     return wish;
   });
 }
 
-function update(gameId: string, wid: string, change: (w: Wish) => void): Promise<Wish> {
-  return withLock(`board:${gameId}`, async () => {
-    const all = await load(gameId);
-    const wish = all.find((w) => w.id === wid);
-    if (!wish) throw new HttpError(404, 'No such wish');
-    change(wish);
-    await writeAtomic(boardFile(gameId), JSON.stringify(all));
-    return wish;
+function update(w: Wish, change: (db: DatabaseSync) => void): Wish {
+  const db = gameData();
+  return transaction(db, () => {
+    if (!db.prepare('SELECT 1 FROM wishes WHERE id=? AND gameId=?').get(w.id, w.gameId)) throw new HttpError(404, 'No such wish');
+    change(db);
+    return get(db, w.id)!;
   });
 }
 
-export const vote = (w: Wish, user: User) =>
-  update(w.gameId, w.id, (x) => { if (!x.voters.includes(user.id)) x.voters.push(user.id); });
-export const markGranted = (w: Wish, version: number) =>
-  update(w.gameId, w.id, (x) => { x.grantedVersion = version; });
+export async function vote(w: Wish, user: User): Promise<Wish> {
+  return update(w, (db) => db.prepare('INSERT INTO votes VALUES (?,?) ON CONFLICT DO NOTHING').run(w.id, user.id));
+}
+export async function markGranted(w: Wish, version: number): Promise<Wish> {
+  return update(w, (db) => db.prepare('UPDATE wishes SET grantedVersion=? WHERE id=?').run(version, w.id));
+}

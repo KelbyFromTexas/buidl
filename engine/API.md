@@ -310,7 +310,8 @@ dropped player keeps the same id for 30 seconds. `world.spectating` is true for 
 
 ## `world.wallet` (Solana)
 Only when the wish asks for wallets or tokens. The app shows the player every request in its own window; a game never
-sees a key. All calls resolve to `{ ok, error?, signature? }` and never throw, so always handle `!ok`.
+sees a key. All calls resolve to `{ ok, error?, signature?, warning? }` and never throw, so always handle `!ok`.
+With `ok: true` and a `warning`, the action succeeded but balances may be stale. Call `refresh()` and never repeat the payment.
 - `await connect()`: call it from a press or a prompt, never in `setup`. Then `address`, `network { id, name, test }`,
   `sol`, `tokens [{ mint, amount, symbol, name, nft }]`, `nfts`, `amount(mint)`, `holds(mint, min = 1)`. `await refresh()`
   looks again. `world.on('wallet', () => ...)` fires on every change.

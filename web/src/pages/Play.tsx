@@ -61,7 +61,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
     api.game(id).then(
       (g) => {
         setGame(g);
-        document.title = `${g.title} · Genie`;
+        document.title = `${g.title} · BUIDL`;
       },
       (e) => setError(e.message),
     );

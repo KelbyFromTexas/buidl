@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 import type { Browser, Route } from 'playwright-core';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { frameCsp } from '../server/csp.ts';
-import { MAX_CODE_CHARS } from './prompt.ts';
+import { MAX_CODE_BYTES } from '../server/store.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
 export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats };
@@ -161,7 +161,7 @@ function parseProbe(raw: unknown): Probe {
  * so that nobody tries to "fix" a good game.
  */
 export async function testGame(code: string, opts: Options = {}): Promise<TestResult> {
-  if (code.length > MAX_CODE_CHARS) return { ok: false, errors: [`game.js is over the ${MAX_CODE_CHARS} character limit`] };
+  if (Buffer.byteLength(code) > MAX_CODE_BYTES) return { ok: false, errors: [`game.js is over the ${MAX_CODE_BYTES} byte limit`] };
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
   await acquire();
   let browser: Browser | undefined;

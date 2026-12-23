@@ -24,7 +24,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
 
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
   const load = useCallback(() => api.packs(q).then(setPacks, fail), [q]);
-  useEffect(() => { document.title = 'Packs · Genie'; }, []);
+  useEffect(() => { document.title = 'Marketplace · BUIDL'; }, []);
   useEffect(() => {
     if (restoring) return;
     const timer = setTimeout(load, q ? 250 : 0);
@@ -161,7 +161,7 @@ function MakePack({ games, onDone }: { games: Game[]; onDone(p: Pack): void }) {
       </label>
       <label>Your share of what a game using it earns, in percent
         <input type="number" min={0} max={30} step={1} value={share} onChange={(e) => setShare(Number(e.target.value))} />
-        <small>Written down only. Genie does not pay anybody yet.</small>
+        <small>Written down only. BUIDL does not pay anybody yet.</small>
       </label>
       <label><span><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I made this, or I am allowed to share it</span></label>
       <button className="primary" disabled={!!busy || !rights || !picked.size || !title.trim()}>{busy || 'Share it'}</button>

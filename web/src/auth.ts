@@ -5,6 +5,8 @@ export type Config = { gameOrigin: string; privyAppId: string | null; genie: 'ap
 
 type State = {
   user: User | null;
+  /** Changes when an account leaves. Pending sign-in actions can still finish on the same page. */
+  session: number;
   mode: 'guest' | 'privy' | null;
   /** True while a remembered wallet session is still being restored. */
   restoring: boolean;
@@ -47,6 +49,7 @@ let restored: Promise<void> = Promise.resolve();
 
 export const auth = createStore<State>({
   user: null,
+  session: 0,
   mode: null,
   restoring: false,
   asking: false,
@@ -73,7 +76,9 @@ export async function getToken(): Promise<string | null> {
 }
 
 function signedIn(user: User, mode: 'guest' | 'privy') {
-  auth.set({ user, mode, asking: false, restoring: false, privyError: null });
+  const previous = auth.get();
+  const session = previous.user && previous.user.id !== user.id ? previous.session + 1 : previous.session;
+  auth.set({ user, session, mode, asking: false, restoring: false, privyError: null });
   for (const w of waiters) w.resolve(user);
   waiters = [];
 }
@@ -133,7 +138,7 @@ export function privySignedOut() {
   privyHandle = null;
   if (auth.get().mode === 'privy') {
     save(null);
-    auth.set({ user: null, mode: null });
+    auth.set({ user: null, mode: null, session: auth.get().session + 1 });
   }
   auth.set({ restoring: false });
   settleRestore();
@@ -148,7 +153,7 @@ export async function signOut() {
   const { mode } = auth.get();
   save(null);
   guestToken = null;
-  auth.set({ user: null, mode: null });
+  auth.set({ user: null, mode: null, session: auth.get().session + 1 });
   if (mode === 'privy') await privyHandle?.logout().catch(() => {});
 }
 

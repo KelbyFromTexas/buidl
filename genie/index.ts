@@ -2,17 +2,18 @@ import Anthropic from '@anthropic-ai/sdk';
 import { runApiWish } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
-import { dailyBudget, FALLBACK_MODEL, isDown } from './cost.ts';
+import { estimate } from './budget.ts';
+import { gameSource } from './code.ts';
+import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
-import { meter, spentToday } from './metrics.ts';
+import { meter } from './metrics.ts';
 import { planSteps } from './plan.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
-import { describeLayout, readLayout, writeLayout } from '../engine/layout.js';
-import { readTweaks, writeTweaks } from '../engine/tweaks.js';
+import { writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
 import { testGame, warmBrowser } from './test-game.ts';
-import { GenieError } from './types.ts';
+import { BudgetError, GenieError } from './types.ts';
 import type { Purse, WishInput, WishResult } from './types.ts';
 
 export type { GenieEvent, WishInput, WishResult } from './types.ts';
@@ -47,20 +48,11 @@ export function genieMode(): 'api' | 'claude-cli' | 'off' {
 
 /** Turns a wish into a tested game.js. Throws an Error with a player-readable message on failure. */
 export async function grantWish(o: WishInput): Promise<WishResult> {
-  // What was arranged by hand is not the genie's to rewrite, and can be long: it reads a summary, and the line is put back.
-  const layout = readLayout(o.code);
-  if (!Object.keys(layout).length) return grant(o);
-  const result = await grant({ ...o, code: writeLayout(o.code, {}), memory: [...(o.memory ?? []), describeLayout(layout)] });
-  return { ...result, code: writeLayout(result.code, layout) };
-}
-
-async function grant(o: WishInput): Promise<WishResult> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
   const deadline = AbortSignal.timeout(WISH_TIMEOUT_MS);
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
-  const input = { ...o, signal };
-  const run = meter(o.purse);
+  const run = meter(o.purse, warmBrowser);
   let ok = false;
   try {
     o.onEvent({ type: 'status', text: 'The Genie is listening...' });
@@ -72,41 +64,43 @@ async function grant(o: WishInput): Promise<WishResult> {
       ok = true;
       return known;
     }
-    const client = mode === 'api' ? new Anthropic() : null;
-    const classify: Classify = client
-      ? async (system, text, sig) => {
-        const m = await client.messages.create({ model: SMALL_MODEL(), max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
-        run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, SMALL_MODEL());
-        return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-      }
-      : (system, text, sig) => askCli(system, text, sig, { model: SMALL_MODEL(), usage: (u) => run.use(u, SMALL_MODEL()) });
-    const plan = await run.time('classify', async () => planWish(o.wish, o.code, classify, signal, o.owner ? await library(o.owner) : []));
+    const { code, layoutDescription, assemble } = gameSource(o.code);
+    const input = { ...o, code, layoutDescription, signal };
+    const client = mode === 'api' ? new Anthropic({ maxRetries: 0 }) : null;
+    const router = SMALL_MODEL();
+    // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
+    const classify: Classify = (system, text, sig) => run.time('classify', async () => {
+      if (!client) return askCli(system, text, sig, { model: router, usage: (u) => run.use(u, router) });
+      const m = await client.messages.create({ model: router, max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
+      run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
+      return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    }, estimate(router, Buffer.byteLength(system) + Buffer.byteLength(text), 300));
+    const plan = await planWish(o.wish, code, classify, signal, o.owner ? await library(o.owner) : []);
     run.m.route = plan.route;
     if (plan.route === 'instant') {
       ok = true;
-      return { code: writeTweaks(o.code, plan.tweaks), summary: plan.summary!, tweaks: plan.tweaks };
+      return { code: assemble(writeTweaks(code, plan.tweaks)), summary: plan.summary!, tweaks: plan.tweaks };
     }
     if (plan.route === 'addon') {
       ok = true;
-      return { code: plan.code!, summary: plan.summary! };
+      return { code: assemble(plan.code!), summary: plan.summary! };
     }
-    if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget. Settings still work; new building opens again tomorrow.');
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
-    warmBrowser(); // ready by the time the code is written
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
-    const test: typeof testGame = model ? (code, opts) => testGame(code, { ...opts, quick: true }) : testGame;
-    const build = (m?: string) => client
-      ? run.time('model', () => runApiWish(input, { client, test, model: m, use: run.use }))
-      : runCliWish(input, {
-        test: m ? test : testGame, meter: run, model: m,
+    function build(m?: string) {
+      const test: typeof testGame = (candidate, opts) => testGame(assemble(candidate), { ...opts, quick: !!model && m === model });
+      if (client) return runApiWish(input, { client, test, model: m, meter: run });
+      return runCliWish(input, {
+        test, meter: run, model: m,
         // a second look costs time, so only for big builds, and only when asked for
         review: !m && process.env.GENIE_REVIEW === '1',
       });
+    }
     let result;
     try {
       result = await build(model);
     } catch (err) {
-      if (signal.aborted || o.purse?.empty()) throw err;
+      if (signal.aborted || err instanceof BudgetError || o.purse?.empty()) throw err;
       if (model && (err instanceof GenieError || isDown(err))) {
         run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
         o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
@@ -117,9 +111,7 @@ async function grant(o: WishInput): Promise<WishResult> {
         result = await build(FALLBACK_MODEL());
       } else throw err;
     }
-    // settings made earlier survive a rewrite that dropped their line
-    const tweaks = readTweaks(o.code);
-    if (Object.keys(tweaks).length && !Object.keys(readTweaks(result.code)).length) result.code = writeTweaks(result.code, tweaks);
+    result.code = assemble(result.code);
     ok = true;
     // kept for next time, after the player already has their game
     if (o.owner) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
@@ -142,14 +134,13 @@ export async function plan(goal: string, signal?: AbortSignal, purse?: Purse): P
   run.m.route = 'plan';
   let ok = false;
   try {
-    if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget.');
     const model = SMALL_MODEL();
-    const steps = await run.time('model', () => planSteps(goal, async (system, text) => {
+    const steps = await planSteps(goal, (system, text) => run.time('model', async () => {
       if (mode !== 'api') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
-      const m = await new Anthropic().messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
+      const m = await new Anthropic({ maxRetries: 0 }).messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-    }));
+    }, estimate(model, Buffer.byteLength(system) + Buffer.byteLength(text), 1500)));
     if (!steps.length) throw new GenieError('The Genie could not plan that. Try saying it another way.');
     ok = true;
     return steps;
