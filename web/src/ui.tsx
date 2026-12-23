@@ -3,6 +3,7 @@ import { ProveWallet } from './WalletDesk.tsx';
 import { Cubes } from './Cubes.tsx';
 import { auth, cancelSignIn, guestSignIn, randomName, startPrivyLogin } from './auth.ts';
 import { Modal } from './modal.tsx';
+import './sitewide-account.css';
 
 export function SignInDialog({ privy }: { privy: boolean }) {
   const { privyError } = auth.use();
@@ -25,16 +26,19 @@ export function SignInDialog({ privy }: { privy: boolean }) {
   // native top-layer dialog during that handoff; otherwise the provider's
   // controls would be behind an inert background. If it is dismissed, a
   // visible return action preserves the original waiter's sign-in flow.
-  if (providerHandoff && !privyError) return <div className="provider-handoff" role="status">
+  if (providerHandoff && !privyError) return <div className="provider-handoff account-provider-handoff" role="status">
     <p>Continue in the email sign-in window.</p>
     <button onClick={() => setProviderHandoff(false)}>Return to guest sign-in</button>
     <button className="quiet" onClick={cancelSignIn}>Cancel sign-in</button>
   </div>;
   return (
     <Modal label="Sign in" onDismiss={cancelSignIn}>
-      <form className="dialog" onSubmit={submit}>
-        <Cubes size={56} />
-        <h2>Who is building?</h2>
+      <form className="dialog account-dialog account-sign-in" onSubmit={submit}>
+        <header className="account-dialog-header">
+          <div className="account-dialog-mark"><Cubes size={56} /></div>
+          <p className="account-kicker">Your BUIDL account</p>
+          <h2>Who is building?</h2>
+        </header>
         <label>
           Your name
           <input data-initial-focus value={name} maxLength={24} onChange={(e) => setName(e.target.value)} />
@@ -49,7 +53,7 @@ export function SignInDialog({ privy }: { privy: boolean }) {
             Sign in with email
           </button>
         )}
-        <p className="muted">Or sign in with a Solana wallet:</p>
+        <p className="muted account-dialog-divider">Or sign in with a Solana wallet:</p>
         <ProveWallet />
         <button type="button" className="quiet" onClick={cancelSignIn}>
           Not now
