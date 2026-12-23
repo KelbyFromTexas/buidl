@@ -293,10 +293,10 @@ export function createApi(o: ApiOptions) {
       if (is('PUT', 'packs/:')) return sendJson(res, 200, packs.publicPack(await packs.changePack(me, arg!, await readBody(req)), me));
       if (is('DELETE', 'packs/:')) { await packs.removePack(me, arg!); return sendJson(res, 200, {}); }
       if (is('POST', 'packs/:/get')) {
-        const { game: gid } = await readBody(req);
+        const { game: gid, seen } = await readBody(req);
         const game = gid === undefined ? null : (await owned(req, String(gid))).game;
         if (game && o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
-        const { pack, version } = await packs.getPack(me, arg!, game);
+        const { pack, version } = await packs.getPack(me, arg!, game, seen);
         return sendJson(res, 200, { pack: packs.publicPack(pack, me), version });
       }
       throw new HttpError(404, 'Not found');
