@@ -2,7 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { runApiWish } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
-import { meter } from './metrics.ts';
+import { dailyBudget, FALLBACK_MODEL, isDown } from './cost.ts';
+import { meter, spentToday } from './metrics.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
 import { readTweaks, writeTweaks } from '../engine/tweaks.js';
@@ -62,22 +63,23 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     const classify: Classify = client
       ? async (system, text, sig) => {
         const m = await client.messages.create({ model: SMALL_MODEL(), max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
-        run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 });
+        run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, SMALL_MODEL());
         return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
       }
-      : (system, text, sig) => askCli(system, text, sig, { model: SMALL_MODEL(), usage: run.use });
+      : (system, text, sig) => askCli(system, text, sig, { model: SMALL_MODEL(), usage: (u) => run.use(u, SMALL_MODEL()) });
     const plan = await run.time('classify', () => planWish(o.wish, o.code, classify, signal));
     run.m.route = plan.route;
     if (plan.route === 'instant') {
       ok = true;
       return { code: writeTweaks(o.code, plan.tweaks), summary: plan.summary!, tweaks: plan.tweaks };
     }
+    if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget. Settings still work; new building opens again tomorrow.');
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     warmBrowser(); // ready by the time the code is written
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     const test: typeof testGame = model ? (code, opts) => testGame(code, { ...opts, quick: true }) : testGame;
     const build = (m?: string) => client
-      ? run.time('model', () => runApiWish(input, { client, test, model: m }))
+      ? run.time('model', () => runApiWish(input, { client, test, model: m, use: run.use }))
       : runCliWish(input, {
         test: m ? test : testGame, meter: run, model: m,
         // a second look costs time, so only for big builds, and only when asked for
@@ -87,10 +89,16 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     try {
       result = await build(model);
     } catch (err) {
-      if (!model || signal.aborted || !(err instanceof GenieError)) throw err;
-      run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
-      o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
-      result = await build(undefined);
+      if (signal.aborted) throw err;
+      if (model && (err instanceof GenieError || isDown(err))) {
+        run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
+        o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
+        result = await build(undefined);
+      } else if (!model && isDown(err)) {
+        run.m.route = 'deep>fallback';
+        o.onEvent({ type: 'status', text: 'My first lamp is dark, trying another...' });
+        result = await build(FALLBACK_MODEL());
+      } else throw err;
     }
     // settings made earlier survive a rewrite that dropped their line
     const tweaks = readTweaks(o.code);

@@ -32,7 +32,7 @@ export type Me = {
 };
 
 export type Metrics = {
-  wishes: number; errorRate: number; rollbackRate: number; reused: number;
+  wishes: number; cost: number; spentToday: number; errorRate: number; rollbackRate: number; reused: number;
   routes: {
     route: string; count: number; failed: number; outputTokens: number; promptCache: number;
     ms: Record<string, number[]>;

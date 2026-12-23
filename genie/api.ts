@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { applyEdit, takeMemory, tidySummary } from './code.ts';
+import type { Usage } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
 import { GenieError } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
@@ -36,7 +37,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-export type ApiDeps = { client: Pick<Anthropic, 'messages'>; test: Tester; model?: string };
+export type ApiDeps = { client: Pick<Anthropic, 'messages'>; test: Tester; model?: string; use?: (u: Usage, model: string) => void };
 
 export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResult> {
   const model = deps.model ?? (process.env.GENIE_MODEL || DEFAULT_MODEL);
@@ -133,6 +134,8 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         });
         message = await stream.finalMessage();
         streamFailures = 0;
+        const u = message.usage;
+        if (u) deps.use?.({ input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0 }, model);
       } catch (err) {
         o.signal?.throwIfAborted();
         // Unparseable eager tool input or a dropped connection: ask again. API errors are final (the SDK retries them itself).

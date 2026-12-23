@@ -108,3 +108,8 @@ history. The developer numbers are at `/dev` (local CLI mode, or `GENIE_METRICS=
 | Original | 15-34 s | 35 s | 80 s |
 | Routing and edit-only replies | under 10 ms | 19-23 s | 70 s |
 | Quick play-test for small edits | under 10 ms | 17-19 s | not remeasured |
+
+## Spending and outages
+`GENIE_DAILY_BUDGET_USD` stops new building for the day once the estimate (API list price) reaches it;
+settings and reused wishes keep working. If the main model is unreachable, the wish is retried once on
+`GENIE_FALLBACK_MODEL` (Sonnet).

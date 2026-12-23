@@ -136,12 +136,14 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   let input = base;
   let file = o.code; // what edit blocks apply to
 
+  const modelName = deps.model || process.env.GENIE_MODEL || DEFAULT_MODEL;
+
   /** One look at the screenshot. A fix is kept only if it applies and still passes. */
   async function review(done: WishResult, image: Buffer): Promise<WishResult | null> {
     try {
       const reply = await timed('model', () => ask(system,
         `${wishPrompt({ ...o, code: done.code })}\n\nThis wish has been carried out and the game passes its test; the screenshot shows it running. If the wished change is visible and framed well, reply with just OK. Otherwise fix it with edit blocks.`,
-        o.signal, { model: deps.model, usage: meter?.use, image }));
+        o.signal, { model: deps.model, usage: (u) => meter?.use(u, modelName), image }));
       if (!reply.includes('<<<<<<< SEARCH')) return null;
       const fixed = applyBlocks(done.code, reply).code;
       const again = await timed('test', () => deps.test(fixed, { signal: o.signal }));
@@ -156,7 +158,7 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     o.signal?.throwIfAborted();
     o.onEvent({ type: 'status', text: attempt === 1 ? 'The Genie is writing...' : 'The Genie is fixing its spell...' });
-    const reply = await timed('model', () => ask(system, input, o.signal, { model: deps.model, usage: meter?.use }));
+    const reply = await timed('model', () => ask(system, input, o.signal, { model: deps.model, usage: (u) => meter?.use(u, modelName) }));
     o.signal?.throwIfAborted();
     let { code, text } = extractCode(reply);
     if (code === null && reply.includes('<<<<<<< SEARCH')) {

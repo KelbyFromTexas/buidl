@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { cacheKey, recall, remember } from '../genie/cache.ts';
-import { summary } from '../genie/metrics.ts';
+import { spentToday, summary } from '../genie/metrics.ts';
+import { isDown, price } from '../genie/cost.ts';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
@@ -107,4 +108,15 @@ test('a finished wish is reused once per other game, and only for identical inpu
   assert.equal(await recall(key, 'b'), null);
   const s = await summary(path.join(process.env.DATA_DIR, 'none'));
   assert.equal(s.wishes, 0);
+});
+
+test('calls are priced, the day is totted up, and only outages change model', async () => {
+  assert.equal(price('claude-opus-5-6', { input: 1e6, output: 1e6, cacheRead: 0 }), 24);
+  assert.ok(price('something-new', { input: 1, output: 0, cacheRead: 0 }) > price('claude-opus-5-6', { input: 1, output: 0, cacheRead: 0 }));
+  const dir = await mkdtemp(path.join(tmpdir(), 'spend-'));
+  const file = path.join(dir, 'm.jsonl');
+  await writeFile(file, [{ at: Date.now(), cost: 0.5 }, { at: Date.now() - 2 * 86_400_000, cost: 9 }, { at: Date.now() }].map((r) => JSON.stringify(r)).join('\n') + '\nbroken\n');
+  assert.equal(await spentToday(file), 0.5);
+  assert.ok(isDown(new Error('The claude CLI reported an error: overloaded')));
+  assert.ok(!isDown(new Error('The Genie will not grant that wish.')));
 });

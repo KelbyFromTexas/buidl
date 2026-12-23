@@ -18,7 +18,7 @@ export function Dev() {
     <main className="profile">
       <h1>Genie numbers</h1>
       <p>
-        {data.wishes} wishes · {data.errorRate}% failed · {data.rollbackRate}% undone · {data.reused}% reused
+        {data.wishes} wishes · {data.errorRate}% failed · {data.rollbackRate}% undone · {data.reused}% reused · ${data.cost.toFixed(2)} in all, ${data.spentToday.toFixed(2)} today (at API list price)
       </p>
       {data.routes.map((r) => (
         <section key={r.route}>

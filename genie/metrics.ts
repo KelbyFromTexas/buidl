@@ -1,11 +1,12 @@
 // One line per wish: where the time and the tokens went. No wish text, no code, no player ids.
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { price } from './cost.ts';
 
 export type Usage = { input: number; output: number; cacheRead: number };
 export type Metric = {
   at: number; route: string; ok: boolean; total: number;
-  classify: number; context: number; model: number; test: number; usage: Usage;
+  classify: number; context: number; model: number; test: number; usage: Usage; cost?: number;
 };
 
 const file = () => path.join(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'), 'genie-metrics.jsonl');
@@ -15,6 +16,20 @@ export async function note(m: Metric): Promise<void> {
   await appendFile(file(), `${JSON.stringify(m)}\n`);
 }
 export const rollback = () => note({ at: Date.now(), route: 'undo', ok: true, total: 0, classify: 0, context: 0, model: 0, test: 0, usage: { input: 0, output: 0, cacheRead: 0 } });
+
+/** Dollars spent since midnight UTC. */
+export async function spentToday(from = file()): Promise<number> {
+  const since = Date.parse(new Date().toISOString().slice(0, 10));
+  const text = await readFile(from, 'utf8').catch(() => '');
+  return text.split('\n').reduce((sum, l) => {
+    try {
+      const r = JSON.parse(l) as Metric;
+      return r.at >= since ? sum + (r.cost ?? 0) : sum;
+    } catch {
+      return sum;
+    }
+  }, 0);
+}
 
 /** P50 / P95 / P99 and the rest, per route. */
 export async function summary(from = file()) {
@@ -27,6 +42,8 @@ export async function summary(from = file()) {
   const share = (n: number, of: number) => (of ? Math.round((100 * n) / of) : 0);
   return {
     wishes: wishes.length,
+    cost: wishes.reduce((n, r) => n + (r.cost ?? 0), 0),
+    spentToday: await spentToday(from),
     errorRate: share(wishes.filter((r) => !r.ok).length, wishes.length),
     rollbackRate: share(rows.length - wishes.length, wishes.length),
     reused: share(wishes.filter((r) => r.route === 'cached').length, wishes.length),
@@ -59,7 +76,8 @@ export function meter() {
         m[key] += Math.round(performance.now() - from);
       }
     },
-    use(u: Partial<Usage>): void {
+    use(u: Partial<Usage>, model = ''): void {
+      m.cost = (m.cost ?? 0) + price(model, { input: 0, output: 0, cacheRead: 0, ...u });
       for (const k of ['input', 'output', 'cacheRead'] as const) m.usage[k] += u[k] ?? 0;
     },
     async save(ok: boolean): Promise<void> {
