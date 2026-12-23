@@ -1,0 +1,220 @@
+/* Studio-specific expression of BUIDL's public design system. The existing
+   creator-workspace grid, iframe, panels and compact document flow are kept. */
+main.studio.sitewide-studio {
+  --studio-base: var(--background-deep);
+  --studio-panel: var(--background-secondary);
+  --studio-raised: var(--background-elevated);
+  --studio-inset: #091017;
+  --studio-edge: #293746;
+  --studio-control: var(--border-control);
+  --studio-accent: var(--brand-primary);
+  --studio-gold: var(--brand-gold);
+  --studio-soft-teal: #102c2d;
+  --studio-soft-gold: #292518;
+  --studio-radius: 9px;
+  color: var(--text-primary);
+  background: var(--studio-base);
+}
+
+/* Project identity: the running revision, editing revision and published
+   revision are separate real states. Accents reflect existing state only. */
+main.studio.sitewide-studio .creator-top {
+  background: linear-gradient(112deg, #0e1b25 0%, var(--studio-panel) 49%, #0b141e 100%);
+  border-color: var(--studio-edge);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+}
+main.studio.sitewide-studio .creator-identity { gap: 7px; }
+main.studio.sitewide-studio .creator-identity::before { content: ''; width: 3px; height: 22px; flex: 0 0 3px; border-radius: 2px; background: var(--studio-gold); }
+main.studio.sitewide-studio .creator-identity a { color: var(--text-secondary); font-size: .82rem; font-weight: 600; text-decoration: none; }
+main.studio.sitewide-studio .creator-identity a:hover { color: var(--studio-accent); text-decoration: underline; }
+main.studio.sitewide-studio .creator-identity > span { color: var(--text-tertiary); font-size: .82rem; }
+main.studio.sitewide-studio .creator-identity strong { color: var(--text-primary); font: 700 1.18rem/1.2 var(--display); letter-spacing: -.025em; }
+main.studio.sitewide-studio .creator-revisions { gap: 5px; }
+main.studio.sitewide-studio .creator-revisions span {
+  background: var(--studio-inset); border: 1px solid var(--studio-edge); border-radius: 6px;
+  font: 500 .75rem/1.4 'Geist',system-ui,sans-serif; font-variant-numeric: tabular-nums; color: var(--text-secondary);
+  padding: 4px 7px;
+}
+main.studio.sitewide-studio .creator-revisions .studio-revision-playing[data-ready='true'] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-revisions .studio-revision-published[data-published='true'] { color: var(--studio-gold); background: var(--studio-soft-gold); border-color: #795e2e; }
+main.studio.sitewide-studio .studio-presence { display:inline-flex; align-items:center; gap:5px; font-size:.79rem; white-space:nowrap; }
+main.studio.sitewide-studio .studio-presence::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--studio-accent); flex:none; }
+main.studio.sitewide-studio .creator-top-actions { gap: 5px; }
+main.studio.sitewide-studio .creator-top-actions > button:not(.primary) { background: var(--studio-inset); border-color: var(--studio-control); min-width: 55px; color: var(--text-secondary); }
+main.studio.sitewide-studio .creator-top-actions > button[aria-pressed=true] { background: var(--studio-soft-teal); color: var(--brand-highlight); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-top-actions > button.primary, main.studio.sitewide-studio .creator-panel button.primary {
+  color: var(--on-brand); background: var(--studio-accent); border-color: var(--studio-accent); font-weight: 700;
+  box-shadow: 0 4px 14px rgba(53,243,218,.08);
+}
+main.studio.sitewide-studio .creator-top-actions > button.primary:hover:not(:disabled), main.studio.sitewide-studio .creator-panel button.primary:hover:not(:disabled) { background: var(--brand-highlight); border-color: var(--brand-highlight); }
+
+/* Tools are compact, command-like controls rather than oversized marketing
+   buttons. SVGs disappear on constrained widths without changing names. */
+main.studio.sitewide-studio .creator-toolbar { background: var(--studio-panel); border-color: var(--studio-edge); gap: 7px; }
+main.studio.sitewide-studio .creator-toolbar-group { padding-right: 8px; gap: 5px; border-color: var(--studio-edge); }
+main.studio.sitewide-studio .creator-toolbar button {
+  color: var(--text-secondary); background: var(--studio-raised); border-color: var(--studio-control);
+  border-radius: 7px; font-weight: 550; gap: 5px; padding-inline: 9px;
+}
+main.studio.sitewide-studio .studio-tool-icon { flex: 0 0 15px; opacity: .85; }
+main.studio.sitewide-studio .creator-toolbar button:hover:not(:disabled), main.studio.sitewide-studio .creator-top-actions > button:not(.primary):hover:not(:disabled) { color: var(--text-primary); background: var(--background-interactive); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-toolbar button[aria-pressed=true] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--studio-accent); box-shadow: inset 0 -2px 0 var(--studio-accent); }
+main.studio.sitewide-studio .creator-project-menu { gap: 6px; }
+main.studio.sitewide-studio .creator-project-menu > span { color: var(--text-tertiary); font: 600 .73rem/1.4 var(--display); text-transform: uppercase; letter-spacing: .08em; }
+main.studio.sitewide-studio .creator-project-menu select { background: var(--studio-inset); color: var(--text-primary); border-color: var(--studio-control); border-radius: 7px; }
+
+/* Keep the onboarding and live-state strip deliberately shallow so the game
+   remains the primary surface, especially on a narrow touch device. */
+main.studio.sitewide-studio .creator-onboarding { background: #0b1720; border-color: var(--studio-edge); }
+main.studio.sitewide-studio .onboarding-heading > span > b { font-family: var(--display); font-weight: 700; font-size: .9rem; letter-spacing: -.012em; }
+main.studio.sitewide-studio .onboarding-heading small { color: var(--text-tertiary); font-size: .77rem; }
+main.studio.sitewide-studio .onboarding-heading button { color: var(--studio-accent); }
+main.studio.sitewide-studio .onboarding-steps li { border: 1px solid var(--studio-edge); background: var(--studio-inset); border-radius: var(--studio-radius); }
+main.studio.sitewide-studio > .notice { background: var(--studio-panel); border-radius: 7px; border-inline-start: 3px solid var(--studio-accent); }
+main.studio.sitewide-studio > .notice.studio-preview-status { font-variant-numeric: tabular-nums; }
+main.studio.sitewide-studio > .notice.studio-preview-status.is-ready { background: linear-gradient(90deg,var(--studio-soft-teal),var(--studio-panel) 55%); color: var(--text-primary); }
+main.studio.sitewide-studio > .notice.studio-preview-status.is-preparing { background: linear-gradient(90deg,var(--studio-soft-gold),var(--studio-panel) 55%); border-inline-start-color: var(--studio-gold); }
+main.studio.sitewide-studio > .notice.studio-preview-status.is-failed,
+main.studio.sitewide-studio > .notice.bad { color: var(--text-primary); background: var(--surface-error); border-inline-start-color: var(--danger); }
+main.studio.sitewide-studio .studio-preview-status::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-inline-end: 7px; background: var(--studio-accent); vertical-align: 2px; }
+main.studio.sitewide-studio .studio-preview-status.is-preparing::before { background: var(--studio-gold); }
+main.studio.sitewide-studio .studio-preview-status.is-failed::before { background: var(--danger); }
+
+/* No overlay, transform, pointer handling, iframe selectors, or grid sizing
+   changes: the actual running viewport and authoring frame stay untouched. */
+main.studio.sitewide-studio .creator-grid { background: var(--studio-base); }
+main.studio.sitewide-studio .creator-viewport { background: var(--studio-base); }
+main.studio.sitewide-studio .creator-viewport-hint { background: var(--studio-inset); color: var(--text-secondary); border-color: var(--studio-edge); border-radius: 6px; padding: 4px 8px; }
+main.studio.sitewide-studio .creator-viewport .errors { border-color: var(--danger); }
+
+/* Unified inspector, content tray and Genie. Borders and elevation, not blur
+   or oversized shadows, establish the working hierarchy. */
+main.studio.sitewide-studio .creator-panel { background: var(--studio-panel); border-color: var(--studio-edge); }
+main.studio.sitewide-studio .creator-panel-head {
+  background: linear-gradient(100deg,#14232f,var(--studio-panel) 85%);
+  border-bottom-color: var(--studio-edge); box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+}
+main.studio.sitewide-studio .creator-panel-head strong { color: var(--text-primary); font-family: var(--display); font-size: .83rem; font-weight: 700; letter-spacing: .075em; }
+main.studio.sitewide-studio .creator-panel-head strong::before { content:''; display:inline-block; width:7px; height:7px; border-radius:2px; background:var(--studio-accent); margin-inline-end:8px; vertical-align:1px; }
+main.studio.sitewide-studio .creator-genie .creator-panel-head strong::before { background: var(--studio-gold); }
+main.studio.sitewide-studio .creator-panel-head button { color: var(--text-secondary); background: var(--studio-inset); border-color: var(--studio-control); padding-inline: 9px; border-radius: 6px; font-size: .83rem; }
+main.studio.sitewide-studio .creator-panel-head button:hover:not(:disabled) { color: var(--brand-highlight); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-panel-body { scrollbar-color: #3c5263 var(--studio-panel); }
+main.studio.sitewide-studio .creator-panel-body h2,
+main.studio.sitewide-studio .creator-panel-body h3 { color: var(--text-primary); font-family: var(--display); font-weight: 700; letter-spacing: -.02em; }
+main.studio.sitewide-studio .creator-panel-body h2 { font-size: 1.2rem; line-height: 1.3; }
+main.studio.sitewide-studio .creator-panel-body h3 { font-size: .98rem; line-height: 1.35; }
+main.studio.sitewide-studio .creator-panel-body label { color: var(--text-secondary); }
+main.studio.sitewide-studio .creator-panel-body button:not(.primary):not(.quiet), main.studio.sitewide-studio .creator-panel-body .button:not(.primary) { background: var(--studio-raised); color: var(--text-primary); border-color: var(--studio-control); border-radius: 7px; }
+main.studio.sitewide-studio .creator-panel-body button:not(.primary):not(.quiet):hover:not(:disabled), main.studio.sitewide-studio .creator-panel-body .button:not(.primary):hover { background: var(--background-interactive); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-panel-body button[aria-pressed=true], main.studio.sitewide-studio .creator-panel-body button[aria-selected=true] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--studio-accent); }
+main.studio.sitewide-studio .creator-panel-body button.quiet { color: var(--text-secondary); background: transparent; }
+main.studio.sitewide-studio .creator-panel-body button.quiet:hover:not(:disabled) { color: var(--studio-accent); }
+main.studio.sitewide-studio .creator-panel-body button.quiet.bad { color: var(--danger); }
+main.studio.sitewide-studio .creator-panel-body button.quiet.bad:hover:not(:disabled) { background: var(--surface-error); border-color: var(--danger); }
+main.studio.sitewide-studio .creator-panel-body :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select) { background: var(--studio-inset); border-color: var(--studio-control); color: var(--text-primary); border-radius: 7px; max-width: 100%; }
+main.studio.sitewide-studio .creator-panel-body :is(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--studio-accent); }
+main.studio.sitewide-studio .creator-panel-body :is(button, a, input, textarea, select, summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+main.studio.sitewide-studio .creator-panel-body .muted, main.studio.sitewide-studio .creator-panel-body small { color: var(--text-secondary); }
+
+/* Form groups, test receipts, diagnostics, account-safe project controls and
+   asset inspector share one consistent work surface. */
+main.studio.sitewide-studio .creator-panel-body :is(.quality-card,.world-authoring .authoring-group,.content-inspector,.content-import,.content-jobs,.content-make,.content-health,.content-catalog-card,.content-comparison,.content-bulk,.content-remove,.token fieldset,.creator-metadata,.creator-run-item,.creator-candidate) {
+  border: 1px solid var(--studio-edge); border-radius: var(--studio-radius);
+  background: linear-gradient(145deg,var(--studio-raised),var(--studio-panel) 90%);
+}
+main.studio.sitewide-studio .creator-panel-body :is(.quality-meta,.content-facts) dt { color: var(--text-tertiary); font-size: .78rem; }
+main.studio.sitewide-studio .creator-panel-body :is(.quality-meta,.content-facts) dd { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+main.studio.sitewide-studio .creator-panel-body :is(.history li,.board li,.things li,.lines li,.team-panel li) { border-color: var(--studio-edge); }
+main.studio.sitewide-studio .creator-panel-body .history li.current { background: var(--studio-soft-gold); border-inline-start: 2px solid var(--studio-gold); padding-inline-start: 8px; }
+main.studio.sitewide-studio .creator-panel-body .history li.current p { color: var(--studio-gold); }
+main.studio.sitewide-studio .creator-panel-body .quality-shot { border: 1px solid var(--studio-edge); border-radius: var(--studio-radius); background: var(--studio-inset); }
+main.studio.sitewide-studio .creator-panel-body :is(.quality-diff pre,.console,.manifest) { color: var(--text-secondary); background: var(--studio-inset); border: 1px solid var(--studio-edge); border-radius: 7px; }
+main.studio.sitewide-studio .creator-panel-body .console .warn { color: var(--studio-gold); }
+main.studio.sitewide-studio .creator-panel-body .console .error { color: var(--danger); }
+main.studio.sitewide-studio .creator-panel-body .token .sum, main.studio.sitewide-studio .creator-panel-body .sums { font-variant-numeric: tabular-nums; }
+main.studio.sitewide-studio .creator-panel-body .token progress, main.studio.sitewide-studio .creator-panel-body .content-health progress { accent-color: var(--studio-accent); }
+
+/* Authoring stays precise: keep scene tree, transform inputs and code editor
+   structurally unchanged; only restyle their boundaries, focus and hierarchy. */
+main.studio.sitewide-studio .world-authoring .world-mode { border-color: var(--border-active); background: var(--studio-soft-teal); border-radius: var(--studio-radius); }
+main.studio.sitewide-studio .world-authoring .world-mode span { color: var(--brand-highlight); }
+main.studio.sitewide-studio .world-authoring .world-tree { border: 1px solid var(--studio-edge); border-radius: 7px; background: var(--studio-inset); }
+main.studio.sitewide-studio .world-authoring .world-tree li.selected { outline: 1px solid var(--border-active); outline-offset: -1px; background: var(--studio-soft-teal); }
+main.studio.sitewide-studio .world-authoring .scene-name { color: var(--text-primary); }
+main.studio.sitewide-studio .creator-panel-body .editor .code { border-color: var(--studio-control); background: var(--studio-inset); border-radius: var(--studio-radius); box-shadow: inset 0 0 0 1px rgba(9,16,23,.65); }
+main.studio.sitewide-studio .creator-panel-body .editor .code pre { color: var(--text-tertiary); background: #111d27; border-right: 1px solid var(--studio-edge); }
+main.studio.sitewide-studio .creator-panel-body .editor .code textarea { color: var(--text-primary); background: transparent; border: 0; border-radius: 0; }
+main.studio.sitewide-studio .creator-panel-body .editor .code textarea:focus-visible { outline-offset: -2px; }
+
+/* Content library: retained list/grid controls, inspector, model preview and
+   paid/disabled provider states. No new images or simulated content added. */
+main.studio.sitewide-studio .asset-content { padding: 0; }
+main.studio.sitewide-studio .content-tabs { background: var(--studio-inset); border: 1px solid var(--studio-edge); padding: 5px; border-radius: var(--studio-radius); }
+main.studio.sitewide-studio .content-tabs button[aria-pressed=true] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--studio-accent); }
+main.studio.sitewide-studio .content-item { border-color: var(--studio-edge); background: var(--studio-raised); border-radius: var(--studio-radius); }
+main.studio.sitewide-studio .content-item:hover { border-color: var(--border-active); }
+main.studio.sitewide-studio .asset-content .selected { background: var(--studio-soft-teal); border-color: var(--studio-accent); }
+main.studio.sitewide-studio .content-thumb, main.studio.sitewide-studio .content-model-canvas { color: var(--text-secondary); background-color: var(--studio-inset); border-radius: 6px; }
+main.studio.sitewide-studio .content-model-canvas { background-image: linear-gradient(var(--border-subtle) 1px,transparent 1px),linear-gradient(90deg,var(--border-subtle) 1px,transparent 1px); background-size: 24px 24px; }
+main.studio.sitewide-studio .content-id { color: var(--text-tertiary); }
+main.studio.sitewide-studio .content-notice { background: var(--studio-soft-teal); border: 1px solid var(--border-active); border-radius: 7px; }
+
+/* Wish interaction and revision receipts. Availability and budget messaging
+   use the actual existing provider and run state, never a decorative status. */
+main.studio.sitewide-studio .creator-composer { gap: 10px; }
+main.studio.sitewide-studio .creator-composer .said { margin-inline-start: 0; padding: 9px 11px; color: var(--brand-highlight); background: var(--studio-soft-teal); border: 1px solid var(--border-active); border-radius: 8px; }
+main.studio.sitewide-studio .creator-composer .said.bad { color: var(--danger); border-color: var(--danger); background: var(--surface-error); }
+main.studio.sitewide-studio .creator-provider { border: 1px solid var(--studio-edge); background: var(--studio-inset); border-radius: 8px; padding: 7px 9px; font-size: .77rem; line-height: 1.6; }
+main.studio.sitewide-studio .creator-provider b { color: var(--brand-highlight); }
+main.studio.sitewide-studio .creator-provider[data-provider='off'] b { color: var(--studio-gold); }
+main.studio.sitewide-studio .creator-provider button { color: var(--text-secondary); padding: 4px 6px; }
+main.studio.sitewide-studio .creator-composer .line { background: var(--studio-inset); border: 1px solid var(--studio-control); border-radius: 11px; padding: 7px; }
+main.studio.sitewide-studio .creator-composer .line:focus-within { border-color: var(--studio-accent); }
+main.studio.sitewide-studio .creator-composer .line textarea { background: transparent; color: var(--text-primary); border: 0; border-radius: 6px; padding: 7px; font-size: .98rem; }
+main.studio.sitewide-studio .creator-composer .line textarea:focus-visible { outline-offset: -2px; }
+main.studio.sitewide-studio .creator-field { color: var(--text-secondary); font-size: .81rem; }
+main.studio.sitewide-studio .creator-field textarea { font-size: .86rem; }
+main.studio.sitewide-studio .creator-checkbox { background: var(--studio-inset); border: 1px solid var(--studio-edge); border-radius: 8px; padding: 6px 8px; }
+main.studio.sitewide-studio .creator-context-preview { border: 1px solid var(--studio-edge); background: var(--studio-inset); border-radius: 8px; padding: 6px 8px; }
+main.studio.sitewide-studio .creator-context-preview summary { color: var(--text-secondary); font-weight: 600; }
+main.studio.sitewide-studio .creator-context-preview[open] summary { color: var(--brand-highlight); }
+main.studio.sitewide-studio .creator-context-preview .ideas { margin-top: 7px; }
+main.studio.sitewide-studio .creator-chips button { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--border-active); }
+main.studio.sitewide-studio .creator-run-timeline { border-top-color: var(--studio-edge); }
+main.studio.sitewide-studio :is(.creator-run-item,.creator-candidate) summary { color: var(--text-primary); font-family: var(--display); font-weight: 600; }
+main.studio.sitewide-studio :is(.creator-run-item,.creator-candidate) pre { background: var(--studio-inset); border-color: var(--studio-edge); }
+
+/* Preserve compact header height and the previously verified stacked panel
+   document flow. Keep labels readable and skin-only icons out of the way. */
+@media (max-width: 1100px) {
+  main.studio.sitewide-studio .studio-tool-icon { display: none; }
+}
+@media (max-width: 700px), (max-height: 540px) {
+  main.studio.sitewide-studio .creator-top { gap: 4px 8px; }
+  main.studio.sitewide-studio .creator-identity { gap: 5px; }
+  main.studio.sitewide-studio .creator-identity strong { font-size: 1.05rem; }
+  main.studio.sitewide-studio .creator-revisions { gap: 4px; }
+  main.studio.sitewide-studio .creator-revisions span { font-size: .72rem; padding: 3px 5px; }
+  main.studio.sitewide-studio .creator-top-actions { gap: 4px; }
+  main.studio.sitewide-studio .creator-toolbar { gap: 5px; }
+  main.studio.sitewide-studio .creator-toolbar-group { gap: 4px; padding-right: 0; border: 0; }
+  main.studio.sitewide-studio .creator-toolbar button { padding-inline: 8px; min-height: var(--control-min,44px); }
+  main.studio.sitewide-studio .creator-project-menu > span { font-size: .72rem; }
+  main.studio.sitewide-studio .creator-panel-head strong { font-size: .77rem; letter-spacing: .06em; }
+  main.studio.sitewide-studio .creator-panel-body { padding: 10px; }
+  main.studio.sitewide-studio .creator-panel-body .quality-meta { grid-template-columns: minmax(70px,auto) minmax(0,1fr); }
+}
+@media (hover: none), (pointer: coarse) {
+  main.studio.sitewide-studio .creator-toolbar button,
+  main.studio.sitewide-studio .creator-top-actions button,
+  main.studio.sitewide-studio .creator-panel-head button,
+  main.studio.sitewide-studio .creator-panel-body button,
+  main.studio.sitewide-studio .creator-panel-body .button,
+  main.studio.sitewide-studio .creator-project-menu select { min-height: 44px; }
+  main.studio.sitewide-studio .asset-content .content-star { min-width: 44px; min-height: 44px !important; }
+  main.studio.sitewide-studio .creator-context-preview summary { min-height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  main.studio.sitewide-studio *, main.studio.sitewide-studio *::before, main.studio.sitewide-studio *::after { animation: none !important; transition: none !important; }
+}

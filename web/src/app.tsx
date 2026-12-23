@@ -9,6 +9,7 @@ import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
 import './creator.css';
 import './landing-shell.css';
+import './sitewide.css';
 
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 // Download the current route only. The creator's edit/hosting/token panels
@@ -30,7 +31,7 @@ class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
-    return this.state.failed ? <main className="center"><Notice bad>This page could not load. Your saved games are still on the server.</Notice><button onClick={() => location.reload()}>Reload page</button></main> : this.props.children;
+    return this.state.failed ? <main className="center sitewide-state"><div className="sitewide-state-card"><Cubes size={62} state="sad" /><p className="sitewide-kicker">Page unavailable</p><h1>Try again.</h1><Notice bad>This page could not load. Your saved games are still on the server.</Notice><button className="primary" onClick={() => location.reload()}>Reload page</button></div></main> : this.props.children;
   }
 }
 
@@ -115,11 +116,12 @@ export function App() {
   const join = /^\/join\/([a-z0-9]{10})\/?$/.exec(path);
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   const inStudio = game?.[1] === 'g';
+  const inPlayer = !!named || game?.[1] === 'p';
   const active = inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/' : path;
   return (
     <>
       <a className="creator-skip" href="#main-content">Skip to content</a>
-      <header className={`shell creator-shell${inStudio ? ' in-studio' : ''}${path === '/' ? ' landing-shell' : ''}`}>
+      <header className={`shell creator-shell landing-shell${inStudio ? ' in-studio' : ''}${inStudio || inPlayer ? ' workspace-shell' : ''}`}>
         <Link href="/" className="brand" aria-label="BUIDL home">
           <Cubes size={34} />
           BUIDL
@@ -136,7 +138,7 @@ export function App() {
         </button>
         {user ? (
           <>
-            <Link className="who" href="/me">{user.name}</Link>
+            <Link className="who" href="/me" aria-current={path === '/me' ? 'page' : undefined}>{user.name}</Link>
             <button
               className="quiet"
               onClick={() => confirm('Sign out? Without a wallet or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
@@ -152,10 +154,11 @@ export function App() {
           )
         )}
       </header>
-      <RouteBoundary key={path}><Suspense fallback={<main className="center route-loading" data-route-loading="true" aria-busy="true"><p role="status">Opening page…</p></main>}>
+      <RouteBoundary key={path}><Suspense fallback={<main className="center route-loading sitewide-state" data-route-loading="true" aria-busy="true"><div className="sitewide-state-card"><Cubes size={62} state="planning" /><p className="sitewide-kicker">BUIDL</p><p role="status">Opening page…</p></div></main>}>
       {!config ? (
-        <main className="center" data-route-loading={error ? undefined : 'true'}>
-          {error ? <Notice bad>BUIDL is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Loading BUIDL…</p>}
+        <main className="center sitewide-state" data-route-loading={error ? undefined : 'true'} aria-busy={!error}>
+          <div className="sitewide-state-card"><Cubes size={62} state={error ? 'sad' : 'planning'} /><p className="sitewide-kicker">BUIDL</p>
+          {error ? <><h1>Connection interrupted.</h1><Notice bad>BUIDL is unreachable: {error}. Reload to try again.</Notice><button className="primary" onClick={() => location.reload()}>Reload page</button></> : <p role="status" className="muted">Loading BUIDL…</p>}</div>
         </main>
       ) : path === '/' ? (
         <Home key={session} />
@@ -173,7 +176,7 @@ export function App() {
         // Discard the one-time key, including any late response, as soon as its owner leaves.
         <Tools key={session} />
       ) : path === '/me' ? (
-        <Profile key={session} />
+        <Profile key={session} emailEnabled={!!config.privyAppId} />
       ) : join ? (
         <Join key={join[1]} id={join[1]!} />
       ) : named ? (
@@ -183,11 +186,9 @@ export function App() {
       ) : game ? (
         <Play key={game[2]} config={config} id={game[2]} />
       ) : (
-        <main className="center">
-          <Notice>There is nothing behind this door.</Notice>
-          <Link className="button" href="/">
-            Back home
-          </Link>
+        <main className="center sitewide-state">
+          <div className="sitewide-state-card"><Cubes size={76} state="idle" /><p className="sitewide-kicker">404 / World not found</p><h1>Uncharted territory.</h1>
+          <Notice>There is nothing behind this door.</Notice><Link className="button primary large" href="/">Back home</Link></div>
         </main>
       )}
       </Suspense></RouteBoundary>

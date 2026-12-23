@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import '../sitewide-docs-tools.css';
 import { Link } from '../router.tsx';
 
 const A = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
@@ -66,6 +67,7 @@ const PARTS: [string, string, ReactNode][] = [
   </>],
   ['fees', 'Where the fees go', <>
     <p>Each trade pays a creator fee of 1%. That is the most pump.fun allows, and it is fixed at launch for good.</p>
+    <div className="sitewide-docs-table" role="region" aria-label="Creator fee breakdown" tabIndex={0}>
     <table>
       <thead><tr><th>Goes to</th><th>Share of a trade</th><th>Paid in</th></tr></thead>
       <tbody>
@@ -75,6 +77,7 @@ const PARTS: [string, string, ReactNode][] = [
         <tr><td>BUIDL</td><td>0.20%</td><td>$PUMP</td></tr>
       </tbody>
     </table>
+    </div>
     <p><strong>pump.fun takes its own fee on top.</strong> In December 2026 that was 0.95% while a token is on the curve, so about 1.95% in all. pump.fun can change its own part.</p>
     <p>For example, a trade of 100,000 $PUMP pays 1,000 $PUMP in creator fees: 300 to the creator, 200 to BUIDL, and 500 sold for USDC. Half of that USDC goes to the genie and half to the reward pot.</p>
     <h3>How they are collected</h3>
@@ -120,17 +123,59 @@ const PARTS: [string, string, ReactNode][] = [
   </>],
 ];
 
+// Group the existing section anchors without changing their names, order or URLs.
+const GROUPS = [
+  { label: 'Create & play', sections: ['start', 'account', 'genie', 'studio', 'multiplayer'] },
+  { label: 'Tokens & rewards', sections: ['launch', 'market', 'fees', 'old', 'rewards'] },
+  { label: 'Creator resources', sections: ['market-packs', 'agents'] },
+  { label: 'Safety & answers', sections: ['safety', 'questions'] },
+] as const;
+const wideToc = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 920px)').matches;
+const activeSection = () => typeof location !== 'undefined' ? location.hash.slice(1) : '';
+
 export function Docs() {
+  const [tocOpen, setTocOpen] = useState(wideToc);
+  const [active, setActive] = useState(activeSection);
   useEffect(() => {
     document.title = 'Docs · BUIDL';
+    const hashChanged = () => setActive(activeSection());
+    const media = window.matchMedia('(min-width: 920px)');
+    const layoutChanged = (event: MediaQueryListEvent) => setTocOpen(event.matches);
+    window.addEventListener('hashchange', hashChanged);
+    media.addEventListener('change', layoutChanged);
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    return () => { window.removeEventListener('hashchange', hashChanged); media.removeEventListener('change', layoutChanged); };
   }, []);
   return (
-    <main className="docs">
-      <nav aria-label="On this page">{PARTS.map(([id, title]) => <a key={id} href={`#${id}`}>{title}</a>)}</nav>
-      <article>
-        <h1>How BUIDL works</h1>
-        {PARTS.map(([id, title, body]) => <section key={id} id={id} aria-labelledby={`${id}-t`}><h2 id={`${id}-t`}>{title}</h2>{body}</section>)}
+    <main className="docs sitewide-docs">
+      <nav className="sitewide-docs-nav" aria-label="On this page">
+        <details open={tocOpen} onToggle={event => setTocOpen(event.currentTarget.open)}>
+          <summary>On this page <span aria-hidden="true">{tocOpen ? '−' : '+'}</span></summary>
+          <div className="sitewide-docs-nav-inner">
+            {GROUPS.map(group => (
+              <div className="sitewide-docs-nav-group" key={group.label}>
+                <p>{group.label}</p>
+                <ul>{PARTS.filter(([id]) => (group.sections as readonly string[]).includes(id)).map(([id, title]) => (
+                  <li key={id}><a href={`#${id}`} aria-current={active === id ? 'location' : undefined}>{title}</a></li>
+                ))}</ul>
+              </div>
+            ))}
+          </div>
+        </details>
+      </nav>
+      <article className="sitewide-docs-article">
+        <header className="sitewide-guide-hero">
+          <p className="sitewide-guide-kicker"><span aria-hidden="true" /> BUIDL / Documentation</p>
+          <h1>How BUIDL works</h1>
+          <p className="sitewide-guide-lead">A guide to building worlds, playing together, publishing, outside tools and understanding tokens and safety.</p>
+          <div className="sitewide-guide-index" aria-hidden="true"><span>01 / Create</span><span>02 / Explore</span><span>03 / Understand</span></div>
+        </header>
+        {PARTS.map(([id, title, body], index) => (
+          <section key={id} id={id} aria-labelledby={`${id}-t`} className={id === 'safety' ? 'sitewide-docs-section sitewide-docs-safety' : 'sitewide-docs-section'}>
+            <div className="sitewide-docs-section-heading"><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><h2 id={`${id}-t`}>{title}</h2></div>
+            <div className="sitewide-docs-section-body">{body}</div>
+          </section>
+        ))}
       </article>
     </main>
   );

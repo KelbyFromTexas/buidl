@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Network } from './api.ts';
 import { answerDesk, desk, pick, proveWallet, short, type Signer } from './wallet.ts';
 import { Modal } from './modal.tsx';
+import './sitewide-account.css';
 
 /** 37638468.7331 as 37,638,468.7331: every digit stays. */
 const spaced = (n = '') => n.replace(/^\d+/, (w) => w.replace(/\B(?=(\d{3})+$)/g, ','));
@@ -57,7 +58,8 @@ export function WalletDesk() {
   const busy = step === 'signing' || step === 'waiting';
   return (
     <Modal label="Wallet" onDismiss={busy ? undefined : () => answerDesk(false)}>
-      <div className="dialog desk">
+      <div className="dialog desk account-dialog account-wallet-review">
+        <p className="account-kicker">Wallet review</p>
         {step === 'choose' ? (
           <>
             <h2>{own ? 'Which wallet?' : 'Connect a wallet?'}</h2>

@@ -4,6 +4,8 @@ import { auth, requireUser } from '../auth.ts';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
 import { Email, Wallets } from '../Wallets.tsx';
+import { Cubes } from '../Cubes.tsx';
+import '../sitewide-account.css';
 
 const CHOICES: { key: 'color' | 'skin' | 'hair' | 'pants'; label: string; colors: number[] }[] = [
   { key: 'color', label: 'Shirt', colors: [0xff5a6e, 0xffb23e, 0x3ecf8e, 0x4aa8ff, 0xa97bff, 0xff7ac8] },
@@ -14,7 +16,7 @@ const CHOICES: { key: 'color' | 'skin' | 'hair' | 'pants'; label: string; colors
 const HATS = ['straw', 'cap', 'bow', 'none'];
 const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 
-export function Profile() {
+export function Profile({ emailEnabled }: { emailEnabled: boolean }) {
   const { user, restoring } = auth.use();
   const [me, setMe] = useState<Me | null>(null);
   const [code, setCode] = useState('');
@@ -33,20 +35,41 @@ export function Profile() {
 
   if (!user)
     return (
-      <main className="center">
-        <Notice>Sign in to keep a profile, saves and friends.</Notice>
-        <button disabled={restoring} onClick={() => void requireUser().catch(() => {})}>Sign in</button>
+      <main className="center account-entry">
+        <section className="account-entry-card">
+          <div className="account-entry-mark"><Cubes size={64} /></div>
+          <p className="account-kicker">Your account</p>
+          <h1>Make it yours.</h1>
+          <Notice>Sign in to keep a profile, saves and friends.</Notice>
+          <button className="primary" disabled={restoring} onClick={() => void requireUser().catch(() => {})}>Sign in</button>
+        </section>
       </main>
     );
-  if (!me) return <main className="center">{error ? <Notice bad>{error}</Notice> : <p className="muted">Opening…</p>}</main>;
+  if (!me) return <main className="center account-entry"><section className="account-entry-card"><div className="account-entry-mark"><Cubes size={56} /></div><p className="account-kicker">Your account</p><h1>Profile</h1>{error ? <Notice bad>{error}</Notice> : <p className="muted" role="status">Opening…</p>}</section></main>;
 
   const wear = (change: Avatar) => run(api.setAvatar({ ...me.avatar, ...change }));
   const earned = Object.entries(me.achievements);
+  const achievementCount = earned.reduce((total, [, list]) => total + Object.keys(list).length, 0);
   return (
-    <main className="profile">
+    <main className="profile account-profile">
+      <section className="account-profile-hero" aria-label="Profile overview">
+        <div className="account-profile-intro">
+          <div className="account-profile-mark" aria-hidden="true"><Cubes size={66} /></div>
+          <div>
+            <p className="account-kicker">Your profile</p>
+            <h1>{me.name}</h1>
+            <p className="account-profile-description">Customize your character, connect your account and keep track of the people and worlds you play with.</p>
+          </div>
+        </div>
+        <dl className="account-profile-stats">
+          <div><dt>Friends</dt><dd>{me.friends.length}</dd></div>
+          <div><dt>Achievements</dt><dd>{achievementCount}</dd></div>
+        </dl>
+      </section>
       {error && <Notice bad>{error}</Notice>}
-      <h1>{me.name}</h1>
-
+      <div className="account-profile-grid">
+      <section className="account-card account-character">
+      <p className="account-kicker">01 / Personalize</p>
       <h2>Your character</h2>
       <p className="muted">Anything you have not picked stays as he was drawn. Changes show the next time you join a game.</p>
       {CHOICES.map(({ key, label, colors }) => (
@@ -73,36 +96,49 @@ export function Profile() {
         </small>
       </p>
 
-      <p><Link href="/tools">Outside tools: let Claude or another program work on your games</Link></p>
-
-      <Email />
-      <Wallets />
-
+      </section>
+      <section className="account-card account-access" aria-label="Account access">
+        <p className="account-kicker">02 / Account access</p>
+        {emailEnabled && <div className="account-subsection"><Email /></div>}
+        <div className="account-subsection"><Wallets /></div>
+      </section>
+      <section className="account-card account-friends">
+      <p className="account-kicker">03 / Connections</p>
       <h2>Friends</h2>
-      <p>
-        Your friend code: <code>{me.id}</code>{' '}
+      <p className="muted">Share your friend code or add a friend with theirs.</p>
+      <div className="account-friend-code">
+        <div>Your friend code: <code>{me.id}</code></div>
         <button onClick={() => void navigator.clipboard?.writeText(me.id)}>Copy</button>
-      </p>
-      <form onSubmit={(e) => { e.preventDefault(); if (code.trim()) { run(api.friend(code.trim())); setCode(''); } }}>
+      </div>
+      <form className="account-friend-form" onSubmit={(e) => { e.preventDefault(); if (code.trim()) { run(api.friend(code.trim())); setCode(''); } }}>
         <input aria-label="A friend's code" placeholder="A friend's code" value={code} onChange={(e) => setCode(e.target.value)} />
         <button type="submit">Add</button>
       </form>
-      <ul>
+      {me.friends.length === 0 && <p className="account-empty">No friends yet. Add someone with their friend code.</p>}
+      <ul className="account-list">
         {me.friends.map((f) => (
           <li key={f.id}>
-            {f.name} <span className="muted">{f.achievements} achievements</span>{' '}
+            <div><strong>{f.name}</strong><span className="muted">{f.achievements} achievements</span></div>
             <button className="quiet" onClick={() => run(api.friend(f.id, true))}>Remove</button>
           </li>
         ))}
       </ul>
-
+      </section>
+      <section className="account-card account-achievements">
+      <p className="account-kicker">04 / Progress</p>
       <h2>Achievements</h2>
-      {earned.length === 0 && <p className="muted">None yet.</p>}
-      <ul>
+      {achievementCount === 0 && <p className="account-empty">None yet.</p>}
+      <ul className="account-awards">
         {earned.flatMap(([game, list]) =>
-          Object.entries(list).map(([id, a]) => <li key={`${game}/${id}`}>{a.title}</li>),
+          Object.entries(list).map(([id, a]) => <li key={`${game}/${id}`}><span aria-hidden="true">◇</span>{a.title}</li>),
         )}
       </ul>
+      </section>
+      <section className="account-card account-tools">
+        <div><p className="account-kicker">05 / Extend your workflow</p><h2>Outside tools</h2><p className="muted">Work with your games using the tools you already use.</p></div>
+        <Link className="button" href="/tools">Outside tools: let Claude or another program work on your games</Link>
+      </section>
+      </div>
     </main>
   );
 }

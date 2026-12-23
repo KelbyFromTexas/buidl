@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Key } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { Notice } from '../ui.tsx';
+import '../sitewide-docs-tools.css';
 
 const SCOPES = [
   ['edit', 'Make games and change drafts'],
@@ -35,52 +36,75 @@ export function Tools() {
   const site = location.origin;
   const key = fresh || 'your key';
   return (
-    <main className="profile">
-      <h1>Outside tools</h1>
-      <p className="muted">Let Claude, another agent or your own program work on your games. Each one gets a key that can do only what you tick.</p>
+    <main className="profile sitewide-tools">
+      <header className="sitewide-guide-hero sitewide-tools-hero">
+        <p className="sitewide-guide-kicker"><span aria-hidden="true" /> BUIDL / Developer access</p>
+        <h1>Outside tools</h1>
+        <p className="sitewide-guide-lead">Let Claude, another agent or your own program work on your games. Each one gets a key that can do only what you tick.</p>
+        <div className="sitewide-guide-index" aria-hidden="true"><span>01 / Choose access</span><span>02 / Connect</span><span>03 / Build</span></div>
+      </header>
       {error && <Notice bad>{error}</Notice>}
 
-      <h2>Make a key</h2>
-      <form onSubmit={(e) => { e.preventDefault(); void make(); }}>
-        <p><input value={name} maxLength={40} placeholder="What is it for?" aria-label="What the key is for" onChange={(e) => setName(e.target.value)} /></p>
-        <p><label><input type="checkbox" checked disabled /> Look at your games and library</label></p>
-        {SCOPES.map(([id, says]) => (
-          <p key={id}><label><input type="checkbox" checked={scopes.includes(id)} onChange={() => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))} /> {says}</label></p>
-        ))}
-        {scopes.includes('wish') && (
-          <p><label>At most $ <input value={limit} inputMode="decimal" size={6} required onChange={(e) => setLimit(e.target.value)} /> a day from the budgets of all your games together</label></p>
-        )}
-        <button className="primary">Make a key</button>
-      </form>
-      <p className="muted">No key can delete a game, touch a wallet, change a budget, or see your friends, saves or other keys. Keys stop working after a year.</p>
-      {fresh && (
-        <Notice>
-          Copy it now. It is not shown again, and whoever has it can use it.<br />
-          <code>{fresh}</code> <button onClick={() => void navigator.clipboard?.writeText(fresh)}>Copy</button>
-        </Notice>
-      )}
-      {keys.length > 0 && <h2>Your keys</h2>}
-      <ul>
-        {keys.map((k) => (
-          <li key={k.id}>
-            {k.name} <small>{k.scopes.join(', ')}{k.scopes.includes('wish') && ` · $${k.usedToday} of $${k.dayLimit} used today`} · {k.used ? `last used ${new Date(k.used).toLocaleDateString()}` : 'not used yet'}</small>{' '}
-            <button className="quiet" onClick={() => api.removeKey(k.id).then(load, fail)}>Remove</button>
-          </li>
-        ))}
-      </ul>
+      <div className="sitewide-tools-layout">
+        <div className="sitewide-tools-access">
+          <section className="sitewide-tools-panel" aria-labelledby="tools-key-title">
+            <div className="sitewide-tools-panel-heading"><span aria-hidden="true">01</span><h2 id="tools-key-title">Make a key</h2></div>
+            <form className="sitewide-tools-key-form" onSubmit={(e) => { e.preventDefault(); void make(); }}>
+              <label className="sitewide-tools-field">Key name<input value={name} maxLength={40} placeholder="What is it for?" aria-label="What the key is for" onChange={(e) => setName(e.target.value)} /></label>
+              <fieldset className="sitewide-tools-scopes">
+                <legend>Permissions</legend>
+                <label className="sitewide-tools-scope-row"><input type="checkbox" checked disabled /><span>Look at your games and library</span></label>
+                {SCOPES.map(([id, says]) => (
+                  <label className="sitewide-tools-scope-row" key={id}><input type="checkbox" checked={scopes.includes(id)} onChange={() => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))} /><span>{says}</span></label>
+                ))}
+              </fieldset>
+              {scopes.includes('wish') && (
+                <p className="sitewide-tools-limit"><label>At most $ <input value={limit} inputMode="decimal" size={6} required onChange={(e) => setLimit(e.target.value)} /> a day from the budgets of all your games together</label></p>
+              )}
+              <button className="primary">Make a key</button>
+            </form>
+            <aside className="sitewide-tools-boundary"><strong>Access boundary</strong><p className="muted">No key can delete a game, touch a wallet, change a budget, or see your friends, saves or other keys. Keys stop working after a year.</p></aside>
+            {fresh && (
+              <div className="sitewide-tools-credential"><Notice>
+                Copy it now. It is not shown again, and whoever has it can use it.<br />
+                <div className="sitewide-tools-credential-row"><code>{fresh}</code> <button onClick={() => void navigator.clipboard?.writeText(fresh)}>Copy</button></div>
+              </Notice></div>
+            )}
+          </section>
+          {keys.length > 0 && <section className="sitewide-tools-panel sitewide-tools-keys" aria-labelledby="tools-keys-title">
+            <div className="sitewide-tools-panel-heading"><span aria-hidden="true">■</span><h2 id="tools-keys-title">Your keys</h2></div>
+            <ul>
+              {keys.map((k) => (
+                <li key={k.id}>
+                  <div><strong>{k.name}</strong> <small>{k.scopes.join(', ')}{k.scopes.includes('wish') && ` · $${k.usedToday} of $${k.dayLimit} used today`} · {k.used ? `last used ${new Date(k.used).toLocaleDateString()}` : 'not used yet'}</small></div>{' '}
+                  <button className="quiet" onClick={() => api.removeKey(k.id).then(load, fail)}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          </section>}
+        </div>
 
-      <h2>Use it</h2>
-      <p>Everything is in one file. It needs Node 20 or newer.</p>
-      <pre>{`curl -o genie.mjs ${site}/api/sdk`}</pre>
-      <h3>With Claude Code</h3>
-      <pre>{`claude mcp add genie -e GENIE_KEY=${key} -e GENIE_URL=${site} -- node genie.mjs mcp`}</pre>
-      <p>Other agents that speak MCP run the same command: <code>node genie.mjs mcp</code>.</p>
-      <h3>On the command line</h3>
-      <p>Set <code>GENIE_KEY</code> and <code>GENIE_URL</code>, then:</p>
-      <pre>{'node genie.mjs games\nnode genie.mjs pull <game> work\nnode genie.mjs push work\nnode genie.mjs help'}</pre>
-      <h3>In your own program</h3>
-      <pre>{`import { Genie } from './genie.mjs';\nconst genie = new Genie({ url: '${site}' });\nconst { version, code } = await genie.code(id);\nawait genie.save(id, code.replace('red', 'blue'), version);\nconsole.log(await genie.test(id));`}</pre>
-      <p><a href="/api/docs" target="_blank" rel="noreferrer">How to write game code</a></p>
+        <section className="sitewide-tools-panel sitewide-tools-guide" aria-labelledby="tools-use-title">
+          <div className="sitewide-tools-panel-heading"><span aria-hidden="true">02</span><h2 id="tools-use-title">Use it</h2></div>
+          <p>Everything is in one file. It needs Node 20 or newer.</p>
+          <div className="sitewide-tools-code"><p className="sitewide-tools-code-label">Download / Terminal</p><pre>{`curl -o genie.mjs ${site}/api/sdk`}</pre></div>
+          <div className="sitewide-tools-step">
+            <h3>With Claude Code</h3>
+            <div className="sitewide-tools-code"><p className="sitewide-tools-code-label">MCP configuration</p><pre>{`claude mcp add genie -e GENIE_KEY=${key} -e GENIE_URL=${site} -- node genie.mjs mcp`}</pre></div>
+            <p>Other agents that speak MCP run the same command: <code>node genie.mjs mcp</code>.</p>
+          </div>
+          <div className="sitewide-tools-step">
+            <h3>On the command line</h3>
+            <p>Set <code>GENIE_KEY</code> and <code>GENIE_URL</code>, then:</p>
+            <div className="sitewide-tools-code"><p className="sitewide-tools-code-label">Terminal</p><pre>{'node genie.mjs games\nnode genie.mjs pull <game> work\nnode genie.mjs push work\nnode genie.mjs help'}</pre></div>
+          </div>
+          <div className="sitewide-tools-step">
+            <h3>In your own program</h3>
+            <div className="sitewide-tools-code"><p className="sitewide-tools-code-label">JavaScript / ES module</p><pre>{`import { Genie } from './genie.mjs';\nconst genie = new Genie({ url: '${site}' });\nconst { version, code } = await genie.code(id);\nawait genie.save(id, code.replace('red', 'blue'), version);\nconsole.log(await genie.test(id));`}</pre></div>
+          </div>
+          <p className="sitewide-tools-doc-link"><a href="/api/docs" target="_blank" rel="noreferrer">How to write game code</a><span aria-hidden="true">↗</span></p>
+        </section>
+      </div>
     </main>
   );
 }

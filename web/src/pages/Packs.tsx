@@ -3,6 +3,7 @@ import { api, type Asset, type Game, type Pack } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
+import '../sitewide-market-dev.css';
 
 export const LICENSES: Record<string, { name: string; means: string; url: string }> = {
   'CC0-1.0': { name: 'Free for anything', means: 'no credit needed', url: 'https://creativecommons.org/publicdomain/zero/1.0/' },
@@ -22,20 +23,25 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
   const [error, setError] = useState('');
   const [said, setSaid] = useState<{ text: string; game?: string } | null>(null);
   const [revision, setRevision] = useState(0);
+  const [searching, setSearching] = useState(true);
 
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
   useEffect(() => { document.title = 'Marketplace · BUIDL'; }, []);
   useEffect(() => {
     if (restoring) return;
     let gone = false;
+    setSearching(true);
     const timer = setTimeout(() => api.packs(q).then(
-      (list) => { if (!gone) setPacks(list); },
-      (e) => { if (!gone) fail(e); },
+      (list) => { if (!gone) { setPacks(list); setSearching(false); } },
+      (e) => { if (!gone) { fail(e); setSearching(false); } },
     ), q ? 250 : 0);
     return () => { gone = true; clearTimeout(timer); };
   }, [q, restoring, user?.id, revision]);
   useEffect(() => {
-    if (user && !restoring) api.games(true).then(setGames, fail);
+    let gone = false;
+    setGames([]); setInto('');
+    if (user && !restoring) api.games(true).then(list => { if (!gone) setGames(list); }, e => { if (!gone) fail(e); });
+    return () => { gone = true; };
   }, [user?.id, restoring]);
 
   const act = async (action: () => Promise<{ text: string; game?: string }>) => {
@@ -56,38 +62,55 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
   });
 
   return (
-    <main className="home">
-      <h1>Packs</h1>
-      <p className="muted">Models, pictures, sounds and add-ons that people share. Put them in any of your games.</p>
+    <main className="home market-page">
+      <header className="market-heading">
+        <div>
+          <p className="market-kicker"><span /> Creator marketplace</p>
+          <h1>Packs<span aria-hidden="true">.</span></h1>
+          <p className="market-lead">Models, pictures, sounds and add-ons that people share. Put them in any of your games.</p>
+        </div>
+        <div className="market-heading-callout"><span className="market-overline">BUILD TOGETHER</span><p>Find reusable content or share your own work. Review the licence and requested terms before adding a pack.</p></div>
+      </header>
       {error && <Notice bad>{error}</Notice>}
       {said && <Notice>{said.text} {said.game && <Link href={`/g/${said.game}`}>Open the game</Link>}</Notice>}
-      <div className="row wrap find">
-        <input type="search" value={q} maxLength={100} placeholder="Search packs" aria-label="Search packs" onChange={(e) => setQ(e.target.value)} />
+      <div className="row wrap find market-toolbar">
+        <label className="market-search"><span>Browse packs</span><input type="search" value={q} maxLength={100} placeholder="Search packs" aria-label="Search packs" onChange={(e) => setQ(e.target.value)} /></label>
         {games.length > 0 && (
-          <select value={into} aria-label="Put add-ons in" onChange={(e) => setInto(e.target.value)}>
+          <label className="market-target"><span>Installation destination</span><select value={into} aria-label="Put add-ons in" onChange={(e) => setInto(e.target.value)}>
             <option value="">Only my library</option>
             {games.map((g) => <option key={g.id} value={g.id}>Add to {g.title}</option>)}
-          </select>
+          </select></label>
         )}
-        <button aria-expanded={making} onClick={() => requireUser().then(() => setMaking((m) => !m), fail)}>Share a pack</button>
+        <button className="primary market-share-button" aria-expanded={making} aria-controls={making ? 'market-share-form' : undefined} onClick={() => requireUser().then(() => setMaking((m) => !m), fail)}>Share a pack</button>
       </div>
       {making && <MakePack games={games} onDone={(p) => { setMaking(false); setSaid({ text: `${p.title} is shared.` }); setRevision((n) => n + 1); }} />}
-      {packs?.length === 0 && <p className="muted">{q ? 'No pack matches that.' : 'Nobody has shared a pack yet. Yours could be first.'}</p>}
-      <div className="grid">
+      <div className="market-result-heading"><h2>Community packs</h2><p className="muted" role="status">{searching ? (packs ? 'Updating packs…' : 'Loading packs…') : packs ? `${packs.length} ${packs.length === 1 ? 'pack' : 'packs'} shown` : 'Packs unavailable'}</p></div>
+      {!searching && packs?.length === 0 && <div className="market-empty"><span className="market-empty-symbol" aria-hidden="true">◇</span><h3>{q ? 'No matching packs' : 'An open shelf'}</h3><p className="muted">{q ? 'No pack matches that.' : 'Nobody has shared a pack yet. Yours could be first.'}</p>{q && <button onClick={() => setQ('')}>Clear search</button>}</div>}
+      {!searching && !packs && error && <div className="market-empty"><h3>Marketplace unavailable</h3><p className="muted">Try again to load the community packs.</p><button onClick={() => setRevision(n => n+1)}>Retry</button></div>}
+      {searching && !packs && <div className="market-loading" aria-hidden="true"><div /><div /><div /></div>}
+      <div className="grid market-pack-grid" aria-busy={searching}>
         {packs?.map((p) => {
           const picture = p.assets.find((a) => a.kind !== 'sound');
+          const count = p.assets.length + p.addons.length;
           return (
             <article key={p.id} className="card pack">
-              <div className="art">{picture && <img src={`${gameOrigin}/assets/${picture.id}${picture.kind === 'model' ? '.thumb.png' : ''}`} alt="" loading="lazy" />}</div>
-              <h3>{p.title}</h3>
-              <small>by {p.by} · used by {p.gets}</small>
-              {p.blurb && <p>{p.blurb}</p>}
-              <small>{[...p.addons.map((a) => a.title), ...p.assets.map((a) => a.name)].join(', ')}</small>
-              <small>
-                <a href={LICENSES[p.license]?.url} target="_blank" rel="noreferrer" title={LICENSES[p.license]?.means}>{LICENSES[p.license]?.name ?? p.license}</a>
-                {p.share > 0 && ` · asks for ${p.share}% of what your game earns`}
-              </small>
-              <div className="row wrap">
+              <div className={`art market-pack-art${picture ? '' : ' market-pack-art-empty'}`}>
+                {picture ? <img src={`${gameOrigin}/assets/${picture.id}${picture.kind === 'model' ? '.thumb.png' : ''}`} alt="" loading="lazy" /> : <div className="market-pack-icon" aria-hidden="true"><span>{p.assets.some(a => a.kind === 'sound') ? '♫' : '◇'}</span></div>}
+                <small className="market-content-count">{count} {count === 1 ? 'item' : 'items'}</small>
+                {!picture && <small className="market-preview-label">No image preview</small>}
+              </div>
+              <div className="market-pack-body">
+                <div className="market-pack-title"><h3>{p.title}</h3>{p.mine && <span className="market-owner-tag">Yours</span>}</div>
+                <small className="market-author">by {p.by} · used by {p.gets}</small>
+                {p.blurb && <p className="market-description">{p.blurb}</p>}
+                <div className="market-pack-includes"><span className="market-overline">Includes</span><small>{[...p.addons.map((a) => a.title), ...p.assets.map((a) => a.name)].join(', ')}</small></div>
+              </div>
+              <div className="market-pack-terms">
+                <span className="market-overline">Licence &amp; terms</span>
+                <small><a href={LICENSES[p.license]?.url} target="_blank" rel="noreferrer" title={LICENSES[p.license]?.means}>{LICENSES[p.license]?.name ?? p.license}</a>
+                  {p.share > 0 && ` · asks for ${p.share}% of what your game earns`}</small>
+              </div>
+              <div className="row wrap market-pack-action">
                 {p.mine
                   ? <button className="quiet" disabled={busy} title="People who have it keep it" onClick={() => act(async () => { await api.removePack(p.id); return { text: `${p.title} is no longer shared.` }; })}>Stop sharing</button>
                   : <button className="primary" disabled={busy} onClick={() => get(p)}>Get it</button>}
@@ -134,12 +157,14 @@ function MakePack({ games, onDone }: { games: Game[]; onDone(p: Pack): void }) {
     })));
   };
   return (
-    <form className="makepack" onSubmit={submit}>
-      <h2>Share a pack</h2>
+    <form className="makepack market-pack-form" id="market-share-form" onSubmit={submit}>
+      <div className="market-form-heading"><p className="market-kicker"><span /> Creator contribution</p><h2>Share a pack</h2><p className="muted">Choose the content, set its terms and confirm you have the right to share it.</p></div>
       {error && <Notice bad>{error}</Notice>}
-      <label>Name<input value={title} maxLength={60} required onChange={(e) => setTitle(e.target.value)} /></label>
-      <label>What is it for?<input value={blurb} maxLength={300} onChange={(e) => setBlurb(e.target.value)} /></label>
-      <fieldset>
+      <div className="market-form-identity">
+        <label>Name<input value={title} maxLength={60} required onChange={(e) => setTitle(e.target.value)} /></label>
+        <label>What is it for?<input value={blurb} maxLength={300} onChange={(e) => setBlurb(e.target.value)} /></label>
+      </div>
+      <fieldset className="market-form-items">
         <legend>What goes in</legend>
         {addons.map((a) => box(a.name, a.title, 'add-on'))}
         {assets.map((a) => box(a.id, a.name, a.kind))}
@@ -158,6 +183,7 @@ function MakePack({ games, onDone }: { games: Game[]; onDone(p: Pack): void }) {
           </select>
         )}
       </fieldset>
+      <div className="market-form-terms">
       <label>Licence
         <select value={license} onChange={(e) => setLicense(e.target.value)}>
           {Object.entries(LICENSES).map(([id, l]) => <option key={id} value={id}>{l.name}: {l.means}</option>)}
@@ -167,8 +193,9 @@ function MakePack({ games, onDone }: { games: Game[]; onDone(p: Pack): void }) {
         <input type="number" min={0} max={30} step={1} value={share} onChange={(e) => setShare(Number(e.target.value))} />
         <small>Written down only. BUIDL does not pay anybody yet.</small>
       </label>
-      <label><span><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I made this, or I am allowed to share it</span></label>
-      <button className="primary" disabled={!!busy || !rights || !picked.size || !title.trim()}>{busy || 'Share it'}</button>
+      </div>
+      <label className="market-rights"><span><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I made this, or I am allowed to share it</span></label>
+      <div className="market-form-submit"><small className="muted">{picked.size} {picked.size === 1 ? 'item' : 'items'} selected</small><button className="primary" disabled={!!busy || !rights || !picked.size || !title.trim()}>{busy || 'Share it'}</button></div>
     </form>
   );
 }

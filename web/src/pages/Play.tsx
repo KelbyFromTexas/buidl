@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
@@ -9,6 +9,38 @@ import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
 import { ProveWallet } from '../WalletDesk.tsx';
 import { WishBoard } from '../WishBoard.tsx';
+import '../sitewide-play.css';
+
+type PlayerIconName = 'world' | 'room' | 'share' | 'eye' | 'heart' | 'edit' | 'remix' | 'wish' | 'screen' | 'info' | 'token' | 'close';
+const glyphs: Record<PlayerIconName, ReactNode> = {
+  world: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2 4 5 4 9s-1.5 7-4 9c-2.5-2-4-5-4-9s1.5-7 4-9Z" /></>,
+  room: <><rect x="3" y="8" width="18" height="13" rx="3" /><path d="M8 8V6a4 4 0 1 1 8 0v2M12 13v3" /></>,
+  share: <><path d="M10 7 14 3l7 7-4 4M13 11 7 17" /><path d="M11 15 7 19a3 3 0 0 1-4-4l4-4" /></>,
+  eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.8" /></>,
+  heart: <path d="M20.7 5.7a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.5-1.5a5.1 5.1 0 0 0-7.2 7.2L12 21l8.7-8.1a5.1 5.1 0 0 0 0-7.2Z" />,
+  edit: <><path d="m4 16 12-12 4 4-12 12H4v-4ZM14 6l4 4" /><path d="M11 21h10" /></>,
+  remix: <><path d="M4 7h11a4 4 0 0 1 4 4v1M15 3l4 4-4 4M20 17H9a4 4 0 0 1-4-4v-1M9 21l-4-4 4-4" /></>,
+  wish: <><path d="M12 2.5 14.7 9l6.8 3-6.8 2.8L12 21.5l-2.8-6.7L2.5 12l6.7-3L12 2.5Z" /></>,
+  screen: <path d="M9 3H3v6m12-6h6v6m0 6v6h-6m-6 0H3v-6" />,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6m0-10v.2" /></>,
+  token: <><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5h-5a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4h-5M12 6v13" /></>,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+};
+function PlayerIcon({ name }: { name: PlayerIconName }) {
+  return <svg className="play-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{glyphs[name]}</svg>;
+}
+function OpeningWorld({ error }: { error?: string }) {
+  return (
+    <main className="center play-opening" aria-busy={!error}>
+      <div className="play-interstitial">
+        <span className="play-interstitial__mark"><PlayerIcon name="world" /></span>
+        <p className="play-kicker">BUIDL · Player</p>
+        <h1>{error ? 'World unavailable' : 'Opening…'}</h1>
+        {error ? <><Notice bad>{error}</Notice><div className="play-interstitial__actions"><button className="primary" onClick={() => location.reload()}>Try again</button><Link className="button" href="/">Discover games</Link></div></> : <p className="muted" role="status">Preparing your world.</p>}
+      </div>
+    </main>
+  );
+}
 
 /** /play/<name>: looks the game up, then plays it. */
 export function PlayNamed({ config, slug }: { config: Config; slug: string }) {
@@ -16,10 +48,12 @@ export function PlayNamed({ config, slug }: { config: Config; slug: string }) {
   const [found, setFound] = useState<string | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!restoring) api.bySlug(slug).then((g) => setFound(g.id), (e) => setError(e.message));
+    let gone = false;
+    if (!restoring) api.bySlug(slug).then((g) => { if (!gone) setFound(g.id); }, (e) => { if (!gone) setError(e.message); });
+    return () => { gone = true; };
   }, [slug, restoring]);
   if (found) return <Play config={config} id={found} />;
-  return <main className="center">{error ? <Notice bad>{error}</Notice> : <p className="muted">Opening…</p>}</main>;
+  return <OpeningWorld error={error} />;
 }
 
 /** What the packs in this game ask for. Shown to its owner only. */
@@ -43,6 +77,10 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [error, setError] = useState('');
   const [players, setPlayers] = useState(0);
   const [drawer, setDrawer] = useState(false);
+  const [info, setInfo] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const panelOpener = useRef<HTMLElement | null>(null);
   const [coin, setCoin] = useState<string | null>(null);
   const [trading, setTrading] = useState(() => !!fromLink().trade);
   const [broken, setBroken] = useState(false);
@@ -57,16 +95,64 @@ export function Play({ config, id }: { config: Config; id: string }) {
   // a full reload: the room is chosen when the game connects
   const go = (params: Record<string, string>) => location.assign(`/p/${id}?${new URLSearchParams(params)}`);
   const newRoom = () => go({ room: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('') });
+  const closePanels = () => { setLobby(false); setDrawer(false); setTrading(false); setInfo(false); };
+  const openPanel = (which: 'lobby' | 'wishes' | 'trade' | 'info', opener: HTMLElement) => {
+    const already = which === 'lobby' ? lobby : which === 'wishes' ? drawer : which === 'trade' ? trading : info;
+    closePanels();
+    if (!already) {
+      panelOpener.current = opener;
+      if (which === 'lobby') setLobby(true);
+      else if (which === 'wishes') setDrawer(true);
+      else if (which === 'trade') setTrading(true);
+      else setInfo(true);
+    }
+  };
+  const dismissPanel = () => { closePanels(); panelOpener.current?.focus({ preventScroll: true }); };
+  const activePanel = lobby ? 'lobby' : trading ? 'trade' : drawer ? 'wishes' : info ? 'info' : null;
+  useEffect(() => {
+    const change = () => setFullscreen(document.fullscreenElement === stage.current);
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+  useEffect(() => {
+    if (!activePanel || !panelOpener.current) return;
+    stage.current?.querySelector<HTMLElement>('.play-panel__close')?.focus({ preventScroll: true });
+  }, [activePanel]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copyInvite = async (opener: HTMLElement) => {
+    try {
+      const link = new URL(`/p/${id}`, location.origin);
+      link.searchParams.set('room', room);
+      await navigator.clipboard.writeText(link.href);
+      setCopied(true);
+    } catch {
+      // The same link remains selectable when clipboard permission is denied.
+      if (!info) openPanel('info', opener);
+    }
+  };
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await stage.current?.requestFullscreen();
+    } catch { setError('Full screen is unavailable in this browser.'); }
+  };
 
   useEffect(() => {
     if (restoring) return;
+    let gone = false;
     api.game(id).then(
       (g) => {
+        if (gone) return;
         setGame(g);
         document.title = `${g.title} · BUIDL`;
       },
-      (e) => setError(e.message),
+      (e) => { if (!gone) setError(e.message); },
     );
+    return () => { gone = true; };
   }, [id, restoring]);
   const live = game ? game.live !== null : false;
   // Invite only: arriving without a code starts your own room to invite people into.
@@ -117,48 +203,71 @@ export function Play({ config, id }: { config: Config; id: string }) {
     }
   };
 
-  if (!game) return <main className="center">{error ? <Notice bad>{error}</Notice> : <p className="muted">Opening…</p>}</main>;
+  if (!game) return <OpeningWorld error={error} />;
   const owner = user?.id === game.ownerId;
+  const sharePath = room ? `/p/${id}?room=${encodeURIComponent(room)}` : playPath(game);
+  const panelTitle = activePanel === 'lobby' ? 'Multiplayer lobby' : activePanel === 'trade' ? 'Game token' : activePanel === 'wishes' ? 'Wish board' : 'World information';
   return (
-    <main className="play" ref={stage}>
-      <div className="bar">
-        <strong>{game.title}</strong>
-        {players > 0 && <span className="muted">{players} here</span>}
-        <small className="muted" title="Return keyboard focus from the game">Shift+Tab exits game controls</small>
-        {room && <span className="muted">Private room</span>}
-        {watch && <span className="muted">Watching</span>}
-        <span className="spacer" />
-        {room ? (
-          <button onClick={() => navigator.clipboard?.writeText(location.href.replace('&watch=1', ''))}>Copy invite</button>
-        ) : (
-          <button onClick={newRoom}>Private room</button>
-        )}
-        {!inviteOnly && <button aria-expanded={lobby} onClick={() => { setLobby((d) => !d); setDrawer(false); setTrading(false); }}>Lobby</button>}
-        <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}>{watch ? 'Join in' : 'Watch'}</button>
-        {owner && <Link className="button" href={`/g/${id}`}>Edit</Link>}
-        {live && <button aria-pressed={liked} onClick={like}>{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
-        <button onClick={remix}>Remix</button>
-        {coin && <button aria-expanded={trading} onClick={() => { setTrading((d) => !d); setDrawer(false); setLobby(false); }}>Buy {coin}</button>}
-        <button aria-expanded={drawer} onClick={() => { setDrawer((d) => !d); setTrading(false); setLobby(false); }}>
-          Wishes
-        </button>
-        {document.fullscreenEnabled && (
-          <button
-            onClick={() => (document.fullscreenElement ? document.exitFullscreen() : stage.current?.requestFullscreen())}
-          >
-            Full screen
-          </button>
-        )}
+    <main className="play sitewide-play" ref={stage}>
+      <div className="bar play-toolbar">
+        <div className="play-identity">
+          <span className="play-identity__mark"><PlayerIcon name="world" /></span>
+          <div className="play-identity__title">
+            <h1><strong title={game.title}>{game.title}</strong></h1>
+            <div className="play-identity__details">
+              <span className={`play-room-state${players > 0 ? ' is-connected' : ''}`}>{players > 0 ? <><i aria-hidden="true" /><span className="muted" role="status">{players} here</span></> : live ? <span>Published world</span> : <span>Unpublished</span>}</span>
+              {room && <span className="play-room-state"><PlayerIcon name="room" />Private room</span>}
+              {watch && <span className="play-room-state play-room-state--watch"><PlayerIcon name="eye" />Watching</span>}
+              <small className="muted play-key-hint" title="Return keyboard focus from the game"><kbd>Shift+Tab</kbd> exits game controls</small>
+            </div>
+          </div>
+        </div>
+        <div className="play-toolbar__controls" role="group" aria-label="Game and room controls" tabIndex={0}>
+          <div className="play-control-group" role="group" aria-label="Room">
+            {room ? <button onClick={e => void copyInvite(e.currentTarget)}><PlayerIcon name="share" />Copy invite</button> : <button onClick={newRoom}><PlayerIcon name="room" />Private room</button>}
+            {!inviteOnly && <button aria-expanded={lobby} aria-controls="play-side-panel" onClick={e => openPanel('lobby', e.currentTarget)}><PlayerIcon name="world" />Lobby</button>}
+            <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}><PlayerIcon name="eye" />{watch ? 'Join in' : 'Watch'}</button>
+          </div>
+          <div className="play-control-group" role="group" aria-label="World">
+            {live && <button className="play-like" aria-pressed={liked} onClick={like}><PlayerIcon name="heart" />{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
+            {owner && <Link className="button" href={`/g/${id}`}><PlayerIcon name="edit" />Edit</Link>}
+            <button onClick={remix}><PlayerIcon name="remix" />Remix</button>
+            <button aria-expanded={info} aria-controls="play-side-panel" onClick={e => openPanel('info', e.currentTarget)}><PlayerIcon name="info" />Info &amp; share</button>
+            <button aria-expanded={drawer} aria-controls="play-side-panel" onClick={e => openPanel('wishes', e.currentTarget)}><PlayerIcon name="wish" />Wishes</button>
+            {coin && <button className="play-token-control" aria-expanded={trading} aria-controls="play-side-panel" onClick={e => openPanel('trade', e.currentTarget)}><PlayerIcon name="token" />Buy {coin}</button>}
+          </div>
+          {document.fullscreenEnabled && <div className="play-control-group"><button className="play-fullscreen-control" aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}><PlayerIcon name="screen" />Full screen</button></div>}
+        </div>
       </div>
-      {error && <Notice bad>{error}</Notice>}
-      {broken && <Notice bad>Something in this game broke. Its owner can ask the genie to fix it.</Notice>}
-      <div className="stage">
+      {copied && <div className="play-copy-confirmation" role="status">Invite copied</div>}
+      {(error || broken) && <div className="play-notices">
+        {error && <Notice bad>{error}</Notice>}
+        {broken && <Notice bad>Something in this game broke. Its owner can ask the genie to fix it.</Notice>}
+      </div>}
+      <div className="stage play-stage">
         {game.live === null ? (
-          <Notice>This game has not been published yet.</Notice>
+          <div className="play-stage__state">
+            <div className="play-interstitial">
+              <span className="play-interstitial__mark"><PlayerIcon name="world" /></span>
+              <p className="play-kicker">Unpublished world</p>
+              <h2>Not ready to play</h2>
+              <Notice>This game has not been published yet.</Notice>
+              <div className="play-interstitial__actions">{owner && <Link className="button primary" href={`/g/${id}`}>Open studio</Link>}<Link className="button" href="/">Discover games</Link></div>
+            </div>
+          </div>
         ) : !pass || (inviteOnly && !room) ? (
-          <p className="muted">Opening…</p>
+          <div className="play-stage__state">
+            <div className="play-interstitial" aria-busy={!error}>
+              <span className="play-interstitial__mark"><PlayerIcon name="world" /></span>
+              <p className="play-kicker">Player</p>
+              <h2>{error ? 'Could not open world' : 'Opening…'}</h2>
+              {error ? <button className="primary" onClick={() => { setError(''); setKnock(n => n + 1); }}>Try again</button> : <p className="muted" role="status">{inviteOnly && !room ? 'Preparing your private room.' : 'Loading your session.'}</p>}
+            </div>
+          </div>
         ) : pass.closed ? (
-          <div className="door">
+          <div className="door play-access">
+            <span className="play-interstitial__mark"><PlayerIcon name="room" /></span>
+            <p className="play-kicker">Access required</p>
             <h2>{pass.closed}</h2>
             <p className="muted">Show a wallet that holds enough. It signs a sentence that names this site; nothing moves.</p>
             <ProveWallet onDone={() => setKnock((n) => n + 1)} />
@@ -182,18 +291,42 @@ export function Play({ config, id }: { config: Config; id: string }) {
             onError={() => setBroken(true)}
           />
         )}
-        {lobby && <aside className="drawer"><Lobby gameId={id} here={players} onJoin={(n) => go(n ? { seat: String(n) } : {})} onPrivate={newRoom} /></aside>}
-        {trading && <aside className="drawer"><Trade gameId={id} /></aside>}
-        {drawer && (
-          <aside className="drawer">
-            <ShareLink path={playPath(game)} />
-            {!!game.uses?.length && (
-              <p className="muted">
-                <small>Made with {game.uses.map((u, i) => <span key={u.pack}>{i > 0 && ', '}{u.title} by {u.by} (<a href={LICENSES[u.license]?.url} target="_blank" rel="noreferrer">{u.license}</a>)</span>)}, adapted for this game.</small>
-              </p>
-            )}
-            {owner && <Shares id={id} />}
-            <WishBoard gameId={id} />
+        {activePanel && (
+          <aside className="drawer play-panel" id="play-side-panel" aria-label={panelTitle} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); dismissPanel(); } }}>
+            <div className="play-panel__heading">
+              <div><span className="play-kicker">BUIDL · World</span><h2>{panelTitle}</h2></div>
+              <button className="quiet play-panel__close" onClick={dismissPanel}><PlayerIcon name="close" /><span>Close</span></button>
+            </div>
+            <div className="play-panel__content">
+              {activePanel === 'lobby' && <Lobby gameId={id} here={players} onJoin={(n) => go(n ? { seat: String(n) } : {})} onPrivate={newRoom} />}
+              {activePanel === 'trade' && <Trade gameId={id} />}
+              {(activePanel === 'info' || activePanel === 'wishes') && (
+                <>
+                  {activePanel === 'info' && <div className="play-panel__world">
+                    <h3>{game.title}</h3>
+                    {game.blurb && <p>{game.blurb}</p>}
+                    <div className="play-panel__metadata">
+                      <span>{game.remixOf ? 'Community remix' : 'Original world'}</span>
+                      {typeof game.plays === 'number' && <span>{game.plays.toLocaleString()} {game.plays === 1 ? 'play' : 'plays'}</span>}
+                      {typeof game.likes === 'number' && <span>{game.likes.toLocaleString()} {game.likes === 1 ? 'like' : 'likes'}</span>}
+                      {game.hosting?.maxPlayers && <span>Up to {game.hosting.maxPlayers} per room</span>}
+                    </div>
+                    <p className="muted play-panel__hint"><kbd>Shift+Tab</kbd> returns keyboard focus from the game controls.</p>
+                  </div>}
+                  <div className="play-panel__share">
+                    <h3>{activePanel === 'info' && room ? 'Invite to this private room' : 'Share this world'}</h3>
+                    <ShareLink path={activePanel === 'info' ? sharePath : playPath(game)} />
+                  </div>
+                  {!!game.uses?.length && (
+                    <p className="muted">
+                      <small>Made with {game.uses.map((u, i) => <span key={u.pack}>{i > 0 && ', '}{u.title} by {u.by} (<a href={LICENSES[u.license]?.url} target="_blank" rel="noreferrer">{u.license}</a>)</span>)}, adapted for this game.</small>
+                    </p>
+                  )}
+                  {owner && <Shares id={id} />}
+                  {activePanel === 'wishes' && <WishBoard gameId={id} />}
+                </>
+              )}
+            </div>
           </aside>
         )}
       </div>

@@ -1,5 +1,4 @@
-/* Marketing header only. Keep the app's actual links, account controls,
-   focus order and existing creator/play shells; this class is exclusive to /. */
+/* Shared BUIDL product header, with compact workspace variation in sitewide.css. */
 header.shell.landing-shell {
   min-height: 76px;
   padding: max(10px, env(safe-area-inset-top)) clamp(20px, 4vw, 60px) 10px;
