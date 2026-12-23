@@ -6,11 +6,13 @@ import path from 'node:path';
 import { assetFile, isAssetId, thumbFile } from './assets.ts';
 import { frameCsp } from './csp.ts';
 import { isId } from './files.ts';
+import { serveLive } from './live.ts';
+import type { Live } from './live.ts';
 import { safeJoin, sendFile } from './static.ts';
 import { getGame, readCode, resolveVersion } from './store.ts';
 
 export type FrameOptions = {
-  appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string; rapierDir: string;
+  appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string; rapierDir: string; live: Live | null;
   checkDraftKey(gameId: string, key: string | null): boolean;
   /** True unless the game has a door and the key does not open it. */
   mayPlay(gameId: string, key: string | null): Promise<boolean>;
@@ -45,6 +47,7 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
   if (req.method !== 'GET' && req.method !== 'HEAD') return notFound(res, 405);
   const url = new URL(req.url ?? '/', 'http://game.invalid');
   const p = url.pathname;
+  if (await serveLive(res, p, o.live, o.appOrigin, o.gameOrigin)) return;
 
   if (p === '/frame') {
     // The sandbox cannot stop a page from navigating itself, so untrusted game code never gets a whole tab.

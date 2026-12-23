@@ -4,7 +4,7 @@ import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
-import type { Ledger, Purse } from './ledger.ts';
+import type { Ledger, Purse, Spender } from './ledger.ts';
 import { takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory } from './store.ts';
@@ -56,8 +56,16 @@ export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
 };
 
+/** `builder`: somebody the owner builds with. Their wishes are only ever paid from the game's budget. */
+export type Payer = Spender & { builder?: true };
+
 export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) {
-  const running = new Map<string, AbortController>(); // by game id
+  const running = new Map<string, { abort: AbortController; user: string }>(); // by game id
+  function hold(game: Game, kind: 'wish' | 'plan', text: string, by?: Payer): Purse | undefined {
+    const purse = ledger.hold(game.id, kind, text, undefined, by) ?? undefined;
+    if (!purse && by?.builder) throw new HttpError(403, 'This game has no budget for wishes by builders');
+    return purse;
+  }
   const byIp = new Map<string, number>(); // runs in progress per address
   const testing = new Set<string>(); // owners with a bot playing
 
@@ -69,7 +77,12 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
   return {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId),
-    abortAll(): void { for (const c of running.values()) c.abort(); },
+    abortAll(): void { for (const r of running.values()) r.abort.abort(); },
+    /** Stops the wish of somebody who does not build the game any more. */
+    dismiss(gameId: string, userId: string): void {
+      const r = running.get(gameId);
+      if (r?.user === userId) r.abort.abort(new Error('You do not build this game any more'));
+    },
 
     /** Taken after the answer is sent: publishing does not wait for a browser. */
     async cover(gameId: string, version: number): Promise<void> {
@@ -112,10 +125,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     },
 
     /** A plan costs a model call, so it counts as a wish. */
-    async plan(ip: string, user: User, game: Game, text: string): Promise<string[]> {
+    async plan(ip: string, user: User, game: Game, text: string, by?: Payer): Promise<string[]> {
       const module = await genie();
       if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
-      const purse = ledger.hold(game.id, 'plan', text) ?? undefined;
+      const purse = hold(game, 'plan', text, by);
       try {
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
         return await module.plan(text, AbortSignal.timeout(60_000), purse);
@@ -128,20 +141,20 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     },
 
     async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
-      onSaved?: (version: number) => Promise<unknown>): Promise<void> {
+      onSaved?: (version: number) => Promise<unknown>, by?: Payer): Promise<void> {
       const module = await genie();
       if (!module) throw new HttpError(503, 'The genie is not available on this server');
       if (running.has(game.id)) throw new HttpError(409, 'The genie is already working on this game');
       if (running.size >= o.concurrency) throw new HttpError(503, 'The genie is busy. Try again in a minute.');
       if ((byIp.get(ip) ?? 0) >= o.ipConcurrency) throw new HttpError(429, 'One wish at a time: wait for your other wish to finish');
       const abort = new AbortController();
-      running.set(game.id, abort); // claimed before the first await below
+      running.set(game.id, { abort, user: user.id }); // claimed before the first await below
       byIp.set(ip, (byIp.get(ip) ?? 0) + 1);
       let timer: NodeJS.Timeout | undefined;
       let beat: NodeJS.Timeout | undefined;
       let purse: Purse | undefined;
       try {
-        purse = ledger.hold(game.id, 'wish', text) ?? undefined;
+        purse = hold(game, 'wish', text, by);
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -183,7 +196,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           const result = await Promise.race([work, aborted]);
           abort.signal.throwIfAborted();
           const summary = cleanText(result.summary, 2000);
-          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) }, game.draft);
+          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) }, game.draft, by?.builder ? by.name : undefined);
           await onSaved?.(version);
           purse?.end(); // before the page hears it is done, so the balance it then asks for is right
           emit({ type: 'done', version, summary, tweaks: result.tweaks });

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, playPath, type Game, type Template } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
+import { Building } from '../Builders.tsx';
 import { art, count, coverUrl, GameCards } from '../GameCards.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice } from '../ui.tsx';
@@ -108,6 +109,8 @@ export function Home() {
             <GameCards games={mine.slice(0, 4)} mine />
           </section>
         )}
+
+        <Building />
 
         <section id="worlds">
           <div className="heading">

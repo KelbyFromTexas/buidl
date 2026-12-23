@@ -54,6 +54,8 @@ export class Genie {
   unpublish(id) { return this.#json('POST', this.#game(id, '/unpublish'), {}); }
   /** Who would be due what part of this game's income. A record: nothing is paid. */
   shares(id) { return this.#json('GET', this.#game(id, '/shares')); }
+  /** The token this game launched, its price and stage. Launching and trading are for a person, on the site. */
+  token(id) { return this.#json('GET', this.#game(id, '/launch')); }
   /** How to write game code. */
   async docs() { return (await this.#send('GET', 'docs')).text(); }
   assets() { return this.#json('GET', 'assets'); }
@@ -64,8 +66,9 @@ export class Genie {
   packs(q = '', mine = false) { return this.#json('GET', `packs?${new URLSearchParams({ q, ...(mine ? { mine: '1' } : {}) })}`); }
   /** One pack, with the code of its add-ons. */
   pack(id) { return this.#json('GET', `packs/${encodeURIComponent(id)}`); }
-  /** Puts a pack in your library, and its add-ons in a game if you name one. */
-  getPack(id, game) { return this.#json('POST', `packs/${encodeURIComponent(id)}/get`, { game }); }
+  /** Puts a pack in your library, and its add-ons in a game if you name one.
+   * Give the terms the person saw as `seen`, { license, share }: it is refused when they have changed since. */
+  getPack(id, game, seen) { return this.#json('POST', `packs/${encodeURIComponent(id)}/get`, { game, seen }); }
   /** { title, blurb, license, share, assets: [id], addons: [name], rights: true } */
   sharePack(pack) { return this.#json('POST', 'packs', pack); }
 

@@ -1,12 +1,13 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
-import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { auth, become, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { Cubes } from './Cubes.tsx';
 import { Create } from './pages/Create.tsx';
 import { Games } from './pages/Games.tsx';
 import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
+import { Join } from './pages/Join.tsx';
 import { Packs } from './pages/Packs.tsx';
 import { Play, PlayNamed } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
@@ -43,9 +44,19 @@ function restrictFrames(config: Config) {
   document.head.append(meta);
 }
 
+/** A link from whoever runs the site, that signs this browser in to an account that is already here. */
+async function move(): Promise<void> {
+  const code = /^#move=([\w.-]+)$/.exec(location.hash)?.[1];
+  if (!code) return;
+  history.replaceState(null, '', location.pathname); // it works once, and has no business in the history
+  if (!confirm('Use the account from this link in this browser? Only say yes if you asked for the link.')) return;
+  const { token, user } = await api.move(code);
+  become(token, user);
+}
+
 let boot: Promise<Config> | null = null;
 const start = () =>
-  (boot ??= api.config().then((config) => {
+  (boot ??= move().then(api.config).then((config) => {
     restrictFrames(config);
     initAuth(config);
     startWallets(config.networks);
@@ -68,6 +79,7 @@ export function App() {
   }, []);
 
   const named = /^\/play\/([a-z0-9-]{3,40})\/?$/.exec(path);
+  const join = /^\/join\/([a-z0-9]{10})\/?$/.exec(path);
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   return (
     <>
@@ -123,6 +135,8 @@ export function App() {
         <Tools key={session} />
       ) : path === '/me' ? (
         <Profile key={session} />
+      ) : join ? (
+        <Join key={join[1]} id={join[1]!} />
       ) : named ? (
         <PlayNamed key={named[1]} config={config} slug={named[1]!} />
       ) : game?.[1] === 'g' ? (

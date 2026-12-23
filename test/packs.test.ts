@@ -110,6 +110,13 @@ test('credits and shares follow what the published version really uses', async (
   await uses(game);
   assert.equal((await api(`games/${game}/shares`, bob.token)).json.parts[1].percent, 10);
 
+  // but somebody new gets only the terms they saw
+  const old = await api(`packs/${withAddon}/get`, cy.token, { seen: { license: 'CC-BY-4.0', share: 10 } });
+  assert.equal(old.status, 409);
+  assert.match(old.text, /now CC-BY-4.0 and 30%/);
+  for (const seen of [null, 'x', {}]) assert.equal((await api(`packs/${withAddon}/get`, cy.token, { seen })).status, 409);
+  assert.equal((await api(`packs/${withAddon}/get`, bob.token, { seen: { license: 'CC-BY-4.0', share: 10 } })).status, 200, 'whoever has it keeps what was agreed');
+
   // a remix by someone who never got the pack still names it, even after the author takes it down
   await api(`packs/${withAddon}`, ann.token, undefined, 'DELETE');
   assert.equal((await api(`packs/${withAddon}`)).status, 404);
@@ -199,7 +206,8 @@ test('keys do what they were given and nothing else', async () => {
   for (const [p, body, method] of [
     [`games/${game}/publish`, {}, 'POST'], [`games/${game}/wish`, { text: 'x' }, 'POST'], [`games/${game}`, { title: 'x' }, 'PATCH'], ['packs', {}, 'POST'],
     [`games/${game}`, undefined, 'DELETE'], ['keys', { name: 'more' }, 'POST'], ['keys', undefined, 'GET'], ['me', undefined, 'GET'], ['me/earnings', undefined, 'GET'],
-    ['assets/make', { kind: 'model', prompt: 'x' }, 'POST'], [`games/${game}/key`, undefined, 'GET'], [`games/${game}/save`, undefined, 'GET'], ['guest', {}, 'POST'],
+    ['assets/make', { kind: 'model', prompt: 'x' }, 'POST'], [`games/${game}/key`, undefined, 'GET'], [`games/${game}/save`, undefined, 'GET'],
+    [`games/${game}/launch`, {}, 'POST'], [`games/${game}/launch/send`, {}, 'POST'], [`games/${game}/launch/trade`, {}, 'POST'], [`games/${game}/launch/collect`, {}, 'POST'], ['chain/devnet/prepare', {}, 'POST'], ['chain/devnet/send', {}, 'POST'], ['guest', {}, 'POST'],
   ] as const) assert.equal((await api(p, k, body, method)).status, 403, `${method} ${p}`);
   assert.equal((await api(`games/${game}/code`, (await api('keys', bob.token, { scopes: ['edit'] })).json.key)).status, 404, 'other people\'s drafts stay hidden');
 

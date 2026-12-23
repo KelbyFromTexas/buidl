@@ -5,7 +5,7 @@ import { Notice } from '../ui.tsx';
 
 const SCOPES = [
   ['edit', 'Make games and change drafts'],
-  ['wish', 'Ask the genie, using your daily wishes'],
+  ['wish', 'Ask the genie, using your daily wishes or a game\'s budget'],
   ['publish', 'Publish games and share packs'],
 ] as const;
 
@@ -15,6 +15,7 @@ export function Tools() {
   const [keys, setKeys] = useState<Key[]>([]);
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<string[]>(['edit']);
+  const [limit, setLimit] = useState('2');
   const [fresh, setFresh] = useState('');
   const [error, setError] = useState('');
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
@@ -26,7 +27,7 @@ export function Tools() {
     setError('');
     try {
       await requireUser();
-      setFresh((await api.makeKey(name, scopes)).key);
+      setFresh((await api.makeKey(name, scopes, scopes.includes('wish') ? limit : undefined)).key);
       setName('');
       await load();
     } catch (e) { fail(e); }
@@ -46,9 +47,12 @@ export function Tools() {
         {SCOPES.map(([id, says]) => (
           <p key={id}><label><input type="checkbox" checked={scopes.includes(id)} onChange={() => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))} /> {says}</label></p>
         ))}
+        {scopes.includes('wish') && (
+          <p><label>At most $ <input value={limit} inputMode="decimal" size={6} required onChange={(e) => setLimit(e.target.value)} /> a day from the budgets of all your games together</label></p>
+        )}
         <button className="primary">Make a key</button>
       </form>
-      <p className="muted">No key can delete a game, spend money, or see your friends, saves or other keys. Keys stop working after a year.</p>
+      <p className="muted">No key can delete a game, touch a wallet, change a budget, or see your friends, saves or other keys. Keys stop working after a year.</p>
       {fresh && (
         <Notice>
           Copy it now. It is not shown again, and whoever has it can use it.<br />
@@ -59,7 +63,7 @@ export function Tools() {
       <ul>
         {keys.map((k) => (
           <li key={k.id}>
-            {k.name} <small>{k.scopes.join(', ')} · {k.used ? `last used ${new Date(k.used).toLocaleDateString()}` : 'not used yet'}</small>{' '}
+            {k.name} <small>{k.scopes.join(', ')}{k.scopes.includes('wish') && ` · $${k.usedToday} of $${k.dayLimit} used today`} · {k.used ? `last used ${new Date(k.used).toLocaleDateString()}` : 'not used yet'}</small>{' '}
             <button className="quiet" onClick={() => api.removeKey(k.id).then(load, fail)}>Remove</button>
           </li>
         ))}

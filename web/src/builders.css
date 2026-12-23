@@ -1,0 +1,13 @@
+.team-here { display: inline-flex; align-items: center; gap: 4px; padding: 4px; }
+.team-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--brass); background: var(--raised); color: var(--text); font-size: .8rem; font-weight: 600; }
+.team-panel ul, .team-games { list-style: none; margin: 0 0 12px; padding: 0; }
+.team-panel li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
+.team-panel li small { display: block; }
+.team-panel .team-chat { max-height: 40vh; overflow-y: auto; }
+.team-panel .team-chat li { display: block; }
+.team-panel input { flex: 1; min-width: 0; }
+.team-games li { padding: 6px 0; }
+.team-news { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.team-wishes { margin: 12px 0; }
+.team-wishes .check { display: flex; align-items: center; gap: 8px; }
+.team-panel .team-wishes .check input { flex: none; width: auto; }

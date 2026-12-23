@@ -28,7 +28,15 @@ export type Multiplayer = {
   owner: null | { watching: number; privateRooms: number; privatePlayers: number; messages: number; bytes: number; peak: number; since: number };
 };
 export type Template = { name: string; title: string; blurb: string };
-export type Version = { n: number; note: string; at: number };
+export type Version = { n: number; note: string; at: number; by?: string };
+/** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
+export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null;
+  /** What each builder may spend on wishes in a day, in dollars. `used` (by person) is for the owner; `mine` and `left` for a builder. */
+  wishes: { limit: string | null; on: boolean; used?: Record<string, string>; mine?: string; left?: boolean } | null };
+export type News = {
+  draft: number; live: number | null; busy: boolean; rev: number;
+  by?: string; sameCode?: boolean; layout?: Record<string, unknown>; tweaks?: Record<string, unknown>;
+};
 export type Wish = {
   id: string;
   userId: string;
@@ -96,7 +104,8 @@ export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
   assets: Asset[]; addons: { name: string; title: string }[];
 };
-export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number };
+/** dayLimit and usedToday are dollars of game budgets. */
+export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number; dayLimit: string; usedToday: string };
 export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
@@ -137,6 +146,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
   metrics: () => get<Metrics>('/api/metrics'),
   setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
@@ -156,7 +166,7 @@ export const api = {
   files: (id: string) => get<{ url: string | null }>(`${g(id)}/files`),
   layout: (id: string) => get<{ version: number; layout: Record<string, unknown> }>(`${g(id)}/layout`),
   putLayout: async (id: string, layout: Record<string, unknown>, base: number) =>
-    (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,
+    (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown>; layout: Record<string, unknown>; sameCode: boolean }>,
   remove: (id: string) => send(g(id), undefined, 'DELETE'),
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
   library: () => get<Library>('/api/assets'),
@@ -167,7 +177,7 @@ export const api = {
   addons: () => get<{ name: string; title: string }[]>('/api/addons'),
   keepAddons: (game: string) => post<{ kept: string[] }>('/api/addons', { game }),
   packs: (q: string) => get<Pack[]>(`/api/packs?${new URLSearchParams({ q })}`),
-  getPack: (id: string, game?: string) => post<{ pack: Pack; version: number | null }>(`/api/packs/${id}/get`, { game }),
+  getPack: (p: Pack, game?: string) => post<{ pack: Pack; version: number | null }>(`/api/packs/${p.id}/get`, { game, seen: { license: p.license, share: p.share } }),
   sharePack: (p: { title: string; blurb: string; license: string; share: number; rights: boolean; assets: string[]; addons: string[] }) => post<Pack>('/api/packs', p),
   removePack: (id: string) => send(`/api/packs/${id}`, undefined, 'DELETE'),
   earnings: () => get<{ currency: string; amount: number; why: string }[]>('/api/me/earnings'),
@@ -202,10 +212,21 @@ export const api = {
   claim: (game: string, reward: string, to: string) => post<{ order: string; amount: string }>(`${g(game)}/token/claim`, { reward, to }),
   useItem: (game: string, item: string) => post(`${g(game)}/token/use`, { item }),
   keys: () => get<Key[]>('/api/keys'),
-  makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
+  makeKey: (name: string, scopes: string[], dayLimit?: string) => post<Key & { key: string }>('/api/keys', { name, scopes, dayLimit }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
   multiplayer: (id: string) => get<Multiplayer>(`${g(id)}/multiplayer`),
   setHosting: async (id: string, h: Hosting) => (await send(`${g(id)}/multiplayer`, h, 'PUT')).json() as Promise<Multiplayer['manifest']>,
+  // building together
+  /** Null when the visitor does not build this game. */
+  team: async (id: string) => { const t = await get<Team | { me: null }>(`${g(id)}/builders`); return t.me === null ? null : t; },
+  news: (id: string, from: number) => get<News>(`${g(id)}/builders/news?from=${from}`),
+  building: () => get<Game[]>('/api/games?building=1'),
+  inviteBuilders: (id: string) => post<{ invite: string; ends: number }>(`${g(id)}/builders/invite`),
+  builderWishes: (id: string, wishLimit: string | null) => send(`${g(id)}/builders`, { wishLimit }, 'PUT'),
+  closeInvite: (id: string) => send(`${g(id)}/builders/invite`, undefined, 'DELETE'),
+  joinBuilders: (id: string, invite: string) => post(`${g(id)}/builders`, { invite }),
+  removeBuilder: (id: string, member: string) => send(`${g(id)}/builders/${member}`, undefined, 'DELETE'),
+
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),

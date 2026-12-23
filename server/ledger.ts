@@ -11,6 +11,9 @@ import { cleanText } from './store.ts';
 
 /** One piece of work's money. `empty` is asked before each new model call, so work stops instead of overspending. */
 export type Purse = { spend(dollars: number): void; empty(): boolean; end(): void };
+/** Who asks for work, when that is not the owner in person: an access key or somebody they build with. `day` is the most
+ *  it may use in one day, in millionths of a dollar, over all games together. */
+export type Spender = { id: string; name: string; day: number };
 /** How one collection of trading fees is divided, in millionths of a dollar. */
 export type Shares = { total: bigint; inference: bigint; rewards: bigint; creator: bigint; platform: bigint };
 /** Dollars on their way into a budget. */
@@ -42,6 +45,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
     CREATE TRIGGER IF NOT EXISTS lines_keep BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never removed'); END;`);
   // what the work cost the site, next to what the game was charged
   if (!(db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'cost')) db.exec('ALTER TABLE jobs ADD COLUMN cost INTEGER NOT NULL DEFAULT 0');
+  if (!(db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'who')) db.exec('ALTER TABLE jobs ADD COLUMN who TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS jobs_who ON jobs(who, at) WHERE who IS NOT NULL');
   const markup = o.markup ?? 2; // a game pays this many times what its work costs the site
   if (!(markup >= 1 && markup <= 100)) throw new Error('PRICE_MARKUP must be a number from 1 to 100');
   // node:sqlite answers at once, so nothing else in this process can come between the start and the end of one of these
@@ -53,6 +58,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
   const balance = (game: string) => one('SELECT SUM(amount) n FROM lines WHERE game=?', game);
   const held = (game: string) => one("SELECT SUM(hold) n FROM jobs WHERE game=? AND state='open'", game);
   const usedToday = (game: string) => -one("SELECT SUM(amount) n FROM lines WHERE game=? AND kind='charge' AND day=?", game, today());
+  // charged today, plus everything still held
+  const usedBy = (who: string) => one("SELECT SUM(CASE WHEN state='open' THEN hold ELSE MIN(spent, hold) END) n FROM jobs WHERE who=? AND (state='open' OR at>=?)", who, Date.parse(today()));
   const rules = (game: string) => (db.prepare('SELECT on_, day, job FROM books WHERE game=?').get(game) as { on_: number; day: number; job: number } | undefined) ?? { on_: 0, day: 5 * MILLION, job: MILLION };
   const line = (game: string, kind: string, amount: number, ref: string, note: string) =>
     db.prepare('INSERT INTO lines(game,kind,amount,ref,note,at,day) VALUES(?,?,?,?,?,?,?)').run(game, kind, amount, ref, note, Date.now(), today());
@@ -78,21 +85,23 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
   return {
     markup,
     testCredits: o.testCredits,
-    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost the site, when that is known; else the limit for one job is held. */
-    hold(game: string, kind: Kind, note: string, price?: number): Purse | null {
+    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost the site, when that is known; else the limit for one job is held. `by` has a limit of its own on top of the game's. */
+    hold(game: string, kind: Kind, note: string, price?: number, by?: Spender): Purse | null {
       const id = newId();
       const hold = all(() => {
         const r = rules(game);
         if (!r.on_) return 0;
         const free = balance(game) - held(game);
         const left = r.day - usedToday(game) - held(game);
+        const own = by ? by.day - usedBy(by.id) : Infinity;
         const fixed = price === undefined ? undefined : Math.max(1, millionths(price * markup));
-        const want = fixed === undefined ? Math.min(r.job, free, left) : fixed;
+        const want = fixed === undefined ? Math.min(r.job, free, left, own) : fixed;
         if (fixed !== undefined && want > r.job) throw new HttpError(402, `That costs ${text(want)}, more than this game allows for one job`);
         const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
         if (free < need) throw new HttpError(402, 'This game has run out of credits. Its owner can add some under Budget.');
         if (left < need) throw new HttpError(402, 'This game has used its budget for today');
-        db.prepare("INSERT INTO jobs(id,game,kind,note,hold,state,at) VALUES(?,?,?,?,?,'open',?)").run(id, game, kind, cleanText(note, 60), want, Date.now());
+        if (own < need) throw new HttpError(402, `Today's limit for ${by!.name} is used up`);
+        db.prepare("INSERT INTO jobs(id,game,kind,note,hold,state,at,who) VALUES(?,?,?,?,?,'open',?,?)").run(id, game, kind, cleanText(note, 60) + (by ? ` (${by.name})` : ''), want, Date.now(), by?.id ?? null);
         return want;
       });
       if (!hold) return null;
@@ -104,6 +113,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
         end: () => close(id, 'done'),
       };
     },
+    /** What somebody with a limit has used of it today. */
+    usedBy: (who: string) => text(usedBy(who)),
     view(game: string) {
       const r = rules(game), b = balance(game), h = held(game);
       const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };

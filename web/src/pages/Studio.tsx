@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, playPath, type Asset, type Game, type Playtest, type Version } from '../api.ts';
+import { api, ApiError, playPath, type Asset, type Game, type Playtest, type Team, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
 import { Assets } from '../Assets.tsx';
+import { Builders, HereNow, LiveFrame } from '../Builders.tsx';
+import { useTeam } from '../team.ts';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
 import { Cubes, type CubeState } from '../Cubes.tsx';
@@ -12,6 +14,7 @@ import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
 import { consumeLive, idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
+import { fromLink } from '../Launch.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
@@ -25,16 +28,18 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'multiplayer' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
   const run = runs.use()[id] ?? idle;
   const [game, setGame] = useState<Game | null>(null);
+  const [team, setTeam] = useState<Team | null>(null); // null: not one of its builders
+  const [suggested, setSuggested] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
   const [draftKey, setDraftKey] = useState('');
   const [error, setError] = useState('');
-  const [drawer, setDrawer] = useState<Drawer>(null);
+  const [drawer, setDrawer] = useState<Drawer>(() => (fromLink().launch ? 'token' : null));
   const [focused, setFocused] = useState(false);
   const [text, setText] = useState('');
   const [reload, setReload] = useState(0);
@@ -52,6 +57,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [link] = useState<EditLink>(() => ({ onScene() {}, onLayout() {}, onUndo() {} }));
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
+  const builds = !!team;
+  const wishes = owner || (!!team?.wishes?.left && config.genie !== 'off'); // a builder who cannot wish can still suggest
   const request = useRef(0);
 
   const restart = () => {
@@ -62,14 +69,25 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     const seq = ++request.current;
     try {
       const g = await api.game(id);
+      const t = auth.get().user ? await api.team(id) : null;
       if (seq !== request.current) return;
       setError('');
+      setTeam(t);
       setGame(g);
       document.title = `${g.title} · BUIDL Studio`;
     } catch (e) {
-      if (seq === request.current) setError(e instanceof Error ? e.message : String(e));
+      if (seq !== request.current) return;
+      if (e instanceof ApiError && e.status === 404) setGame(null); // deleted, or not a builder any more
+      setError(e instanceof Error ? e.message : String(e));
     }
   }, [id]);
+  const t = useTeam(id, team, game?.draft, run.finished, refresh);
+  const locked = run.running || t.busy; // the genie may be working for somebody else
+  const saved = () => { t.saved(); void refresh(); };
+  /** The editor already shows version `n`. Anything newer comes as news, so it never restarts the game under it. */
+  const arranged = (n: number, mine: boolean) => { if (mine) t.saved(); setGame((g) => g && { ...g, draft: n }); };
+  const [picked, setPicked] = useState('');
+  useEffect(() => { t.at(drawer === 'edit' ? 'world' : drawer === 'code' ? 'code' : 'play', picked); }, [drawer, picked, t.at, t.up]);
 
   useEffect(() => {
     if (!restoring) void refresh();
@@ -78,7 +96,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
 
   // A draft key is valid across edits. Renew just before expiry because changing it restarts the frame.
   useEffect(() => {
-    if (!owner) return;
+    if (!builds) return;
     let gone = false;
     let timer = 0;
     const renew = async () => {
@@ -97,16 +115,16 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     };
     void renew();
     return () => { gone = true; clearTimeout(timer); };
-  }, [id, owner]);
+  }, [id, builds]);
   useEffect(() => {
-    if (!owner || drawer !== 'history') return;
+    if (!builds || drawer !== 'history') return;
     let gone = false;
     api.versions(id).then(
       (list) => { if (!gone) setVersions(list); },
       (e) => { if (!gone) setError(e.message); },
     );
     return () => { gone = true; };
-  }, [id, owner, drawer, game?.draft]);
+  }, [id, builds, drawer, game?.draft]);
 
   // Reload the game when a run changes the draft (only for runs that finish while this page is open).
   const seen = useRef(run.finished);
@@ -144,7 +162,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!text.trim() || run.running) return;
+    if (!text.trim() || (wishes && locked)) return;
+    setSuggested(false);
+    if (!wishes) return void change(async () => { await api.pitch(id, text.trim()); setText(''); setSuggested(true); });
     wish(text.trim());
     setText('');
   };
@@ -181,6 +201,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     setError('');
     try {
       await action();
+      t.saved();
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -194,11 +215,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {error ? <Notice bad>{error}</Notice> : <p className="muted">Opening the studio…</p>}
       </main>
     );
-  if (!owner)
+  if (!team)
     return (
       <main className="center">
         <Notice>
-          Only the owner can edit <b>{game.title}</b>. You can play it or remix your own copy.
+          Only the owner can edit <b>{game.title}</b>, with the people they invite. You can play it or remix your own copy.
         </Notice>
         <button className="primary" onClick={() => navigate(`/p/${id}`)}>
           Go to the game
@@ -213,7 +234,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     ? { mood: 'work' as const, text: last?.kind === 'test' && !last.ok ? 'Hmm, that one broke. Trying again…' : last?.kind === 'say' ? last.text : run.status }
     : last
       ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
-      : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+      : { mood: 'idle' as const, text: off ? 'Zzz… wishes are closed here for now.' : 'What do you wish for?' };
   // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
@@ -222,6 +243,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       <div className="bar">
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
+        <HereNow here={t.here} onOpen={() => setDrawer('builders')} />
         <span className="spacer" />
         <div className="tools" role="group" aria-label="Build">
         <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
@@ -230,10 +252,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         </div>
         <div className="tools" role="group" aria-label="Project">
-        <button aria-pressed={drawer === 'multiplayer'} onClick={() => toggle('multiplayer')}>Multiplayer</button>
-        <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
-        <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>
-        <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>
+        <button aria-pressed={drawer === 'builders'} onClick={() => toggle('builders')}>Builders</button>
+        {owner && <button aria-pressed={drawer === 'multiplayer'} onClick={() => toggle('multiplayer')}>Multiplayer</button>}
+        {owner && <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>}
+        {owner && <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>}
+        {owner && <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>}
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
         </div>
@@ -242,9 +265,10 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
         <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
         </div>
-        <button className="primary" disabled={busy || run.running || game.live === game.draft} onClick={() => change(() => api.publish(id))}>
+        {/* the version on screen, which may not be the newest: nobody publishes what they have not seen */}
+        {owner && <button className="primary" disabled={busy || locked || game.live === game.draft} onClick={() => change(() => api.publish(id, game.draft))}>
           {game.live === game.draft ? 'Published' : 'Publish'}
-        </button>
+        </button>}
       </div>
       {error && <Notice bad>{error}</Notice>}
       {game.live !== null && (
@@ -253,6 +277,13 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           <ShareLink path={playPath(game)} />
         </div>
       )}
+      {t.news && !(drawer === 'edit' && t.news.sameCode) && !locked && (
+        <div className="notice team-news" role="status">
+          {t.news.by} saved a newer version (v{t.news.draft}).
+          <button onClick={() => void refresh()}>Show it</button>
+        </div>
+      )}
+      <LiveFrame gameOrigin={config.gameOrigin} t={t} />
       <div className="stage">
         {draftKey && <GameFrame
           key={`${reload}:${draftKey}`}
@@ -264,7 +295,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           paused={paused}
           onError={onError}
           onPlayers={setPlayers}
-          edit={drawer === 'edit' && !run.running ? link : undefined}
+          edit={drawer === 'edit' && !locked ? link : undefined}
           onInspect={drawer === 'inspect' ? onInspect : undefined}
           genie={genie}
           tweaks={run.live?.version === game.draft ? run.live.tweaks : undefined}
@@ -284,14 +315,19 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (
-              <Editor key={`${reload}${run.running}`} gameId={id} link={link} locked={run.running} onSaved={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
+              <Editor key={`${reload}${locked}`} gameId={id} draft={game.draft} link={link} locked={locked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
             ) : drawer === 'assets' ? (
               <Assets gameId={id} gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'code' ? (
-              <CodeEditor gameId={id} draft={game.draft} locked={run.running} onSaved={() => void refresh()} />
+              <>
+                {t.here.filter((p) => p.at === 'code').map((p) => <p key={p.id} className="muted">{p.name} has the code open too. Whoever saves first goes through.</p>)}
+                <CodeEditor gameId={id} draft={t.news?.draft ?? game.draft} locked={locked} onSaved={saved} />
+              </>
             ) : drawer === 'inspect' ? (
-              <Inspector gameId={id} draft={game.draft} locked={run.running} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={() => void refresh()} />
-            ) : drawer === 'token' ? (
+              <Inspector gameId={id} draft={game.draft} locked={locked} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={saved} />
+            ) : drawer === 'builders' ? (
+              <Builders gameId={id} team={team} t={t} onChanged={refresh} />
+            ) : drawer === 'token' && owner ? (
               <Token gameId={id} published={game.live !== null} />
             ) : drawer === 'multiplayer' ? (
               <HostingPanel gameId={id} />
@@ -314,18 +350,18 @@ export function Studio({ config, id }: { config: Config; id: string }) {
                   <div>
                     <p>{v.note}</p>
                     <small>
-                      v{v.n} · {new Date(v.at).toLocaleString()}
+                      v{v.n} · {v.by && `${v.by} · `}{new Date(v.at).toLocaleString()}
                       {v.n === game.draft ? ' · editing' : ''}
                       {v.n === game.live ? ' · published' : ''}
                     </small>
                   </div>
                   {v.n !== game.draft && (
-                    <button disabled={busy || run.running} onClick={() => change(() => api.undo(id, v.n))}>
+                    <button disabled={busy || locked} onClick={() => change(() => api.undo(id, v.n))}>
                       Restore
                     </button>
                   )}
-                  {game.live !== null && v.n !== game.live && (
-                    <button disabled={busy || run.running} onClick={() => change(() => api.publish(id, v.n))}>
+                  {owner && game.live !== null && v.n !== game.live && (
+                    <button disabled={busy || locked} onClick={() => change(() => api.publish(id, v.n))}>
                       Make live
                     </button>
                   )}
@@ -333,7 +369,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               ))}
             </ul>
             ) : (
-              <WishBoard gameId={id} busy={run.running || off} refresh={run.finished} onGrant={(w) => wish(w.text, w.id)} />
+              <WishBoard gameId={id} busy={locked || off} refresh={run.finished} onGrant={owner ? (w) => wish(w.text, w.id) : undefined} />
             )}
           </aside>
         )}
@@ -343,6 +379,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {(genie.mood !== 'idle' || off) && (
           <p className={`said${genie.mood === 'sad' ? ' bad' : ''}`} aria-live="polite">{genie.text}</p>
         )}
+        {suggested && !text && <p className="said" aria-live="polite">Added to the wish board. The owner can hand it to the genie.</p>}
         {focused && !text && !run.running && (
           <div className="ideas">
             {IDEAS.map((idea) => (
@@ -362,7 +399,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             maxLength={MAX_WISH}
             rows={text.includes('<error_output>') ? 8 : 1}
             aria-label="Your wish"
-            placeholder="I wish…"
+            placeholder={wishes ? 'I wish…' : 'Suggest a wish to the owner…'}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onChange={(e) => setText(e.target.value)}
@@ -371,11 +408,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) submit(e);
             }}
           />
-          <button className="primary" disabled={off || run.running || !text.trim()}>
-            {run.running ? 'Working' : 'Wish'}
+          <button className="primary" disabled={wishes ? off || locked || !text.trim() : busy || !text.trim()}>
+            {!wishes ? 'Suggest' : locked ? 'Working' : 'Wish'}
           </button>
-          {text.trim() && !plan && (
-            <button type="button" disabled={off || run.running || planning} onClick={planIt}>
+          {wishes && text.trim() && !plan && (
+            <button type="button" disabled={off || locked || planning} onClick={planIt}>
               {planning ? 'Planning…' : 'Plan steps'}
             </button>
           )}
