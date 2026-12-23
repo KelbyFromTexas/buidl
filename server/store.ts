@@ -18,9 +18,9 @@ export type Game = {
 };
 /** A pack in a game, on the terms it was got under. */
 export type Use = { pack: string; title: string; by: string; license: string; share: number; items: string[] }; // items: asset ids and add-on names
-export type Version = { n: number; note: string; at: number; by?: string }; // by: a builder, when it was not the owner
+export type Version = { n: number; note: string; at: number; parent?: number; by?: string }; // by: a builder, when it was not the owner
 export type Template = { name: string; title: string; blurb: string };
-type Stored = Version & { parent?: number; wish?: string; summary?: string; remember?: string[] };
+type Stored = Version & { wish?: string; summary?: string; remember?: string[] };
 
 export const MAX_CODE_BYTES = 512 * 1024;
 const MAX_VERSIONS = 500;
@@ -207,7 +207,7 @@ export function saveVersion(id: string, code: string, note: string, meta?: { wis
 
 export async function listVersions(id: string): Promise<Version[]> {
   await mustGet(id);
-  return (await readVersions(id)).map(({ n, note, at, by }) => ({ n, note, at, ...(by ? { by } : {}) }));
+  return (await readVersions(id)).map(({ n, note, at, parent, by }) => ({ n, note, at, parent, ...(by ? { by } : {}) }));
 }
 
 /** The wishes that led to the current draft, oldest first. Undone branches are left out. */
