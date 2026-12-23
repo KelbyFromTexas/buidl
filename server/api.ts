@@ -690,8 +690,8 @@ export function createApi(o: ApiOptions) {
         try {
           const result = await o.wisher.playtestRevision(user, game.id, spec, abort.signal);
           if (abort.signal.aborted) return;
-          const { version, mode, seed, digest, status, at, durationMs } = result;
-          quality.remember(game.id, { version, mode, seed, digest, status, at, durationMs });
+          const { version, mode, seed, digest, status, at, durationMs, gameplayContract } = result;
+          quality.remember(game.id, { version, mode, seed, digest, status, at, durationMs, ...(gameplayContract === undefined ? {} : {gameplayContract}) });
           return sendJson(res, 200, result);
         } catch (err) {
           if (!abort.signal.aborted) throw err;

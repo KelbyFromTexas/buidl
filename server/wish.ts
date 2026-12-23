@@ -14,10 +14,11 @@ import { WishRunLog, safeRunEvent } from './wish-run-log.ts';
 import { resolveWishContext } from './wish-context.ts';
 import { checkSyntax } from './syntax.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
+import type { GameplayReport } from '../genie/gameplay-playtest.ts';
 
 export type GenieEvent = RunEvent;
 
-export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number } };
+export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number }; gameplay?: GameplayReport };
 
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
@@ -188,7 +189,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       testing.add(user.id);
       try {
         const r = await module.playtest(await readCode(gameId, 'draft'), AbortSignal.timeout(90_000));
-        return { ok: r.ok, errors: r.errors, stats: r.stats, screenshot: r.screenshot?.toString('base64') };
+        return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, screenshot: r.screenshot?.toString('base64') };
       } catch (err) {
         console.error('playtest:', err);
         throw new HttpError(502, 'The bot could not play this game');
@@ -215,9 +216,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           // A broken/missing runner is not a game failure, nor a passing test.
         }
         signal.throwIfAborted();
-        const receipt: Receipt = { ...spec, digest, status: result ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started };
+        const receipt: Receipt = { ...spec, digest, status: result ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started,
+          ...(result?.gameplay ? { gameplayContract: result.gameplay.contract } : {}) };
         return { ...receipt, ok: !!result?.ok, errors: result?.errors ?? ['The isolated browser could not run this test. No result was recorded as passing.'],
-          stats: result?.stats, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
+          stats: result?.stats, gameplay: result?.gameplay, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
       } finally { testing.delete(user.id); }
     },
 
