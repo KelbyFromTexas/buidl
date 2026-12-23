@@ -12,6 +12,8 @@ import { getGame, readCode, resolveVersion } from './store.ts';
 export type FrameOptions = {
   appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string; rapierDir: string;
   checkDraftKey(gameId: string, key: string | null): boolean;
+  /** True unless the game has a door and the key does not open it. */
+  mayPlay(gameId: string, key: string | null): Promise<boolean>;
 };
 
 export function parseVersion(v: string | null | undefined): 'draft' | 'live' | number | null {
@@ -35,7 +37,8 @@ async function existing(id: string, v: string | null | undefined, key: string | 
   if (n === null) return null;
   const published = version !== 'draft' && n === game.live;
   if (!published && !o.checkDraftKey(id, key)) return null;
-  return { id, version, query: published ? '' : `?k=${key}` };
+  if (published && !(await o.mayPlay(id, key))) return null;
+  return { id, version, query: published && !key ? '' : `?k=${encodeURIComponent(key!)}` };
 }
 
 export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse, o: FrameOptions): Promise<void> {

@@ -11,6 +11,7 @@ import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
 import type { Chain, Intent } from './chain.ts';
 import * as wallets from './wallets.ts';
+import * as tokens from './tokens.ts';
 import * as keys from './keys.ts';
 import * as packs from './packs.ts';
 import { library } from '../genie/library.ts';
@@ -183,7 +184,7 @@ export function createApi(o: ApiOptions) {
       if (is('GET', 'chain/:/status/:')) return sendJson(res, 200, await o.chain.status(arg, parts[3], url.searchParams.get('last')));
       if (is('POST', 'chain/:/prepare')) {
         const w = await readBody(req);
-        if (!['send', 'session', 'end', 'spend'].includes(w.do as string)) throw new HttpError(400, 'Unknown request');
+        if (!['send', 'session', 'end', 'spend', 'burn', 'create'].includes(w.do as string)) throw new HttpError(400, 'Unknown request');
         return sendJson(res, 200, await o.chain.prepare(arg, me.id, w as unknown as Intent));
       }
       if (is('POST', 'chain/:/send')) return sendJson(res, 200, await o.chain.send(arg, (await readBody(req)).tx));
@@ -271,6 +272,32 @@ export function createApi(o: ApiOptions) {
         await players.award(user, gid, String(body.id ?? ''), store.cleanText(body.title, 60));
         return sendJson(res, 200, {});
       }
+    }
+
+    if (head === 'games' && sub === 'token') {
+      const user = viewer(req);
+      const game = await visible(arg ?? '', user);
+      if (!chainCalls(ip)) throw new HttpError(429, 'Slow down');
+      if (is('GET', 'games/:/token')) return sendJson(res, 200, await tokens.view(o.chain, game, user));
+      if (is('GET', 'games/:/token/pass')) {
+        const closed = await tokens.closedTo(o.chain, game, user);
+        return sendJson(res, 200, closed ? { closed } : { key: (await tokens.settings(game.id))?.door ? o.auth.playPass(game.id) : null });
+      }
+      const me = signedIn(req);
+      if (is('GET', 'games/:/token/owner') || is('PUT', 'games/:/token') || is('DELETE', 'games/:/token')) {
+        await owned(req, game.id);
+        if (method === 'PUT') await tokens.saveSettings(o.chain, me, game.id, await readBody(req));
+        if (method === 'DELETE') await tokens.removeSettings(game.id);
+        return sendJson(res, 200, { settings: await tokens.settings(game.id), rewardKey: (await tokens.rewardKey(game.id)).address, totals: await tokens.totals(game.id) });
+      }
+      const closed = await tokens.closedTo(o.chain, game, me);
+      if (closed) throw new HttpError(403, closed);
+      if (is('POST', 'games/:/token/buy')) { const b = await readBody(req); return sendJson(res, 200, await tokens.order(o.chain, game.id, me, b.item, b.from)); }
+      if (is('POST', 'games/:/token/claim')) { const b = await readBody(req); return sendJson(res, 200, await tokens.claim(o.chain, game, me, b.reward, b.to)); }
+      if (is('POST', 'games/:/token/use')) { await tokens.use(game.id, me, (await readBody(req)).item); return sendJson(res, 200, {}); }
+      if (is('POST', 'games/:/token/orders/:')) return sendJson(res, 200, await tokens.pay(o.chain, game.id, me, parts[4]!, (await readBody(req)).tx));
+      if (is('GET', 'games/:/token/orders/:')) return sendJson(res, 200, await tokens.finish(o.chain, game.id, me.id, parts[4]!));
+      throw new HttpError(404, 'Not found');
     }
 
     if (is('GET', 'play/:')) {
@@ -381,6 +408,8 @@ export function createApi(o: ApiOptions) {
       if (is('POST', 'games/:/remix')) {
         const user = signedIn(req);
         const source = await visible(gid, user);
+        const closed = await tokens.closedTo(o.chain, source, user); // a copy would be a way around the door
+        if (closed) throw new HttpError(403, closed);
         return sendJson(res, 201, await createWithinQuota(user, {
           title: `${source.title.slice(0, 72)} remix`, remixOf: source.id,
         }));

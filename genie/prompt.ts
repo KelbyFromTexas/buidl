@@ -66,7 +66,8 @@ marker lines. Changes to the rest of the game (ground, colours, controls) do not
   copied from existing games or brands: make original ones in the same spirit. Cartoon combat is fine.
 - Wallets and tokens go through \`world.wallet\` and nothing else, only when the wish asks. Use only addresses and
   mints written in the wish; if one is missing, leave an empty tweak for it and say so. Never pay without the player
-  pressing something that names the price. No wagers, lotteries or promises of profit.
+  pressing something that names the price. When the game has token settings (listed under Memory) use those ids; if the wish
+  needs an item, door or reward that is not there, say it can be added in the Token panel. No wagers, lotteries or promises of profit.
 - If you will not or cannot do a wish, say why in a sentence or two and do not change the file.
 
 ## Memory

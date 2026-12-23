@@ -317,8 +317,15 @@ sees a key. All calls resolve to `{ ok, error?, signature? }` and never throw, s
 - `await send({ to, amount, mint?, note? })`: one payment, SOL when `mint` is missing.
 - `await startSession({ to, mint, limit, minutes = 30, note? })`: one approval, then `await spend(amount)` pays `to`
   without asking until the limit or the time is used up. `endSession()`. Tokens only.
-- Addresses and mints come from the wish; never invent one. What a wallet holds is told by the player's own browser:
-  fine for skins and doors, not for prizes of value. The game must stay playable without a wallet.
+- **The game's own token.** Its owner sets it up in the studio's Token panel; you use the ids found there, and cannot
+  change prices. `await refresh()` in `setup` fills `shop` (null when there is none): `{ symbol, items, gates, rewards }`.
+  `balance`, `owns(itemId)` (how many), `open(doorId)`. `await buy(itemId)` pays, or crafts when it is made from other items;
+  `await use(itemId)` takes one away; `await burn({ amount, note? })`; `await claim(rewardId)` pays the player.
+  `await prove()` adds the connected wallet to the player's account: doors and rewards count only such wallets, so call it
+  when a door is shut. Show the price or least amount next to every such button.
+- Addresses and mints come from the wish; never invent one. All of this reaches the game through the
+  player's own browser: fine for skins, powers and doors inside the game, not for prizes of value. Only a door set to guard
+  the whole game is kept by the server. The game must stay playable without a wallet.
 
 ## `world.ai`, `world.gen` and menus
 - `ai.agent(object, { speed, brain(agent, dt) })`: walks on the ground around solids. `goTo(point)`,

@@ -78,6 +78,17 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
       const want = Buffer.from(gameMac(gameId, Number(exp)));
       return given.length === want.length && timingSafeEqual(given, want);
     },
+    /** Lets somebody who may enter a game with a door load its published version, for six hours. Opens no draft. */
+    playPass(gameId: string): string {
+      const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
+      return `p${exp}.${sign(`play:${gameId}:${exp}`).toString('base64url')}`;
+    },
+    checkPlayPass(gameId: string, key: string | null): boolean {
+      const [exp, mac, extra] = (key ?? '').split('.');
+      if (!exp?.startsWith('p') || !mac || extra !== undefined || !(Number(exp.slice(1)) > Date.now() / 1000)) return false;
+      const given = Buffer.from(mac), want = Buffer.from(sign(`play:${gameId}:${Number(exp.slice(1))}`).toString('base64url'));
+      return given.length === want.length && timingSafeEqual(given, want);
+    },
     privyAppId: privy?.appId ?? null,
     issueGuest(name: unknown): { token: string; user: User } {
       return this.issue({ id: `g_${newId()}`, name: cleanText(name, 24) || 'Guest' });

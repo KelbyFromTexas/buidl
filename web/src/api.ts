@@ -57,6 +57,18 @@ export type Network = { id: string; name: string; test: boolean; sends: boolean;
 export type Holdings = { sol: string; tokens: { mint: string; amount: string; decimals: number; name: string; symbol: string; nft: boolean }[] };
 export type Prepared = { tx: string; lastValid: string; fee: string; sponsored: boolean; opensAccount: boolean; token: { mint: string; symbol: string; decimals: number } | null };
 
+export type Item = { id: string; title: string; price: string; burn: boolean; once: boolean; needs: string[] };
+export type Gate = { id: string; title: string; mint: string; min: string };
+export type Reward = { id: string; title: string; amount: string; perDay: number };
+/** What the owner set up for a game's token. */
+export type TokenSettings = {
+  network: string; mint: string; name: string; symbol: string; decimals: number; treasury: string | null;
+  door: string | null; rewardsPerDay: number; items: Item[]; gates: Gate[]; rewards: Reward[];
+};
+/** The same as a player sees it. */
+export type Shop = Omit<TokenSettings, 'door' | 'rewardsPerDay'> & { owned: Record<string, number>; open: Record<string, boolean> };
+export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; totals: { sold: number; burned: number; rewards: number } };
+
 export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
 export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
@@ -141,6 +153,16 @@ export const api = {
   prepare: (network: string, want: object) => post<Prepared>(`/api/chain/${network}/prepare`, want),
   sendTx: (network: string, tx: string) => post<{ signature: string }>(`/api/chain/${network}/send`, { tx }),
   txStatus: (network: string, signature: string, last: string) => get<{ status: string }>(`/api/chain/${network}/status/${signature}?last=${last}`),
+  shop: (game: string) => get<Shop | null>(`${g(game)}/token`),
+  pass: (game: string) => get<{ key?: string | null; closed?: string }>(`${g(game)}/token/pass`),
+  tokenDesk: (game: string) => get<TokenDesk>(`${g(game)}/token/owner`),
+  saveToken: async (game: string, s: object) => (await send(`${g(game)}/token`, s, 'PUT')).json() as Promise<TokenDesk>,
+  removeToken: (game: string) => send(`${g(game)}/token`, undefined, 'DELETE'),
+  buy: (game: string, item: string, from?: string) => post<{ order: string; item: Item; prepared: Prepared | null }>(`${g(game)}/token/buy`, { item, from }),
+  payOrder: (game: string, order: string, tx: string) => post<{ signature: string; lastValid: string }>(`${g(game)}/token/orders/${order}`, { tx }),
+  order: (game: string, order: string) => get<{ status: string }>(`${g(game)}/token/orders/${order}`),
+  claim: (game: string, reward: string, to: string) => post<{ order: string; amount: string }>(`${g(game)}/token/claim`, { reward, to }),
+  useItem: (game: string, item: string) => post(`${g(game)}/token/use`, { item }),
   keys: () => get<Key[]>('/api/keys'),
   makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),

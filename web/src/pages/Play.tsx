@@ -5,6 +5,7 @@ import { GameFrame } from '../GameFrame.tsx';
 import { LICENSES } from './Packs.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
+import { ProveWallet } from '../WalletDesk.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 
 /** /play/<name>: looks the game up, then plays it. */
@@ -63,6 +64,11 @@ export function Play({ config, id }: { config: Config; id: string }) {
     );
   }, [id, restoring]);
   const live = game ? game.live !== null : false;
+  const [pass, setPass] = useState<{ key?: string | null; closed?: string } | null>(null);
+  const [knock, setKnock] = useState(0);
+  useEffect(() => {
+    if (live && !restoring) api.pass(id).then(setPass, (e) => setError(e.message));
+  }, [id, live, restoring, user?.id, knock]);
   useEffect(() => {
     if (live) api.played(id).catch(() => {});
   }, [id, live]);
@@ -124,6 +130,15 @@ export function Play({ config, id }: { config: Config; id: string }) {
       <div className="stage">
         {game.live === null ? (
           <Notice>This game has not been published yet.</Notice>
+        ) : !pass ? (
+          <p className="muted">Opening…</p>
+        ) : pass.closed ? (
+          <div className="door">
+            <h2>{pass.closed}</h2>
+            <p className="muted">Show a wallet that holds enough. It signs a sentence that names this site; nothing moves.</p>
+            <ProveWallet onDone={() => setKnock((n) => n + 1)} />
+            {user && <button className="quiet" onClick={() => setKnock((n) => n + 1)}>Look again</button>}
+          </div>
         ) : (
           // Keyed by player so signing in rejoins under the new name.
           <GameFrame
@@ -131,6 +146,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             gameOrigin={config.gameOrigin}
             gameId={id}
             version="live"
+            draftKey={pass.key ?? undefined}
             room={room}
             watch={watch}
             player={playerFor(user)}

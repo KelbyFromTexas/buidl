@@ -31,6 +31,11 @@ export type WalletAsk =
   | { do: 'connect' }
   | { do: 'refresh' }
   | { do: 'end' }
+  | { do: 'prove' }
+  | { do: 'buy'; id: string }
+  | { do: 'use'; id: string }
+  | { do: 'claim'; id: string }
+  | { do: 'burn'; amount: string; mint: string; note: string }
   | { do: 'send'; to: string; amount: string; mint?: string; note: string }
   | { do: 'session'; to: string; amount: string; mint: string; minutes: number; note: string }
   | { do: 'spend'; amount: string };
@@ -58,14 +63,16 @@ const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const AMOUNT = /^\d{1,20}(\.\d{1,18})?$/;
 function parseAsk(a: unknown): WalletAsk | null {
   if (!isObject(a)) return null;
-  if (a.do === 'connect' || a.do === 'refresh' || a.do === 'end') return { do: a.do };
+  if (a.do === 'connect' || a.do === 'refresh' || a.do === 'end' || a.do === 'prove') return { do: a.do };
+  if (a.do === 'buy' || a.do === 'use' || a.do === 'claim') return typeof a.id === 'string' && /^[a-z0-9-]{1,30}$/.test(a.id) ? { do: a.do, id: a.id } : null;
   if (typeof a.amount !== 'string' || !AMOUNT.test(a.amount)) return null;
   if (a.do === 'spend') return { do: 'spend', amount: a.amount };
-  if (typeof a.to !== 'string' || !ADDRESS.test(a.to)) return null;
   const mint = typeof a.mint === 'string' && ADDRESS.test(a.mint) ? a.mint : undefined;
   if (a.mint !== undefined && !mint) return null;
   // the game's words, without anything that could hide or reorder the rest of the line
   const note = typeof a.note === 'string' ? a.note.replace(/[^\P{C}]|\p{Default_Ignorable_Code_Point}/gu, '').slice(0, 80) : '';
+  if (a.do === 'burn') return mint ? { do: 'burn', amount: a.amount, mint, note } : null;
+  if (typeof a.to !== 'string' || !ADDRESS.test(a.to)) return null;
   if (a.do === 'send') return { do: 'send', to: a.to, amount: a.amount, mint, note };
   if (a.do !== 'session' || !mint) return null;
   const minutes = typeof a.minutes === 'number' && a.minutes >= 1 ? Math.min(240, Math.round(a.minutes)) : 30;

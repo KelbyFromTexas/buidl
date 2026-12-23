@@ -35,6 +35,7 @@ export function createRooms(o: {
   allowedOrigins: Set<string>; helloTimeoutMs?: number; idleTimeoutMs?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number; trustProxy?: boolean;
   checkDraftKey(gameId: string, key: string | null): boolean;
+  mayPlay(gameId: string, key: string | null): Promise<boolean>;
 }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const rooms = new Map<string, Room>();
@@ -225,6 +226,7 @@ export function createRooms(o: {
     if ((v === 'draft' || n !== game.live) && !o.checkDraftKey(g, url.searchParams.get('k'))) {
       return reject(socket, '403 Forbidden');
     }
+    if (v !== 'draft' && !(await o.mayPlay(g, url.searchParams.get('k')))) return reject(socket, '403 Forbidden');
     if (wss.clients.size >= MAX_SOCKETS) return reject(socket, '503 Service Unavailable');
     // "live" is keyed by its number, so players of an old release never share a room with a new one.
     const code = url.searchParams.get('room');

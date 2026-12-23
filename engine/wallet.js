@@ -6,11 +6,20 @@ const text = (v, max) => (v === undefined || v === null ? undefined : String(v).
 /** @param {((ask: object) => Promise<object>) | undefined} ask */
 export function createWallet(ask, changed = () => {}) {
   const wallet = {
-    address: null, network: null, sol: 0, tokens: [], session: null,
+    address: null, network: null, sol: 0, tokens: [], session: null, shop: null,
     get connected() { return wallet.address !== null; },
     get nfts() { return wallet.tokens.filter((t) => t.nft); },
     amount: (mint) => Number(wallet.tokens.find((t) => t.mint === mint)?.amount ?? 0),
     holds: (mint, min = 1) => wallet.amount(mint) >= min,
+    // the game's own token, set up by its owner: ids only, the prices and the receiver are not the game's to choose
+    get balance() { return wallet.shop ? wallet.amount(wallet.shop.mint) : 0; },
+    owns: (item) => wallet.shop?.owned?.[item] ?? 0,
+    open: (door) => wallet.shop?.open?.[door] === true,
+    prove: () => go({ do: 'prove' }),
+    buy: (item) => go({ do: 'buy', id: text(item, 30) }),
+    use: (item) => go({ do: 'use', id: text(item, 30) }),
+    claim: (reward) => go({ do: 'claim', id: text(reward, 30) }),
+    burn: ({ amount, mint = wallet.shop?.mint, note } = {}) => go({ do: 'burn', amount: amountText(amount), mint: text(mint, 60), note: text(note, 80) }),
     connect: () => go({ do: 'connect' }),
     refresh: () => go({ do: 'refresh' }),
     send: ({ to, amount, mint, note } = {}) => go({ do: 'send', to: text(to, 60), amount: amountText(amount), mint: text(mint, 60), note: text(note, 80) }),
@@ -23,8 +32,8 @@ export function createWallet(ask, changed = () => {}) {
     let r;
     try { r = await ask(what); } catch (e) { r = { ok: false, error: String(e?.message ?? e) }; }
     if (r?.state) {
-      const { address, network, sol, tokens, session } = r.state;
-      Object.assign(wallet, { address: address ?? null, network: network ?? null, sol: Number(sol ?? 0), tokens: Array.isArray(tokens) ? tokens : [], session: session ?? null });
+      const { address, network, sol, tokens, session, shop } = r.state;
+      Object.assign(wallet, { address: address ?? null, network: network ?? null, sol: Number(sol ?? 0), tokens: Array.isArray(tokens) ? tokens : [], session: session ?? null, shop: shop ?? null });
       changed(wallet);
     }
     return { ok: r?.ok === true, ...(r?.error ? { error: String(r.error) } : {}), ...(r?.signature ? { signature: r.signature } : {}) };

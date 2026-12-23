@@ -12,6 +12,7 @@ import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
 import { createChain, networksFromEnv } from './chain.ts';
 import type { ChainOptions } from './chain.ts';
+import * as tokens from './tokens.ts';
 import { createMaker, findBlender } from './make.ts';
 import type { MakerOptions } from './make.ts';
 import { takeGenieRun } from './limits.ts';
@@ -112,15 +113,16 @@ export async function startServers(o: ServerOptions = {}) {
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
   });
+  const mayPlay = async (id: string, key: string | null) => !(await tokens.settings(id))?.door || auth.checkPlayPass(id, key) || auth.checkDraftKey(id, key);
   const frame = {
     appOrigin, gameOrigin,
     engineDir: o.engineDir ?? path.join(ROOT, 'engine'),
     threeDir: o.threeDir ?? path.join(ROOT, 'node_modules', 'three'),
     rapierDir: path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist'),
-    checkDraftKey: auth.checkDraftKey,
+    checkDraftKey: auth.checkDraftKey, mayPlay,
   };
   const rooms = createRooms({
-    allowedOrigins, checkDraftKey: auth.checkDraftKey, trustProxy,
+    allowedOrigins, checkDraftKey: auth.checkDraftKey, mayPlay, trustProxy,
     helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
     socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),

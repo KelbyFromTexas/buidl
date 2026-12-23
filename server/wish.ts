@@ -5,6 +5,7 @@ import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { takeGenieRun } from './limits.ts';
+import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory } from './store.ts';
 import type { Game } from './store.ts';
 
@@ -41,6 +42,14 @@ export const loadGenieModule: GenieLoader = async () => {
     return null;
   }
 };
+
+/** What the owner set up, so the genie can use it by id. It cannot change any of it. */
+async function tokenNote(gameId: string): Promise<string[]> {
+  const s = await settings(gameId);
+  if (!s) return [];
+  const { network, symbol, items, gates, rewards } = s;
+  return [`This game's token settings, made by the owner (use these ids with world.wallet): ${JSON.stringify({ network, symbol, items, gates: gates.map(({ id, title, min }) => ({ id, title, min })), rewards }).slice(0, 4000)}`];
+}
 
 export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
@@ -156,7 +165,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
             code: await readCode(game.id, 'draft'),
             wish: text,
             history: await wishHistory(game.id),
-            memory: await projectMemory(game.id),
+            memory: [...await projectMemory(game.id), ...await tokenNote(game.id)],
             assets: (await listAssets(user.id)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
             signal: abort.signal,
             // 'done' and 'error' are the server's to send.

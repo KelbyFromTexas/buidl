@@ -9,6 +9,7 @@ import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
 import { idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
+import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
 import { Lamp, Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
@@ -21,7 +22,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -190,6 +191,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
+        <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
         <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
@@ -244,6 +246,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               <CodeEditor gameId={id} draft={game.draft} locked={run.running} onSaved={() => void refresh()} />
             ) : drawer === 'inspect' ? (
               <Inspector gameId={id} draft={game.draft} locked={run.running} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={() => void refresh()} />
+            ) : drawer === 'token' ? (
+              <Token gameId={id} published={game.live !== null} />
             ) : drawer === 'details' ? (
               <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))}
                 onCopy={() => change(async () => navigate(`/g/${(await api.remix(id)).id}`))}

@@ -388,7 +388,7 @@ test('the real room server relays two worlds: things, act, late join, host migra
   const game = await createGame({ ownerId: 'tester', title: 'Room' });
   await saveVersion(game.id, 'export default {}', 'test');
   await publish(game.id);
-  const rooms = createRooms({ allowedOrigins: new Set(), checkDraftKey: () => false });
+  const rooms = createRooms({ allowedOrigins: new Set(), checkDraftKey: () => false, mayPlay: async () => true });
   const server = createServer();
   server.on('upgrade', (req, socket, head) => void rooms.upgrade(req, socket, head));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

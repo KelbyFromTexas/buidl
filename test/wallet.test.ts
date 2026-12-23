@@ -12,6 +12,7 @@ import { createWallet } from '../engine/wallet.js';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
 import { startServers } from '../server/app.ts';
 import { parseFrameMessage } from '../web/src/protocol.ts';
+import { fakeWallet } from './fake-wallet.ts';
 import { hasValidator, startValidator } from './validator.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -22,7 +23,8 @@ test('only well-formed questions get through from the game', () => {
   assert.deepEqual(ask({ do: 'connect', extra: 1 }), { do: 'connect' });
   assert.deepEqual(ask({ do: 'send', to: A, amount: '1.5', note: 'a\u202Eb\nc' }), { do: 'send', to: A, amount: '1.5', mint: undefined, note: 'abc' });
   assert.equal(ask({ do: 'session', to: A, amount: '1', mint: A, minutes: 1e9 }).minutes, 240);
-  for (const bad of [null, { do: 'sign' }, { do: 'send', to: 'x', amount: '1' }, { do: 'send', to: A, amount: '1e9' }, { do: 'send', to: A, amount: 5 }, { do: 'send', to: A, amount: '1', mint: 'x' }, { do: 'session', to: A, amount: '1' }, { do: 'spend', amount: '-1' }])
+  assert.deepEqual([ask({ do: 'buy', id: 'red-hat', price: '0' }), ask({ do: 'burn', amount: '1', mint: A })], [{ do: 'buy', id: 'red-hat' }, { do: 'burn', amount: '1', mint: A, note: '' }]);
+  for (const bad of [{ do: 'buy', id: '__proto__' }, { do: 'claim' }, { do: 'burn', amount: '1' }, { do: 'create', name: 'x', amount: '1' }, { do: 'allow', to: A, amount: '1', mint: A }, null, { do: 'sign' }, { do: 'send', to: 'x', amount: '1' }, { do: 'send', to: A, amount: '1e9' }, { do: 'send', to: A, amount: 5 }, { do: 'send', to: A, amount: '1', mint: 'x' }, { do: 'session', to: A, amount: '1' }, { do: 'spend', amount: '-1' }])
     assert.equal(ask(bad), null, JSON.stringify(bad));
   assert.equal(parseFrameMessage({ genie: 1, type: 'wallet', id: 'x', ask: { do: 'connect' } }), null);
 });
@@ -38,34 +40,6 @@ test('the engine answers calmly with no wallet, and keeps what it is told', asyn
   assert.equal(asked[1].amount, '0.0000001');
   assert.equal((await w.send()).ok, false);
 });
-
-// a browser wallet that says yes to everything; the key is made for this test
-function fakeWallet({ jwk, address, raw }: { jwk: JsonWebKey; address: string; raw: number[] }) {
-  const key = crypto.subtle.importKey('jwk', jwk, 'Ed25519', false, ['sign']);
-  const sign = async (m: Uint8Array) => new Uint8Array(await crypto.subtle.sign('Ed25519', await key, m as BufferSource));
-  const account = { address, publicKey: new Uint8Array(raw), chains: ['solana:localnet'], features: [] };
-  const wallet = {
-    version: '1.0.0', name: 'Test wallet', icon: 'data:image/svg+xml;base64,PHN2Zy8+', chains: ['solana:localnet'], accounts: [] as object[],
-    features: {
-      'standard:connect': { version: '1.0.0', connect: async () => { wallet.accounts = [account]; return { accounts: [account] }; } },
-      'solana:signMessage': { version: '1.0.0', signMessage: async (i: any) => [{ signedMessage: i.message, signature: await sign(i.message) }] },
-      'solana:signTransaction': {
-        version: '1.0.0',
-        signTransaction: async ({ transaction }: { transaction: Uint8Array }) => {
-          const tx = transaction.slice(), n = tx[0]!, m = tx.subarray(1 + 64 * n);
-          let at = 0;
-          while (!raw.every((b, i) => m[5 + at * 32 + i] === b)) at++; // the keys start after the version, the header and their count
-          if ((globalThis as any).tamper) m[m.length - 3]! ^= 1;
-          tx.set(await sign(m), 1 + 64 * at);
-          return [{ signedTransaction: tx }];
-        },
-      },
-    },
-  };
-  const register = (api: any) => api.register(wallet);
-  addEventListener('wallet-standard:app-ready', (e: any) => register(e.detail));
-  dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: register }));
-}
 
 const ready = hasValidator && existsSync(path.join(root, 'web', 'dist', 'index.html'));
 test('connect, pay, refuse and play a session, in a real browser on a real chain', { skip: ready ? false : 'needs a test chain and the built site' }, async () => {

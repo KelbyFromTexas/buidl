@@ -2,7 +2,7 @@
 // in with them, and answers what games ask. Nothing is signed here without a press in the wallet window, except what
 // the player allowed beforehand by starting a play session.
 import { getWallets } from '@wallet-standard/app';
-import { api, type Holdings, type Network, type Prepared } from './api.ts';
+import { api, type Holdings, type Item, type Network, type Prepared, type Shop } from './api.ts';
 import { adoptSession, auth, requireUser } from './auth.ts';
 import type { WalletAsk } from './protocol.ts';
 import { createStore } from './store.ts';
@@ -19,12 +19,15 @@ type Session = { key: CryptoKeyPair; address: string; to: string; mint: string; 
 type Link = { signer: Signer; address: string; network: Network };
 export type Answer = { ok: boolean; error?: string; signature?: string; state?: object };
 
+/** What the owner of a game does with its token, from the studio. A game cannot ask for these. */
+export type OwnAsk = { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
+
 type Desk = {
   signers: Signer[];
   networks: Network[];
   /** What the open window is about. */
   open: null | {
-    game: string; ask: WalletAsk; step: 'choose' | 'confirm' | 'signing' | 'waiting' | 'done'; since: number;
+    game: string; ask: WalletAsk | OwnAsk; item?: Item; only?: Network; step: 'choose' | 'confirm' | 'signing' | 'waiting' | 'done'; since: number;
     link?: Link; prepared?: Prepared; error?: string; signature?: string;
   };
 };
@@ -102,10 +105,11 @@ const patch = (o: Partial<NonNullable<Desk['open']>>) => { const { open } = desk
 
 async function stateOf(game: string): Promise<object> {
   const link = links.get(game);
-  if (!link) return { address: null, network: null, sol: '0', tokens: [], session: null };
-  const held: Holdings = await api.holdings(link.network.id, link.address);
+  // no shop is an answer too; a hiccup there must not hide the wallet
+  const [shop, held] = await Promise.all([api.shop(game).catch(() => null), link ? api.holdings(link.network.id, link.address) as Promise<Holdings> : null]);
+  if (!link || !held) return { address: null, network: null, sol: '0', tokens: [], session: null, shop };
   const s = live(game);
-  return { address: link.address, network: { id: link.network.id, name: link.network.name, test: link.network.test }, ...held, session: s ? { to: s.to, mint: s.mint, left: s.left, ends: s.ends } : null };
+  return { address: link.address, network: { id: link.network.id, name: link.network.name, test: link.network.test }, ...held, session: s ? { to: s.to, mint: s.mint, left: s.left, ends: s.ends } : null, shop };
 }
 function live(game: string): Session | undefined {
   const s = sessions.get(game);
@@ -118,10 +122,10 @@ function live(game: string): Session | undefined {
 export async function askWallet(game: string, ask: WalletAsk | null): Promise<Answer> {
   if (!ask) return { ok: false, error: 'That is not something a wallet can do. Check the address and the amount.' };
   try {
-    if (ask.do === 'refresh') return { ok: links.has(game), state: await stateOf(game) };
+    if (ask.do === 'refresh') { const state = await stateOf(game) as { shop?: Shop | null }; return { ok: links.has(game) || !!state.shop, state }; }
     if (waiting >= 5) return { ok: false, error: 'Too many questions at once' };
     waiting++;
-    const turn = queue.then(() => (ask.do === 'spend' ? spend(game, ask.amount) : withWindow(game, ask)));
+    const turn = queue.then(() => (ask.do === 'spend' ? spend(game, ask.amount) : ask.do === 'use' ? useItem(game, ask.id) : withWindow(game, ask)));
     queue = turn.catch(() => {}).finally(() => waiting--);
     return await turn;
   } catch (e) {
@@ -135,15 +139,23 @@ export function leaveGame(game: string) {
   if (desk.get().open?.game === game) answerDesk(false);
 }
 
-async function withWindow(game: string, ask: Exclude<WalletAsk, { do: 'spend' | 'refresh' }>): Promise<Answer> {
+async function withWindow(game: string, ask: Exclude<WalletAsk, { do: 'spend' | 'refresh' | 'use' }>): Promise<Answer> {
   if (ask.do === 'end' && !sessions.has(game)) return { ok: true, state: await stateOf(game) };
   // after three times no, this game does not get to ask again until the page is reopened
   if ((refusals.get(game) ?? 0) >= 3) return { ok: false, error: 'The player does not want this game to ask' };
   if (!(await requireUser().catch(() => null))) return refuse(game);
   try {
+    const shop = ask.do === 'buy' || ask.do === 'claim' ? await api.shop(game) : null;
+    if (ask.do === 'buy') {
+      const item = shop?.items.find((i) => i.id === ask.id);
+      if (!item) return { ok: false, error: 'That is not for sale here' };
+      if (item.price === '0') { await api.buy(game, item.id); return { ok: true, state: await stateOf(game) }; } // made from things the player has: no money moves
+    }
     let link = links.get(game);
+    const only = shop ? desk.get().networks.find((n) => n.id === shop.network) : undefined;
+    if (link && only && link.network.id !== only.id) link = undefined; // the shop is on another network
     if (!link || ask.do === 'connect') {
-      desk.set({ open: { game, ask, step: 'choose', since: Date.now(), link } });
+      desk.set({ open: { game, ask, only, step: 'choose', since: Date.now(), link } });
       if (!(await pressed())) return refuse(game);
       link = desk.get().open?.link;
       if (!link) return { ok: false, error: 'No wallet was chosen' };
@@ -151,6 +163,9 @@ async function withWindow(game: string, ask: Exclude<WalletAsk, { do: 'spend' | 
       sessions.delete(game);
       if (ask.do === 'connect') return { ok: true, state: await stateOf(game) };
     }
+    if (ask.do === 'prove') return (await proved(game, ask, link)) ? { ok: true, state: await stateOf(game) } : refuse(game);
+    if (ask.do === 'buy') return await buy(game, ask, link);
+    if (ask.do === 'claim') return await claim(game, ask, link);
     return await transact(game, ask, link);
   } finally {
     decide = null;
@@ -174,29 +189,112 @@ export async function pick(signer: Signer, network: Network) {
   }
 }
 
-async function transact(game: string, ask: Extract<WalletAsk, { do: 'send' | 'session' | 'end' }>, link: Link): Promise<Answer> {
-  const { address: from, network, signer } = link;
+async function transact(game: string, ask: Extract<WalletAsk, { do: 'send' | 'session' | 'end' | 'burn' }>, link: Link): Promise<Answer> {
+  const { address: from, network } = link;
   const old = sessions.get(game);
   const key = ask.do === 'session' ? await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']) as CryptoKeyPair : null;
   const keyAddress = key ? await addressOf(key) : '';
   const want = ask.do === 'send' ? { do: 'send', from, to: ask.to, amount: ask.amount, mint: ask.mint }
     : ask.do === 'session' ? { do: 'session', from, key: keyAddress, amount: ask.amount, mint: ask.mint }
+    : ask.do === 'burn' ? { do: 'burn', from, amount: ask.amount, mint: ask.mint }
     : { do: 'end', from, mint: old!.mint };
-  let prepared = await api.prepare(network.id, want);
-  let at = Date.now();
-  desk.set({ open: { game, ask, step: 'confirm', since: at, link, prepared } });
-  if (!(await pressed())) return refuse(game);
-  patch({ step: 'signing' });
-  // a transaction is good for about a minute; a slow reader gets a fresh one for the very same thing
-  if (Date.now() - at > 25_000) { prepared = await api.prepare(network.id, want); at = Date.now(); }
-  const signed = await signer.signTransaction(from, bytes(prepared.tx), network.id);
-  sameMessage(bytes(prepared.tx), signed);
-  patch({ step: 'waiting' });
-  const signature = await deliver(network.id, b64(signed), prepared.lastValid);
+  const done = await approve(game, ask, link, async () => ({ prepared: await api.prepare(network.id, want) }));
+  if (!done) return refuse(game);
+  const { prepared } = done;
+  const signature = await deliver(network.id, done.tx, prepared.lastValid);
   if (ask.do === 'session') sessions.set(game, { key: key!, address: keyAddress, to: ask.to, mint: ask.mint, left: ask.amount, ends: Date.now() + ask.minutes * 60_000, symbol: prepared.token?.symbol ?? '' });
   if (ask.do === 'end') sessions.delete(game);
   refusals.delete(game);
   return { ok: true, signature, state: await stateOf(game) };
+}
+
+/** Shows what is asked, waits for a yes, and has the wallet sign exactly that. Null when the player said no. */
+async function approve<T extends { prepared: Prepared }>(game: string, ask: WalletAsk | OwnAsk, link: Link, make: () => Promise<T>, item?: Item): Promise<(T & { tx: string }) | null> {
+  let made = await make();
+  const at = Date.now();
+  desk.set({ open: { game, ask, item, step: 'confirm', since: at, link, prepared: made.prepared } });
+  if (!(await pressed())) return null;
+  patch({ step: 'signing' });
+  // a transaction is good for about a minute; a slow reader gets a fresh one for the very same thing
+  if (Date.now() - at > 25_000) made = await make();
+  const signed = await link.signer.signTransaction(link.address, bytes(made.prepared.tx), link.network.id);
+  sameMessage(bytes(made.prepared.tx), signed);
+  patch({ step: 'waiting' });
+  return { ...made, tx: b64(signed) };
+}
+
+/** Makes sure the wallet is on the player's account, which is what doors and rewards go by. */
+async function proved(game: string, ask: WalletAsk, link: Link): Promise<boolean> {
+  if ((await api.wallets()).some((w) => w.address === link.address)) return true;
+  desk.set({ open: { game, ask, step: 'confirm', since: Date.now(), link } });
+  if (!(await pressed())) return false;
+  patch({ step: 'signing' });
+  await proveWallet(link.signer);
+  return true;
+}
+
+async function buy(game: string, ask: Extract<WalletAsk, { id: string }>, link: Link): Promise<Answer> {
+  const first = await api.buy(game, ask.id, link.address);
+  const price = first.item.price;
+  let ready: typeof first | null = first;
+  const done = await approve(game, ask, link, async () => {
+    const o = ready ?? await api.buy(game, ask.id, link.address);
+    ready = null;
+    if (!o.prepared || o.item.price !== price) throw new Error('The price has changed. Look again.');
+    return { order: o.order, prepared: o.prepared };
+  }, first.item);
+  if (!done) return refuse(game);
+  const { signature } = await api.payOrder(game, done.order, done.tx);
+  patch({ signature });
+  await closed(game, done.order, () => api.payOrder(game, done.order, done.tx));
+  refusals.delete(game);
+  return { ok: true, signature, state: await stateOf(game) };
+}
+async function claim(game: string, ask: Extract<WalletAsk, { id: string }>, link: Link): Promise<Answer> {
+  if (!(await proved(game, ask, link))) return refuse(game);
+  const { order } = await api.claim(game, ask.id, link.address);
+  desk.set({ open: null }); // it is a gift: nothing to press, so nothing in the way of the game
+  await closed(game, order);
+  return { ok: true, state: await stateOf(game) };
+}
+async function useItem(game: string, id: string): Promise<Answer> {
+  await api.useItem(game, id);
+  return { ok: true, state: await stateOf(game) };
+}
+/** Watches an order until the server has closed it. */
+async function closed(game: string, order: string, again?: () => Promise<unknown>): Promise<void> {
+  for (let i = 1; i <= 90; i++) {
+    await wait(i < 10 ? 700 : 2000);
+    const { status } = await api.order(game, order).catch(() => ({ status: 'sent' }));
+    if (status === 'done') return;
+    if (status !== 'sent' && status !== 'open') throw new Error('It did not go through. Nothing was moved.');
+    if (i % 5 === 0) await again?.().catch(() => {}); // the same one: it can only ever count once
+  }
+  throw new Error('No answer from the network yet. It will show up here once it is through.');
+}
+
+/** The owner's own steps, from the studio: makes a token, or fills the reward pot. Resolves with the token, or null for no. */
+export function ownTransaction(id: string, ask: OwnAsk, network: Network, from?: string): Promise<Prepared['token']> {
+  const game = `own:${id}`;
+  const turn = queue.then(async () => {
+    try {
+      desk.set({ open: { game, ask, only: network, step: 'choose', since: Date.now() } });
+      if (!(await pressed())) return null;
+      const link = desk.get().open?.link;
+      if (!link) return null;
+      if (from && link.address !== from) throw new Error(`Use the treasury wallet for this, ${short(from)}`);
+      const want = ask.do === 'create' ? { ...ask, from: link.address } : { do: 'session', from: link.address, key: ask.to, amount: ask.amount, mint: ask.mint };
+      const done = await approve(game, ask, link, async () => ({ prepared: await api.prepare(network.id, want) }));
+      if (!done) return null;
+      await deliver(network.id, done.tx, done.prepared.lastValid);
+      return done.prepared.token;
+    } finally {
+      decide = null;
+      desk.set({ open: null });
+    }
+  });
+  queue = turn.catch(() => {});
+  return turn;
 }
 
 /** Pays within a session. The chain keeps the limit; who is paid and until when is kept here. */

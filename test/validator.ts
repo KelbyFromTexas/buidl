@@ -16,8 +16,9 @@ export async function startValidator() {
   const ledger = `/tmp/genie-ledger-${rpcPort}`;
   const bank = await k.generateKeyPairSigner(); // holds every coin of this chain from the start
   const from = 20_000 + Math.floor(Math.random() * 10_000);
+  // ~/.cache/genie/metaq.so: the token-name program, `solana program dump -u m metaqbxx… <file>`
   // "timeout": it ends by itself even if the tests are cut off
-  const child = spawn(...bash(`${TOOL}; timeout 180 solana-test-validator --ledger ${ledger} --reset --quiet --limit-ledger-size 10000 --mint ${bank.address} --rpc-port ${rpcPort} --faucet-port ${faucet} --gossip-port ${gossip} --dynamic-port-range ${from}-${from + 60}; rm -rf ${ledger}`), { stdio: 'ignore' });
+  const child = spawn(...bash(`${TOOL}; timeout 180 solana-test-validator --ledger ${ledger} --reset --quiet --limit-ledger-size 10000 $([ -s ~/.cache/genie/metaq.so ] && echo --bpf-program metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s ~/.cache/genie/metaq.so) --mint ${bank.address} --rpc-port ${rpcPort} --faucet-port ${faucet} --gossip-port ${gossip} --dynamic-port-range ${from}-${from + 60}; rm -rf ${ledger}`), { stdio: 'ignore' });
   const url = `http://127.0.0.1:${rpcPort}`;
   const rpc = k.createSolanaRpc(url) as any;
   const stop = async () => {

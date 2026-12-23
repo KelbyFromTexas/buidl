@@ -142,4 +142,11 @@ The site hands it out at `/api/sdk`.
 - The site never holds a player's key. With `SOLANA_SPONSOR=1` it holds one key of its own (`data/sponsor.json`) that pays
   fees on test networks. That covers what other chains call account abstraction: paid-for fees and limited keys.
 - Tokens with transfer fees, hooks, freezes by delegate and the like are refused.
-- `test/chain.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).
+- **A game's token** (`server/tokens.ts`): the owner picks a token or makes one (fixed supply, no freezing, fixed name) in the
+  studio's Token panel, with a treasury wallet, things to buy or craft, doors and rewards. The genie and the game only see ids.
+  An item is handed over when the very transaction the server built for that order has landed; each carries the order's
+  number, so two orders can never share a payment. A door on the whole game is checked by the server for the page, its files
+  and its rooms, against wallets the player has proved. Rewards leave the treasury through a small key per game
+  (`data/tokens/<game>.key.json`), never beyond the allowance the owner signed, with limits per player and day, on test
+  networks only: until outcomes are decided on a server, a player can fool a game into claiming one.
+- `test/chain.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).

@@ -214,3 +214,18 @@ ul { list-style: none; margin: 0; padding: 0; }
 .desk dt { color: var(--muted); }
 .desk dd { margin: 0; overflow-wrap: anywhere; }
 .swatches button:not(.word) { width: 34px; min-width: 0; height: 34px; min-height: 0; }
+
+.token { display: grid; gap: 12px; }
+.token h3 { margin: 10px 0 0; }
+.token p { margin: 0; }
+.token label { display: grid; gap: 4px; }
+.token fieldset { display: grid; gap: 10px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; }
+.token legend { color: var(--muted); font-size: 0.85rem; padding: 0 4px; }
+.token select { width: 100%; padding: 10px 12px; font: inherit; color: var(--text); background: #0f0c19; border: 1px solid var(--line); border-radius: 10px; }
+.token .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.token .row input { flex: 1 1 120px; width: 0; min-width: 0; }
+.token .row input.small { flex: 0 1 90px; }
+.token .check { display: flex; gap: 8px; align-items: center; }
+.token .check input { width: auto; min-height: 0; margin: 0; }
+.door { max-width: 420px; margin: auto; padding: 24px; display: grid; gap: 12px; text-align: center; }
+.door h2, .door p { margin: 0; }
