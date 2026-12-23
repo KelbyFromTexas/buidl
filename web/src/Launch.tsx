@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react';
+import { api, type Launched } from './api.ts';
+import { requireUser } from './auth.ts';
+import { desk, ownTransaction, short } from './wallet.ts';
+
+const usd = (n: number | string) => `$${Number(n).toLocaleString('en', { maximumFractionDigits: Number(n) < 1 ? 8 : 2 })}`;
+const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A game's own token, for its owner: launch it, see how it does, collect what it earned. */
+export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId: string; wallets: { address: string }[]; hasToken: boolean; onLaunched: () => void }) {
+  const { networks } = desk.use();
+  const [v, setV] = useState<Launched | null>(null);
+  const [f, setF] = useState({ name: '', symbol: '', from: '' });
+  const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const look = () => api.launched(gameId).then(setV);
+  useEffect(() => { look().catch(() => {}); }, [gameId]);
+  const act = async (what: () => Promise<string | void>) => {
+    setBusy(true);
+    setNote(null);
+    try { const text = await what(); if (text) setNote({ text }); } catch (e) { setNote({ bad: true, text: words(e) }); }
+    await look().catch(() => {});
+    setBusy(false);
+  };
+  if (!v || (!v.launch && !v.networks.length)) return null;
+  const said = note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>;
+  if (!v.launch) {
+    if (hasToken) return null;
+    const net = networks.find((n) => n.id === v.networks[0]!.id);
+    const from = f.from || wallets[0]?.address || '';
+    return (
+      <fieldset>
+        <legend>Launch a token for this game</legend>
+        <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to BUIDL and 0.5% to Meteora, which runs the market.</p>
+        <label>Name<input value={f.name} maxLength={32} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+        <label>Symbol<input value={f.symbol} maxLength={10} onChange={(e) => setF({ ...f, symbol: e.target.value.toUpperCase() })} /></label>
+        {wallets.length > 1 && (
+          <label>Your share goes to
+            <select value={from} onChange={(e) => setF({ ...f, from: e.target.value })}>{wallets.map((w) => <option key={w.address} value={w.address}>{short(w.address)}</option>)}</select>
+          </label>
+        )}
+        {said}
+        {!wallets.length && <p className="muted">Add your wallet first, further down.</p>}
+        <button type="button" className="primary" disabled={busy || !net || !from || !f.name.trim() || !f.symbol.trim()} onClick={() => act(async () => {
+          if (!(await ownTransaction(gameId, { do: 'launch', name: f.name.trim(), symbol: f.symbol.trim() }, net!, from))) return;
+          onLaunched();
+          return `${f.symbol} is launched, and this game uses it now.`;
+        })}>Launch it{net?.test ? ' with play money' : ''}</button>
+      </fieldset>
+    );
+  }
+  const { launch: l, market: m, fees } = v;
+  return (
+    <fieldset>
+      <legend>{l.symbol}, launched by this game</legend>
+      {!m ? <p role="status">On its way to the network…</p> : (
+        <>
+          <Market v={v} />
+          {fees && (
+            <dl className="sums">
+              <dt>Fees waiting</dt><dd>{usd(fees.waiting)}</dd>
+              <dt>Paid to the genie</dt><dd>{usd(fees.inference)}</dd>
+              <dt>Paid to the reward pot</dt><dd>{usd(fees.rewards)}</dd>
+              <dt>Paid to you</dt><dd>{usd(fees.creator)}</dd>
+            </dl>
+          )}
+          {said}
+          <button type="button" disabled={busy || !fees || Number(fees.waiting) < 1} onClick={() => act(async () => {
+            const { collected } = await api.collectFees(gameId);
+            return collected ? `${usd(collected)} collected and shared out.` : 'Nothing was collected. Look again in a minute.';
+          })}>Collect now</button>
+          <p className="muted">Fees are collected by themselves every few minutes, once there is a dollar.</p>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function Market({ v: { market: m } }: { v: Launched }) {
+  if (!m) return null;
+  return (
+    <>
+      <p>{usd(m.price)} each, {usd(m.value)} for all of them.</p>
+      <label className="muted">{m.graduated ? 'It has left its launch curve.' : `${usd(m.raised)} of the ${usd(m.goal)} it needs to move to the open market`}
+        <progress value={Math.min(m.raised, m.goal)} max={m.goal} />
+      </label>
+    </>
+  );
+}
+
+/** Buy or sell the token this game launched. Shows nothing when there is none. */
+export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void }) {
+  const { networks } = desk.use();
+  const [v, setV] = useState<Launched | null>(null);
+  const [side, setSide] = useState<'buy' | 'sell'>('buy');
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const look = () => api.launched(gameId).then(setV, () => {});
+  useEffect(() => { void look(); }, [gameId]);
+  const l = v?.launch, net = networks.find((n) => n.id === l?.network);
+  if (!v?.market || !l || !net) return null;
+  const go = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      await requireUser();
+      if (await ownTransaction(gameId, { do: 'trade', side, amount, symbol: l.symbol }, net)) {
+        setNote({ text: side === 'buy' ? `You bought ${l.symbol}.` : `You sold ${amount} ${l.symbol}.` });
+        setAmount('');
+        onDone?.();
+      }
+    } catch (e) { setNote({ bad: true, text: words(e) }); }
+    await look();
+    setBusy(false);
+  };
+  return (
+    <section className="token trade" aria-label={`Trade ${l.symbol}`}>
+      <h3>{l.name} ({l.symbol})</h3>
+      <Market v={v} />
+      {!v.market.graduated && (
+        <>
+          <div className="row">
+            {(['buy', 'sell'] as const).map((s) => <button type="button" key={s} aria-pressed={side === s} onClick={() => { setSide(s); setAmount(''); }}>{s === 'buy' ? 'Buy' : 'Sell'}</button>)}
+          </div>
+          <label>{side === 'buy' ? 'Pay, in USDC' : `Sell, in ${l.symbol}`}<input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value.trim())} /></label>
+          <button type="button" className="primary" disabled={busy || !(Number(amount) > 0)} onClick={() => void go()}>See the price</button>
+        </>
+      )}
+      {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
+      <p className="muted"><small>{net.test ? 'Play money, on a test network. ' : ''}A token can lose all its value. Each trade pays a 2.5% fee.</small></p>
+    </section>
+  );
+}

@@ -83,6 +83,18 @@ function nameInstruction(metadata: k.Address, mint: k.Address, owner: k.Transact
   };
 }
 
+/** A key of the site's own, kept in a file only it can read, and made the first time it is needed. */
+export async function savedKey(file: string): Promise<k.KeyPairSigner> {
+  const saved = await readFile(file, 'utf8').catch(() => null);
+  if (saved) return k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(saved)));
+  const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
+  const bytes = [...new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).slice(-32), ...new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))];
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(bytes), { flag: 'wx', mode: 0o600 });
+  await chmod(file, 0o600);
+  return k.createKeyPairSignerFromBytes(new Uint8Array(bytes));
+}
+
 export type ChainOptions = { networks: Network[]; sponsor?: boolean; sponsorPerUser?: number; sponsorPerDay?: number };
 
 export function createChain(o: ChainOptions) {
@@ -107,18 +119,7 @@ export function createChain(o: ChainOptions) {
   }
 
   function sponsorKey(): Promise<k.KeyPairSigner> {
-    return (sponsor ??= (async () => {
-      const file = path.join(dataDir(), 'sponsor.json');
-      const saved = await readFile(file, 'utf8').catch(() => null);
-      if (saved) return k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(saved)));
-      const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
-      const secret = Buffer.from((await crypto.subtle.exportKey('pkcs8', pair.privateKey)).slice(-32));
-      const bytes = [...secret, ...new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))];
-      await mkdir(dataDir(), { recursive: true });
-      await writeFile(file, JSON.stringify(bytes), { flag: 'wx', mode: 0o600 });
-      await chmod(file, 0o600);
-      return k.createKeyPairSignerFromBytes(new Uint8Array(bytes));
-    })());
+    return (sponsor ??= savedKey(path.join(dataDir(), 'sponsor.json')));
   }
 
   async function mintInfo(rpc: k.Rpc<k.SolanaRpcApi>, mint: k.Address) {
@@ -143,6 +144,27 @@ export function createChain(o: ChainOptions) {
       });
     }
     return (m: string) => names.get(`${network} ${m}`) ?? { name: '', symbol: '' };
+  }
+
+  /** Makes one transaction of these steps, tries it out, and signs it with the keys given. `rich`: the site pays the fee. */
+  async function seal(net: Network, rpc: k.Rpc<k.SolanaRpcApi>, userId: string, payer: k.Address, ix: k.Instruction[], signers: k.KeyPairSigner[], pays: k.KeyPairSigner | null) {
+    const { value: life } = await ask(rpc.getLatestBlockhash());
+    const message = k.pipe(
+      k.createTransactionMessage({ version: 0 }),
+      (m) => k.setTransactionMessageFeePayer(pays?.address ?? payer, m),
+      (m) => k.setTransactionMessageLifetimeUsingBlockhash(life, m),
+      (m) => k.appendTransactionMessageInstructions(ix, m),
+    );
+    let tx = k.compileTransaction(message);
+    const { value: tried } = await ask(rpc.simulateTransaction(k.getBase64EncodedWireTransaction(tx as never), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false }));
+    if (tried.err) throw new HttpError(400, why(tried.err, tried.logs ?? []));
+    if (pays) {
+      // counted before it is signed: a signature given away is a fee we may owe
+      await takePaidRun(userId, o.sponsorPerUser ?? 100, o.sponsorPerDay ?? 2000, 'sponsored', 'This site has paid all the fees it can today');
+      tx = await k.partiallySignTransaction([pays.keyPair], tx) as typeof tx;
+    }
+    if (signers.length) tx = await k.partiallySignTransaction(signers.map((s) => s.keyPair), tx) as typeof tx;
+    return { tx: k.getBase64EncodedWireTransaction(tx as never) as string, network: net.id, lastValid: String(life.lastValidBlockHeight), fee: shown(BigInt(Object.keys(tx.signatures).length) * 5000n, 9), sponsored: !!pays };
   }
 
   /** `order`: written into the transaction, so two orders for the same thing are never one and the same payment. */
@@ -201,24 +223,7 @@ export function createChain(o: ChainOptions) {
     if (order) ix.push(getAddMemoInstruction({ memo: `genie order ${order}` }, { programAddress: LEGACY_MEMO_PROGRAM_ADDRESS_V3 }));
     const rich = pays ? (await ask(rpc.getBalance(pays.address))).value > MIN_SPONSOR : false;
     if (key && !rich) throw new HttpError(503, 'This needs the site to pay the fees, and it cannot right now');
-    const { value: life } = await ask(rpc.getLatestBlockhash());
-    const message = k.pipe(
-      k.createTransactionMessage({ version: 0 }),
-      (m) => k.setTransactionMessageFeePayer(rich ? pays!.address : from, m),
-      (m) => k.setTransactionMessageLifetimeUsingBlockhash(life, m),
-      (m) => k.appendTransactionMessageInstructions(ix, m),
-    );
-    let tx = k.compileTransaction(message);
-    const { value: tried } = await ask(rpc.simulateTransaction(k.getBase64EncodedWireTransaction(tx as never), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false }));
-    if (tried.err) throw new HttpError(400, why(tried.err, tried.logs ?? []));
-    if (rich) {
-      // counted before it is signed: a signature given away is a fee we may owe
-      await takePaidRun(userId, o.sponsorPerUser ?? 100, o.sponsorPerDay ?? 2000, 'sponsored', 'This site has paid all the fees it can today');
-      tx = await k.partiallySignTransaction([pays!.keyPair], tx) as typeof tx;
-    }
-    if (made) tx = await k.partiallySignTransaction([made.keyPair], tx) as typeof tx;
-    const fee = shown(BigInt(Object.keys(tx.signatures).length) * 5000n, 9);
-    return { tx: k.getBase64EncodedWireTransaction(tx as never), network: net.id, lastValid: String(life.lastValidBlockHeight), fee, sponsored: rich, opensAccount, token };
+    return { ...(await seal(net, rpc, userId, from, ix, made ? [made] : [], rich ? pays : null)), opensAccount, token };
   }
 
   return {
@@ -251,6 +256,11 @@ export function createChain(o: ChainOptions) {
 
     /** Builds one transaction for a wish, tries it out, and signs for the fee when it is sponsored. */
     prepare: (network: unknown, userId: string, w: Intent, order?: string) => build(network, userId, w, order),
+    /** For the site's own modules, never for a request: steps they built themselves, checked and tried like any other. */
+    async steps(network: unknown, payer: k.Address, ix: k.Instruction[], signers: k.KeyPairSigner[] = []) {
+      const { net, rpc } = on(network, true);
+      return seal(net, rpc, '', payer, ix, signers, null);
+    },
     /** Pays a reward: the game's own small key moves it out of the treasury, within what the owner allowed. Test networks only. */
     async payout(network: unknown, userId: string, key: k.KeyPairSigner, w: { from: string; to: string; amount: string; mint: string }, order: string): Promise<Prepared> {
       if (!on(network).net.test) throw new HttpError(403, 'Rewards are paid on test networks only, for now');

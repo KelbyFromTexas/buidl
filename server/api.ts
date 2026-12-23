@@ -3,6 +3,7 @@ import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
+import type { Launcher } from './launch.ts';
 import type { Ledger } from './ledger.ts';
 import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
@@ -31,7 +32,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; chain: Chain; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; chain: Chain; launcher: Launcher; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean;
 };
@@ -277,6 +278,20 @@ export function createApi(o: ApiOptions) {
         await players.award(user, gid, String(body.id ?? ''), store.cleanText(body.title, 60));
         return sendJson(res, 200, {});
       }
+    }
+
+    if (head === 'games' && sub === 'launch') {
+      const user = viewer(req);
+      const game = await visible(arg ?? '', user);
+      if (!chainCalls(ip)) throw new HttpError(429, 'Slow down');
+      if (is('GET', 'games/:/launch')) return sendJson(res, 200, await o.launcher.view(game.id, user?.id === game.ownerId));
+      // open to everybody who can see the game, its door or not: buying the token is how one gets in
+      if (is('POST', 'games/:/launch/trade')) { signedIn(req); return sendJson(res, 200, await o.launcher.trade(game.id, await readBody(req))); }
+      const me = signedIn(req);
+      await owned(req, game.id);
+      if (is('POST', 'games/:/launch')) return sendJson(res, 200, await o.launcher.prepare(me, game.id, await readBody(req)));
+      if (is('POST', 'games/:/launch/send')) { await o.launcher.send(game.id, (await readBody(req)).tx); return sendJson(res, 200, {}); }
+      if (is('POST', 'games/:/launch/collect')) return sendJson(res, 200, await o.launcher.collect(game.id));
     }
 
     if (head === 'games' && sub === 'token') {

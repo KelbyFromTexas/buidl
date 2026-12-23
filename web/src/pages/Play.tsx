@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
+import { Trade } from '../Launch.tsx';
 import { LICENSES } from './Packs.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
@@ -41,6 +42,8 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [error, setError] = useState('');
   const [players, setPlayers] = useState(0);
   const [drawer, setDrawer] = useState(false);
+  const [coin, setCoin] = useState<string | null>(null);
+  const [trading, setTrading] = useState(false);
   const [broken, setBroken] = useState(false);
   const [liked, setLiked] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
@@ -71,6 +74,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   }, [id, live, restoring, user?.id, knock]);
   useEffect(() => {
     if (live) api.played(id).catch(() => {});
+    if (live) api.launched(id).then((v) => setCoin(v.market ? v.launch!.symbol : null), () => {});
   }, [id, live]);
   useEffect(() => {
     if (user && live) api.liked(id).then((r) => setLiked(r.liked), () => {});
@@ -114,7 +118,8 @@ export function Play({ config, id }: { config: Config; id: string }) {
         {owner && <Link className="button" href={`/g/${id}`}>Edit</Link>}
         {live && <button aria-pressed={liked} onClick={like}>{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
         <button onClick={remix}>Remix</button>
-        <button aria-expanded={drawer} onClick={() => setDrawer((d) => !d)}>
+        {coin && <button aria-expanded={trading} onClick={() => { setTrading((d) => !d); setDrawer(false); }}>Buy {coin}</button>}
+        <button aria-expanded={drawer} onClick={() => { setDrawer((d) => !d); setTrading(false); }}>
           Wishes
         </button>
         {document.fullscreenEnabled && (
@@ -138,6 +143,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             <p className="muted">Show a wallet that holds enough. It signs a sentence that names this site; nothing moves.</p>
             <ProveWallet onDone={() => setKnock((n) => n + 1)} />
             {user && <button className="quiet" onClick={() => setKnock((n) => n + 1)}>Look again</button>}
+            <Trade gameId={id} onDone={() => setKnock((n) => n + 1)} />
           </div>
         ) : (
           // Keyed by player so signing in rejoins under the new name.
@@ -154,6 +160,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             onError={() => setBroken(true)}
           />
         )}
+        {trading && <aside className="drawer"><Trade gameId={id} /></aside>}
         {drawer && (
           <aside className="drawer">
             <ShareLink path={playPath(game)} />

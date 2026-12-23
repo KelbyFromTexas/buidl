@@ -161,4 +161,11 @@ The site hands it out at `/api/sdk`.
   and its rooms, against wallets the player has proved. Rewards leave the treasury through a small key per game
   (`data/tokens/<game>.key.json`), never beyond the allowance the owner signed, with limits per player and day, on test
   networks only: until outcomes are decided on a server, a player can fool a game into claiming one.
-- `test/chain.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).
+- **Launching a token** (`server/launch.ts`): the owner's wallet signs one transaction that makes a token and its pool on a
+  Meteora bonding curve, traded for USDC. Every trade pays 2.5%. Meteora keeps 0.5%. The site's fee key (`data/claimer.json`)
+  collects the other 2% and, in the same transaction, pays 0.25% to the creator's wallet and 0.5% to the game's reward pot;
+  1% for the genie and 0.25% for the platform stay with that key, and the ledger says how much of it is whose. A collection is
+  written down before it is sent, so a crash is looked up and never repeated. Run `scripts/launch-setup.ts <network>` once for
+  each network first. Test networks only, in the code and without a switch, until an independent review. Not done yet:
+  collecting fees after a token has left its curve, and paying anything out of the reward pot.
+- `test/chain.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).

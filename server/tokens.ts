@@ -2,11 +2,10 @@
 // The chain moves the money. This file remembers the exact transaction it asked for, and hands over an item only when
 // that very transaction has landed.
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as k from '@solana/kit';
 import type { User } from './auth.ts';
-import { units } from './chain.ts';
+import { savedKey, units } from './chain.ts';
 import type { Chain, Prepared } from './chain.ts';
 import { HttpError } from './errors.ts';
 import { dataDir, isId, newId, readJson, withLock, writeAtomic } from './files.ts';
@@ -42,7 +41,7 @@ const inBook = <T>(gameId: string, fn: (b: Book) => T | Promise<T>): Promise<T> 
   await writeAtomic(file(gameId, '.book'), JSON.stringify(b));
   return r;
 });
-const messageHash = (wire: string) => {
+export const messageHash = (wire: string) => {
   try {
     const { messageBytes } = k.getTransactionDecoder().decode(Buffer.from(wire, 'base64'));
     return createHash('sha256').update(messageBytes as unknown as Uint8Array).digest('hex');
@@ -55,14 +54,7 @@ export function rewardKey(gameId: string): Promise<k.KeyPairSigner> {
   const f = file(gameId, '.key');
   let key = rewardKeys.get(f);
   if (!key) rewardKeys.set(f, key = (async () => {
-    const saved = await readFile(f, 'utf8').catch(() => null);
-    if (saved) return k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(saved)));
-    const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
-    const bytes = [...new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).slice(-32), ...new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))];
-    await mkdir(path.dirname(f), { recursive: true });
-    await writeFile(f, JSON.stringify(bytes), { flag: 'wx', mode: 0o600 });
-    await chmod(f, 0o600);
-    return k.createKeyPairSignerFromBytes(new Uint8Array(bytes));
+    try { return await savedKey(f); } catch (e) { rewardKeys.delete(f); throw e; }
   })());
   return key;
 }

@@ -8,6 +8,10 @@ import * as t from '@solana-program/token';
 // The Windows build takes transactions in but never puts them in a block, so there the Linux one is used, through WSL.
 const TOOL = 'PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"';
 const bash = (script: string): [string, string[]] => (process.platform === 'win32' ? ['wsl.exe', ['--', 'bash', '-c', script]] : ['bash', ['-c', script]]);
+/** Programs copied from the real network, read only, with `solana program dump -u m <address> ~/.cache/genie/<file>`. */
+const PROGRAMS = { metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s: 'metaq.so', dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN: 'dbc.so', cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: 'damm2.so' };
+const programs = Object.entries(PROGRAMS).map(([id, f]) => `$([ -s ~/.cache/genie/${f} ] && echo --bpf-program ${id} ~/.cache/genie/${f})`).join(' ');
+export const hasMeteora = spawnSync(...bash('[ -s ~/.cache/genie/dbc.so ] && [ -s ~/.cache/genie/metaq.so ]'), { timeout: 20_000 }).status === 0;
 export const hasValidator = spawnSync(...bash(`${TOOL}; command -v solana-test-validator`), { timeout: 20_000 }).status === 0;
 const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)); }); });
 
@@ -16,9 +20,8 @@ export async function startValidator() {
   const ledger = `/tmp/genie-ledger-${rpcPort}`;
   const bank = await k.generateKeyPairSigner(); // holds every coin of this chain from the start
   const from = 20_000 + Math.floor(Math.random() * 10_000);
-  // ~/.cache/genie/metaq.so: the token-name program, `solana program dump -u m metaqbxx… <file>`
   // "timeout": it ends by itself even if the tests are cut off
-  const child = spawn(...bash(`${TOOL}; timeout 180 solana-test-validator --ledger ${ledger} --reset --quiet --limit-ledger-size 10000 $([ -s ~/.cache/genie/metaq.so ] && echo --bpf-program metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s ~/.cache/genie/metaq.so) --mint ${bank.address} --rpc-port ${rpcPort} --faucet-port ${faucet} --gossip-port ${gossip} --dynamic-port-range ${from}-${from + 60}; rm -rf ${ledger}`), { stdio: 'ignore' });
+  const child = spawn(...bash(`${TOOL}; timeout 180 solana-test-validator --ledger ${ledger} --reset --quiet --limit-ledger-size 10000 ${programs} --mint ${bank.address} --rpc-port ${rpcPort} --faucet-port ${faucet} --gossip-port ${gossip} --dynamic-port-range ${from}-${from + 60}; rm -rf ${ledger}`), { stdio: 'ignore' });
   const url = `http://127.0.0.1:${rpcPort}`;
   const rpc = k.createSolanaRpc(url) as any;
   const stop = async () => {

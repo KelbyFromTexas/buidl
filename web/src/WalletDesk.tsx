@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { Network } from './api.ts';
 import { answerDesk, desk, pick, proveWallet, short, type Signer } from './wallet.ts';
 
+/** 37638468.7331 as 37,638,468.7331: every digit stays. */
+const spaced = (n = '') => n.replace(/^\d+/, (w) => w.replace(/\B(?=(\d{3})+$)/g, ','));
 const HOLD_MS = 800; // a click meant for the game must not land on "Approve"
 
 /** Buttons for every wallet this browser has. */
@@ -48,9 +50,9 @@ export function WalletDesk() {
   const chosen: Network | undefined = only ?? networks.find((n) => n.id === network) ?? networks[0];
   const unit = p?.token ? p.token.symbol || 'tokens' : 'SOL';
   const choose = (id: string) => { setNetwork(id); try { localStorage.setItem(REMEMBER, id); } catch { /* this tab only */ } };
-  const own = ask.do === 'create' || ask.do === 'allow';
+  const own = ask.do === 'create' || ask.do === 'allow' || ask.do === 'launch' || ask.do === 'trade';
   const title = { send: 'Send this?', session: 'Allow small payments?', end: 'End the play session?', burn: 'Burn this for good?', buy: item?.burn ? `Burn for ${item.title}?` : `Buy ${item?.title}?`,
-    prove: 'Show that this wallet is yours?', claim: 'Show that this wallet is yours?', create: 'Make this token?', allow: 'Fill the reward pot?' }[ask.do as string];
+    prove: 'Show that this wallet is yours?', claim: 'Show that this wallet is yours?', create: 'Make this token?', allow: 'Fill the reward pot?', launch: 'Launch this token?', trade: ask.do === 'trade' && ask.side === 'sell' ? 'Sell these?' : 'Buy these?' }[ask.do as string];
   const busy = step === 'signing' || step === 'waiting';
   return (
     <div className="veil" onKeyDown={(e) => e.key === 'Escape' && !busy && answerDesk(false)}>
@@ -75,6 +77,8 @@ export function WalletDesk() {
             {(ask.do === 'send' || ask.do === 'burn') && <p className="sum">{ask.amount} {unit}</p>}
             {item && <p className="sum">{item.price} {unit}</p>}
             {ask.do === 'create' && <p className="sum">{ask.supply} {ask.symbol}</p>}
+            {ask.do === 'launch' && <><p className="sum">{ask.symbol}</p><p>“{ask.name}”, a billion of them, all on the market. You get none unless you buy. Nobody can make more, freeze it or rename it, you included.</p></>}
+            {ask.do === 'trade' && <><p className="sum">{ask.side === 'buy' ? `${ask.amount} USDC` : `${ask.amount} ${ask.symbol}`}</p><p>You get about {spaced(ask.out)} {ask.side === 'buy' ? ask.symbol : 'USDC'}, and never less than {spaced(ask.atLeast)}. That is after a fee of {ask.fee} USDC.</p></>}
             {ask.do === 'allow' && <p className="sum">up to {ask.amount} {unit}</p>}
             {(ask.do === 'burn' || item?.burn) && <p>Burned tokens are gone. Nobody receives them and nobody can bring them back.</p>}
             {item && !item.burn && <p>It goes to the owner of this game.</p>}
@@ -86,10 +90,10 @@ export function WalletDesk() {
             {ask.do === 'end' && <p>The game can then no longer pay from your wallet.</p>}
             <dl>
               {(ask.do === 'send' || ask.do === 'session') && <><dt>To</dt><dd title={ask.to}><code>{ask.to}</code></dd></>}
-              {p?.token && ask.do !== 'create' && <><dt>Token</dt><dd title={p.token.mint}><code>{short(p.token.mint)}</code></dd></>}
+              {p?.token && ask.do !== 'create' && ask.do !== 'launch' && <><dt>Token</dt><dd title={p.token.mint}><code>{short(p.token.mint)}</code></dd></>}
               <dt>From</dt><dd title={link?.address}><code>{short(link?.address ?? '')}</code></dd>
               <dt>Network</dt><dd>{link?.network.name}{link?.network.test ? ' (play money)' : <strong> (real money)</strong>}</dd>
-              {p && <><dt>Fee</dt><dd>{p?.sponsored ? 'paid by BUIDL' : `about ${p?.fee} SOL${p?.opensAccount ? ', plus about 0.002 SOL to open the receiver’s token account' : ''}${ask.do === 'create' ? ', plus about 0.02 SOL the network keeps for a new token' : ''}`}</dd></>}
+              {p && <><dt>Fee</dt><dd>{p?.sponsored ? 'paid by BUIDL' : `about ${p?.fee} SOL${ask.do === 'trade' ? ', plus about 0.002 SOL the first time you hold it' : p?.opensAccount ? ', plus about 0.002 SOL to open the receiver’s token account' : ''}${ask.do === 'create' || ask.do === 'launch' ? ', plus about 0.02 SOL the network keeps for a new token' : ''}`}</dd></>}
             </dl>
             {(ask.do === 'send' || ask.do === 'session' || ask.do === 'burn') && ask.note && <p className="muted">The game says: “{ask.note}”</p>}
             {step === 'waiting' && <p role="status">Sent. Waiting for the network…</p>}

@@ -220,7 +220,6 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         </div>
       )}
       <div className="stage">
-        <div className="viewport">
         {draftKey && <GameFrame
           key={reload}
           gameOrigin={config.gameOrigin}
@@ -248,7 +247,6 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               </button>
             </div>
           )}
-        </div>
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (

@@ -12,6 +12,7 @@ import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
 import { createChain, networksFromEnv } from './chain.ts';
 import type { ChainOptions } from './chain.ts';
+import { createLauncher } from './launch.ts';
 import { openLedger } from './ledger.ts';
 import * as tokens from './tokens.ts';
 import { createMaker, findBlender } from './make.ts';
@@ -106,9 +107,14 @@ export async function startServers(o: ServerOptions = {}) {
   });
   const gamesRepo = o.gamesRepo ?? null;
   gamesRepo?.all().catch((err) => console.error('games repo:', (err as Error).message));
-  const chain = createChain(o.chain ?? { networks: networksFromEnv(), sponsor: env.SOLANA_SPONSOR === '1', sponsorPerUser: num(env.SPONSORED_PER_USER, 100), sponsorPerDay: num(env.SPONSORED_PER_DAY, 2000) });
+  const chainOptions = o.chain ?? { networks: networksFromEnv(), sponsor: env.SOLANA_SPONSOR === '1', sponsorPerUser: num(env.SPONSORED_PER_USER, 100), sponsorPerDay: num(env.SPONSORED_PER_DAY, 2000) };
+  const chain = createChain(chainOptions);
+  const launcher = createLauncher({ chain, ledger, networks: chainOptions.networks });
+  let collecting: Promise<void> | null = null;
+  const collector = setInterval(() => { collecting ??= launcher.collectAll().catch((err: Error) => console.error('fees:', err.message)).finally(() => { collecting = null; }); }, num(env.COLLECT_FEES_MINUTES, 10) * 60_000);
+  collector.unref();
   const api = createApi({
-    auth, chain, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
+    auth, chain, launcher, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -150,6 +156,7 @@ export async function startServers(o: ServerOptions = {}) {
   return {
     appOrigin, gameOrigin, port, gamePort,
     async close(): Promise<void> {
+      clearInterval(collector);
       wisher.abortAll();
       maker.stop();
       await gamesRepo?.close();

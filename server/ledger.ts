@@ -11,6 +11,8 @@ import { cleanText } from './store.ts';
 
 /** One piece of work's money. `empty` is asked before each new model call, so work stops instead of overspending. */
 export type Purse = { spend(dollars: number): void; empty(): boolean; end(): void };
+/** How one collection of trading fees is divided, in millionths of a dollar. */
+export type Shares = { total: bigint; inference: bigint; rewards: bigint; creator: bigint; platform: bigint };
 export type Kind = 'wish' | 'plan' | 'picture' | 'effect' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 
 const MILLION = 1_000_000;
@@ -30,6 +32,8 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
     CREATE INDEX IF NOT EXISTS lines_game ON lines(game, n);
     CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, game TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, hold INTEGER NOT NULL CHECK(hold>0), spent INTEGER NOT NULL DEFAULT 0 CHECK(spent>=0), state TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS jobs_open ON jobs(game, state);
+    CREATE TABLE IF NOT EXISTS claims(sig TEXT PRIMARY KEY, game TEXT NOT NULL, network TEXT NOT NULL, total INTEGER NOT NULL CHECK(total>0), inference INTEGER NOT NULL, rewards INTEGER NOT NULL, creator INTEGER NOT NULL, platform INTEGER NOT NULL, credits INTEGER NOT NULL, valid TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, CHECK(inference+rewards+creator+platform=total));
+    CREATE UNIQUE INDEX IF NOT EXISTS claims_one ON claims(game) WHERE state='sent';
     CREATE TRIGGER IF NOT EXISTS lines_stay BEFORE UPDATE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never changed'); END;
     CREATE TRIGGER IF NOT EXISTS lines_keep BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never removed'); END;`);
   // what the work cost the site, next to what the game was charged
@@ -118,6 +122,24 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
         if (balance(game) + n > MOST) throw new HttpError(400, 'A game holds at most 1000 test credits');
         line(game, 'credit', n, ref, note);
       });
+    },
+    /** Trading fees on their way in, written down before the transaction leaves: a crash is then looked up, never repeated. One at a time for each game. */
+    claimSent(c: { sig: string; game: string; network: string; valid: string } & Shares): void {
+      // play money only becomes credits where test credits are allowed at all
+      db.prepare("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?,'sent',?)").run(c.sig, c.game, c.network, Number(c.total), Number(c.inference), Number(c.rewards), Number(c.creator), Number(c.platform), o.testCredits ? 1 : 0, c.valid, Date.now());
+    },
+    claimEnd(sig: string, state: 'done' | 'failed' | 'expired'): void {
+      all(() => {
+        const c = db.prepare("SELECT game, inference, credits FROM claims WHERE sig=? AND state='sent'").get(sig) as { game: string; inference: number; credits: number } | undefined;
+        if (!c) return; // closed already: fees count once
+        db.prepare('UPDATE claims SET state=? WHERE sig=?').run(state, sig);
+        if (state === 'done' && c.credits && c.inference) line(c.game, 'fees', c.inference, sig, 'Trading fees');
+      });
+    },
+    claimOpen: (game: string) => (db.prepare("SELECT sig, network, valid FROM claims WHERE game=? AND state='sent'").get(game) as { sig: string; network: string; valid: string } | undefined) ?? null,
+    claimed(game: string) {
+      const r = db.prepare("SELECT COUNT(*) times, COALESCE(SUM(total),0) total, COALESCE(SUM(inference),0) inference, COALESCE(SUM(rewards),0) rewards, COALESCE(SUM(creator),0) creator, COALESCE(SUM(platform),0) platform FROM claims WHERE game=? AND state='done'").get(game) as Record<string, number>;
+      return { times: r.times!, total: text(r.total!), inference: text(r.inference!), rewards: text(r.rewards!), creator: text(r.creator!), platform: text(r.platform!) };
     },
     csv(game: string): string {
       // a cell that starts like a formula is made plain, as spreadsheets would run it
