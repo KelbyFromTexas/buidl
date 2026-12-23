@@ -12,18 +12,20 @@ export default {
     headers.set('x-genie-ip', request.headers.get('cf-connecting-ip') ?? 'unknown');
     if (request.method === 'POST' && LIVE.test(from.pathname)) return live(request, env, from.pathname, headers).catch(away);
     try {
-      const res = await fetch(to, { method: request.method, headers, body: request.body, redirect: 'manual' });
+      const res = await reach(env, to, { method: request.method, headers, body: request.body, redirect: 'manual' });
       return res.status >= 520 && res.status <= 530 ? away() : res; // the tunnel has nothing behind it
     } catch {
       return away();
     }
   },
 };
+// With a permanent tunnel (TUNNEL_ID in scripts/online.ts) the server is reached privately, through a binding.
+const reach = (env, to, init) => (env.NET ? env.NET.fetch(to, init) : fetch(to, init));
 // Answers that come bit by bit go over a socket: the tunnel would hold them back (see server/relay.ts).
 const LIVE = /^\/api\/(games\/[a-z0-9]{10}\/wish|wishes\/[a-z0-9]{10}\/grant)$/;
 async function live(request, env, path, headers) {
   const body = await request.text();
-  const { webSocket: ws } = await fetch(new URL('/relay', env.UPSTREAM), { headers: { Upgrade: 'websocket', 'x-genie-proxy': env.PROXY_SECRET, 'x-genie-ip': headers.get('x-genie-ip') } });
+  const { webSocket: ws } = await reach(env, new URL('/relay', env.UPSTREAM), { headers: { Upgrade: 'websocket', 'x-genie-proxy': env.PROXY_SECRET, 'x-genie-ip': headers.get('x-genie-ip') } });
   if (!ws) return away();
   ws.accept();
   ws.binaryType = 'arraybuffer';

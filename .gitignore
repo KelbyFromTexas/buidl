@@ -4,3 +4,4 @@ web/dist/
 portable/demo/dist/
 .env
 .boost/
+cloudflare/wrangler.private.json
