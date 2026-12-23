@@ -11,8 +11,9 @@ const need = (name: string) => process.env[name] || (() => { throw new Error(`${
 const secret = need('PROXY_SECRET'), account = need('CLOUDFLARE_ACCOUNT_ID');
 const dir = path.resolve(import.meta.dirname, '..', 'cloudflare');
 const parts = [
-  { name: need('APP_WORKER'), port: process.env.PORT || '8787' },
-  { name: need('GAME_WORKER'), port: process.env.GAME_PORT || '8788' },
+  // APP_DOMAINS: the site's own domains, in the same Cloudflare account, with commas
+  { name: need('APP_WORKER'), port: process.env.PORT || '8787', domains: (process.env.APP_DOMAINS ?? '').split(',').map((s) => s.trim()).filter(Boolean) },
+  { name: need('GAME_WORKER'), port: process.env.GAME_PORT || '8788', domains: [] },
 ];
 let ending = false;
 const children = new Set<ReturnType<typeof spawn>>();
@@ -94,8 +95,8 @@ async function keepPrivate(id: string): Promise<void> {
         void over.then(() => no(new Error('the tunnel did not open')));
         setTimeout(() => no(new Error('the tunnel took too long')), 60_000).unref();
       });
-      if (!deployed) for (const { name, port } of parts) {
-        await wrangler(['deploy', '--config', config, '--name', name, '--var', `UPSTREAM:http://127.0.0.1:${port}`]);
+      if (!deployed) for (const { name, port, domains } of parts) {
+        await wrangler(['deploy', '--config', config, '--name', name, '--var', `UPSTREAM:http://127.0.0.1:${port}`, ...domains.flatMap((d) => ['--domain', d])]);
         await wrangler(['secret', 'put', 'PROXY_SECRET', '--config', config, '--name', name], secret);
         console.log(`${name} is online`);
       }

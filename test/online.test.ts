@@ -110,6 +110,21 @@ test('an account moves with a link that works once', async () => {
   assert.equal((await call(s.port, '/api/games?mine=1', { token: link, headers: front() })).status, 401, 'the link itself is not a sign-in');
 });
 
+test('an old address only hands an account over to the new one', async () => {
+  const old = 'https://old.example', t = await start({ appOrigin: 'https://app.example', gameOrigin: 'https://games.example', oldOrigins: [old] });
+  try {
+    const { token, user } = (await call(t.port, '/api/guest', { body: { name: 'Ann' } })).json;
+    const from = (p: string, origin: string, body: unknown, tok?: string) => call(t.port, p, { body, token: tok, headers: { origin } });
+    const config = (await call(t.port, '/api/config')).json;
+    assert.deepEqual([config.appOrigin, config.oldOrigins], ['https://app.example', [old]]);
+    assert.equal((await from('/api/games', old, { title: 'G' }, token)).status, 403, 'nothing else works from there');
+    assert.equal((await from('/api/move/code', 'https://evil.example', {}, token)).status, 403);
+    assert.equal((await from('/api/move/code', old, {})).status, 401);
+    const { code } = (await from('/api/move/code', old, {}, token)).json;
+    assert.deepEqual((await from('/api/move', 'https://app.example', { code })).json.user, { id: user.id, name: user.name });
+  } finally { await t.close(); }
+});
+
 test('a key has a daily limit over all games of its owner', async () => {
   const t = await start({ markup: 1 });
   try {

@@ -94,6 +94,8 @@ This has only been run on one Windows machine. At least these need attention:
 each, so the addresses stay the same. Wish progress goes over a socket (`server/relay.ts`), as these tunnels hold slow answers back. It must keep running, and so must the server. Both read one file, kept out of git:
 `PROXY_SECRET` (32 letters or more), `CLOUDFLARE_ACCOUNT_ID`, `APP_WORKER`, `GAME_WORKER`, `APP_ORIGIN`, `GAME_ORIGIN`, `GENIE_WISHERS`.
 With `TUNNEL_ID` it uses one permanent tunnel that only that program can reach, made once with `npx wrangler tunnel create <name>`.
+`APP_DOMAINS` puts the app on your own domains too. When the address changes, set `APP_ORIGIN` to the new one and list the
+former ones in `OLD_APP_ORIGINS`: they send people on to the new address, still signed in. Keep them running, as launched coins link to them.
 `scripts/my-link.ts <user id>` prints a link that signs a browser at the new address in to an account that is already here.
 
 ## Never tried

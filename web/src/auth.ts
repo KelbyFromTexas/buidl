@@ -1,7 +1,7 @@
 import { createStore } from './store.ts';
 
 export type User = { id: string; name: string };
-export type Config = { gameOrigin: string; privyAppId: string | null; genie: 'api' | 'claude-cli' | 'off'; networks: { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean }[] };
+export type Config = { appOrigin: string; oldOrigins: string[]; gameOrigin: string; privyAppId: string | null; genie: 'api' | 'claude-cli' | 'off'; networks: { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean }[] };
 
 type State = {
   user: User | null;
@@ -84,6 +84,9 @@ export function become(token: string, user: User) {
   save({ mode: 'guest', token, user });
   location.replace('/games');
 }
+
+/** How this browser was last signed in, known before initAuth. */
+export const remembered = () => load()?.mode ?? null;
 
 export async function getToken(): Promise<string | null> {
   await restored;

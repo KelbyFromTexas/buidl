@@ -31,7 +31,7 @@ export type ServerOptions = {
   /** Where tokens are launched on pump.fun, when that is not the usual places. */
   pump?: Record<string, import('./pump.ts').PumpPlace>;
   port?: number; gamePort?: number; host?: string;
-  appOrigin?: string; gameOrigin?: string;
+  appOrigin?: string; gameOrigin?: string; oldOrigins?: string[];
   engineDir?: string; threeDir?: string; webDir?: string;
   privyAppId?: string; privyKey?: string;
   loadGenie?: GenieLoader;
@@ -92,6 +92,8 @@ export async function startServers(o: ServerOptions = {}) {
     gameServer.close();
     throw new Error('APP_ORIGIN and GAME_ORIGIN must differ: game code is untrusted');
   }
+  // Addresses the app had before: their pages only send people on to appOrigin, still signed in.
+  const oldOrigins = (o.oldOrigins ?? (env.OLD_APP_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)).map(origin).filter((s) => s !== appOrigin && s !== gameOrigin);
   const allowedOrigins = new Set([appOrigin]);
   // On a developer's machine APP_ORIGIN may name the Vite server, whose proxy presents this port as Origin.
   if (['localhost', '127.0.0.1'].includes(new URL(appOrigin).hostname)) allowedOrigins.add(`http://localhost:${port}`);
@@ -150,7 +152,7 @@ export async function startServers(o: ServerOptions = {}) {
   });
 
   const api = createApi({
-    rooms, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
+    rooms, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, oldOrigins, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,

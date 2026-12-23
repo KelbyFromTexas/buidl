@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
-import { auth, become, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { auth, become, initAuth, privyFailed, remembered, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { Cubes } from './Cubes.tsx';
 import { Link, usePath } from './router.tsx';
@@ -69,9 +69,35 @@ async function move(): Promise<void> {
   become(token, user);
 }
 
+/** The site has a new address: go there, on the same page, and take the account along. Resolves with false if this is the address. */
+async function goToNewAddress(config: Config): Promise<boolean> {
+  if (!config.oldOrigins.includes(location.origin)) return false;
+  const rest = location.hash.slice(1);
+  let hash = location.hash;
+  // An account signed in with Privy signs in again there; the others live only in this browser's storage.
+  if (remembered() === 'guest') {
+    try { hash = `#moved=${(await api.moveCode()).code}${rest ? `~${rest}` : ''}`; } catch { /* the session ran out */ }
+  }
+  location.replace(config.appOrigin + location.pathname + location.search + hash);
+  return true;
+}
+
+/** Coming from the old address with an account. */
+async function arrive(): Promise<void> {
+  const [, code, rest] = /^#moved=([\w.-]+)(?:~(.*))?$/.exec(location.hash) ?? [];
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search + (rest ? `#${rest}` : ''));
+  if (remembered()) return; // somebody is signed in here already
+  // Asked, because anybody can make a link like this to their own account.
+  if (!confirm(`BUIDL has moved to ${location.host}. Stay signed in here? Say no if you did not come from the old address.`)) return;
+  const { token, user } = await api.move(code);
+  become(token, user);
+}
+
 let boot: Promise<Config> | null = null;
 const start = () =>
-  (boot ??= move().then(api.config).then((config) => {
+  (boot ??= move().then(() => arrive().catch(() => { /* too late or used: they can sign in */ })).then(api.config).then(async (config) => {
+    if (await goToNewAddress(config)) return new Promise<Config>(() => {}); // the page is leaving
     restrictFrames(config);
     initAuth(config);
     startWallets(config.networks);

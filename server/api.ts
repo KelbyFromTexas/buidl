@@ -44,7 +44,7 @@ const MAX_TEXT = 2000;
 
 export type ApiOptions = {
   rooms: ReturnType<typeof createRooms>;
-  auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; oldOrigins: string[]; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean; wishers: Set<string> | null; live: Live | null;
 };
@@ -221,7 +221,8 @@ export function createApi(o: ApiOptions) {
       if (!reads(ip)) throw new HttpError(429, 'Slow down');
     } else {
       const origin = req.headers.origin;
-      if (origin !== undefined && !o.allowedOrigins.has(origin)) throw new HttpError(403, 'Cross-origin request refused');
+      const leaving = method === 'POST' && url.pathname === '/api/move/code' && o.oldOrigins.includes(origin ?? '');
+      if (origin !== undefined && !leaving && !o.allowedOrigins.has(origin)) throw new HttpError(403, 'Cross-origin request refused');
       if (!writes(ip)) throw new HttpError(429, 'Slow down');
     }
     const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
@@ -234,11 +235,16 @@ export function createApi(o: ApiOptions) {
     if (is('GET', 'config')) {
       const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
       const closed = !!o.wishers && !(user && o.wishers.has(user.id));
-      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed ? 'off' : await o.wisher.mode(), networks: o.chain.networks });
+      return sendJson(res, 200, { appOrigin: o.appOrigin, oldOrigins: o.oldOrigins, gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed ? 'off' : await o.wisher.mode(), networks: o.chain.networks });
     }
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    if (is('POST', 'move/code')) { // for this account only, to carry it from an old address to the new one
+      const user = o.auth.verifyToken(token); // not an API key
+      if (!user) throw new HttpError(401, 'Sign in first');
+      return sendJson(res, 200, { code: o.auth.moveCode(user) });
     }
     if (is('POST', 'move')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');

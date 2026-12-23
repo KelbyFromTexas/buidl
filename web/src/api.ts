@@ -152,6 +152,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  moveCode: () => post<{ code: string }>('/api/move/code', {}),
   move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
   metrics: () => get<Metrics>('/api/metrics'),
