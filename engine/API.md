@@ -195,6 +195,20 @@ world.interact('door', { label: 'Open / close', onUse: () => world.act('door', '
 - `rand()`: seeded 0..1, the same sequence for every player. Use it in setup for level layout. Use `Math.random()`
   for things that happen during play (the host shares the result) and for spawn points.
 
+## Building blocks for bigger games
+These run on each player's own machine. Anything others must see goes in `world.thing` or `world.shared`.
+
+- `world.after(seconds, fn)`, `world.every(seconds, fn)`: timers in game time; both return a cancel function.
+- `world.machine({ idle: { enter(m), update(m, dt) { return 'next'; }, exit(m) } }, 'idle')`: state machine,
+  `m.state`, `m.time`, `m.go(name)`, `m.stop()`.
+- `world.entity({ object, vel })`, `world.destroy(e)`, `world.query('vel')`,
+  `world.system('move', ['object', 'vel'], (e, dt) => {})`: entities with plain-property components.
+- `world.prefab(name, (props) => ({ object }))`, `world.spawn(name, props)`.
+- `world.scenes.define(name, { enter(world, scope), update(world, dt, scope), exit })`, `world.scenes.go(name)`.
+  What you make with `scope.add / addSolid / entity / after / every / machine` is removed on leaving.
+- `world.asset(key, () => geometryOrMaterial)`: make once, reuse. `world.use(plugin)`, `world.version`.
+- A timer, machine or system that throws three times is switched off; the rest of the game keeps running.
+
 ## `world.kit`: ready-made cartoon things
 
 Everything is built from code (no textures, no canvas) and works headless. Use it before hand-building meshes.

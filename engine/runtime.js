@@ -1,6 +1,7 @@
 // Genie engine core. No DOM access: THREE is passed in, so this file runs the same in the game frame
 // and in Node tests. See API.md.
 import { createKit } from './kit.js';
+import { installCore } from './core.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -1238,6 +1239,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     emotes(dt);
 
     try {
+      stepCore(dt);
       game.update?.(world, dt);
       updateThings(dt);
       prompts();
@@ -1263,6 +1265,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   };
 
   world.kit = createKit(world);
+  const stepCore = installCore(world, report);
   return world;
 }
 
