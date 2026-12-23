@@ -6,11 +6,23 @@ import { desk, ownTransaction, short } from './wallet.ts';
 const usd = (n: number | string) => `$${Number(n).toLocaleString('en', { maximumFractionDigits: Number(n) < 1 ? 8 : 2 })}`;
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** What a link filled in, such as one an agent made. It only fills in: the person still presses the button and signs. */
+export function fromLink(): { launch?: { name: string; symbol: string }; trade?: { side: 'buy' | 'sell'; amount: string } } {
+  const q = new URLSearchParams(location.search), side = q.get('trade'), amount = q.get('amount') ?? '';
+  if (q.get('launch') === '1') return { launch: { name: (q.get('name') ?? '').slice(0, 32), symbol: (q.get('symbol') ?? '').slice(0, 10).toUpperCase() } };
+  if (side === 'buy' || side === 'sell') return { trade: { side, amount: /^\d{1,12}(\.\d{1,6})?$/.test(amount) ? amount : '' } };
+  return {};
+}
+/** It has done its work: opening the page again should not fill it in once more. */
+const usedLink = () => history.replaceState(null, '', location.pathname);
+const Filled = () => <p role="note">A link filled this in. Check it before you go on: nothing happens until you sign.</p>;
+
 /** A game's own token, for its owner: launch it, see how it does, collect what it earned. */
 export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId: string; wallets: { address: string }[]; hasToken: boolean; onLaunched: () => void }) {
   const { networks } = desk.use();
   const [v, setV] = useState<Launched | null>(null);
-  const [f, setF] = useState({ name: '', symbol: '', from: '' });
+  const [given] = useState(() => fromLink().launch);
+  const [f, setF] = useState({ name: given?.name ?? '', symbol: given?.symbol ?? '', from: '' });
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const look = () => api.launched(gameId).then(setV);
@@ -31,6 +43,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
     return (
       <fieldset>
         <legend>Launch a token for this game</legend>
+        {given && <Filled />}
         <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to BUIDL and 0.5% to Meteora, which runs the market.</p>
         <label>Name<input value={f.name} maxLength={32} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label>Symbol<input value={f.symbol} maxLength={10} onChange={(e) => setF({ ...f, symbol: e.target.value.toUpperCase() })} /></label>
@@ -43,6 +56,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
         {!wallets.length && <p className="muted">Add your wallet first, further down.</p>}
         <button type="button" className="primary" disabled={busy || !net || !from || !f.name.trim() || !f.symbol.trim()} onClick={() => act(async () => {
           if (!(await ownTransaction(gameId, { do: 'launch', name: f.name.trim(), symbol: f.symbol.trim() }, net!, from))) return;
+          if (given) usedLink();
           onLaunched();
           return `${f.symbol} is launched, and this game uses it now.`;
         })}>Launch it{net?.test ? ' with play money' : ''}</button>
@@ -94,8 +108,9 @@ function Market({ v: { market: m } }: { v: Launched }) {
 export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void }) {
   const { networks } = desk.use();
   const [v, setV] = useState<Launched | null>(null);
-  const [side, setSide] = useState<'buy' | 'sell'>('buy');
-  const [amount, setAmount] = useState('');
+  const [given, setGiven] = useState(() => fromLink().trade);
+  const [side, setSide] = useState<'buy' | 'sell'>(given?.side ?? 'buy');
+  const [amount, setAmount] = useState(given?.amount ?? '');
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const look = () => api.launched(gameId).then(setV, () => {});
@@ -110,6 +125,8 @@ export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void 
       if (await ownTransaction(gameId, { do: 'trade', side, amount, symbol: l.symbol }, net)) {
         setNote({ text: side === 'buy' ? `You bought ${l.symbol}.` : `You sold ${l.symbol}.` });
         setAmount('');
+        if (given) usedLink();
+        setGiven(undefined);
         onDone?.();
       }
     } catch (e) { setNote({ bad: true, text: words(e) }); }
@@ -122,6 +139,7 @@ export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void 
       <Market v={v} />
       {v.market.stage !== 'moving' && (
         <>
+          {given && <Filled />}
           <div className="row">
             {(['buy', 'sell'] as const).map((s) => <button type="button" key={s} aria-pressed={side === s} onClick={() => { setSide(s); setAmount(''); }}>{s === 'buy' ? 'Buy' : 'Sell'}</button>)}
           </div>

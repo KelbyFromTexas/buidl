@@ -54,6 +54,8 @@ export class Genie {
   unpublish(id) { return this.#json('POST', this.#game(id, '/unpublish'), {}); }
   /** Who would be due what part of this game's income. A record: nothing is paid. */
   shares(id) { return this.#json('GET', this.#game(id, '/shares')); }
+  /** The token this game launched, its price and stage. Launching and trading are for a person, on the site. */
+  token(id) { return this.#json('GET', this.#game(id, '/launch')); }
   /** How to write game code. */
   async docs() { return (await this.#send('GET', 'docs')).text(); }
   assets() { return this.#json('GET', 'assets'); }

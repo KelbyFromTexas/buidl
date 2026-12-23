@@ -24,10 +24,11 @@ const all = () => readJson<Record<string, Stored>>(file(), {});
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const shown = ({ id, name, scopes, at, ends, used, day }: Stored): Key => ({ id, name, scopes, at, ends, used, dayLimit: dollars(BigInt(day ?? DAY), 6) });
 
-// Deleting games, sign-in, keys, saves, friends, earnings and paid making are left out on purpose.
+// Deleting games, sign-in, keys, saves, friends, earnings and paid making are left out on purpose. So is everything that
+// makes a transaction: a key can look at a game's token, a person launches and trades it.
 const ALLOWED: Record<Scope, string[]> = {
   read: ['GET config', 'GET docs', 'GET templates', 'GET games', 'GET games/:', 'GET games/:/code', 'GET games/:/versions', 'GET games/:/layout',
-    'GET games/:/wishes', 'GET games/:/shares', 'GET assets', 'GET addons', 'GET packs', 'GET packs/:'],
+    'GET games/:/wishes', 'GET games/:/shares', 'GET games/:/launch', 'GET assets', 'GET addons', 'GET packs', 'GET packs/:'],
   edit: ['POST games', 'POST games/:/remix', 'PUT games/:/code', 'PUT games/:/settings', 'PUT games/:/layout', 'POST games/:/undo', 'POST games/:/playtest',
     'POST assets', 'POST addons', 'POST packs/:/get'],
   wish: ['POST games/:/wish', 'POST games/:/plan'],

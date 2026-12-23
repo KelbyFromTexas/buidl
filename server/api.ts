@@ -363,7 +363,7 @@ export function createApi(o: ApiOptions) {
       const user = viewer(req);
       const game = await visible(arg ?? '', user);
       if (!chainCalls(ip)) throw new HttpError(429, 'Slow down');
-      if (is('GET', 'games/:/launch')) return sendJson(res, 200, await o.launcher.view(game.id, user?.id === game.ownerId));
+      if (is('GET', 'games/:/launch')) return sendJson(res, 200, await o.launcher.view(game.id, user?.id === game.ownerId && !byKey.has(req)));
       // open to everybody who can see the game, its door or not: buying the token is how one gets in
       if (is('POST', 'games/:/launch/trade')) { signedIn(req); return sendJson(res, 200, await o.launcher.trade(game.id, await readBody(req))); }
       const me = signedIn(req);

@@ -229,3 +229,37 @@ test('the yes works in a real conversation, and only from the next message on', 
   await say('kim', 'Yes, share it', { name: 'GENIE_SHARE_PACK', args: { confirmed: true, eliza_turn_scope: 'final' } }, 'It is shared.');
   assert.equal(await count(), 1);
 });
+
+test('tokens: a look, and links that only fill things in', async () => {
+  const lab = (await act('GENIE_CREATE_GAME', { title: 'Token Lab' })).data.game;
+  const want = { game: 'Token Lab', name: 'Lab & Coin', symbol: 'lab' };
+  assert.match((await act('GENIE_PREPARE_LAUNCH', want)).text!, /cannot be launched on this site yet/);
+  await writeFile(path.join(tmp, 'data', 'launch.json'), JSON.stringify({ devnet: { config: 'x', quote: 'y' } }));
+  const link = await act('GENIE_PREPARE_LAUNCH', want);
+  assert.equal(link.success, true, link.text);
+  assert.equal(link.effectReceipts, undefined, 'nothing was done, so the agent cannot say that it was');
+  assert.deepEqual(link.said, [`${base()}/g/${lab}?launch=1&name=Lab+%26+Coin&symbol=LAB`]);
+  assert.match(link.text!, /Nothing is launched yet.*play money/);
+  assert.match((await act('GENIE_PREPARE_LAUNCH', { ...want, name: '月'.repeat(11) })).text!, /32 letters/);
+  assert.match((await act('GENIE_TOKEN', { game: 'Token Lab' })).text!, /has not launched a token/);
+  assert.match((await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'buy', amount: '5' })).text!, /has not launched a token/);
+
+  // the market itself is tested against a real chain in test/launch-page.test.ts
+  const service = agent.getService('genie') as any, real = service.api.token;
+  const market = { price: 0.000003, value: 3000, raised: 10, goal: 6431, stage: 'curve' };
+  const put = (test: boolean, stage = 'curve') => { service.api.token = async () => ({ networks: [{ id: 'n', name: 'N', test }], launch: { network: 'n', mint: 'm', name: 'Lab', symbol: 'LAB', status: 'done' }, market: { ...market, stage } }); };
+  try {
+    put(false);
+    assert.match((await act('GENIE_TOKEN', { game: 'Token Lab' })).text!, /real money: \$0\.000003 each, \$3,000 .*\$10 of the \$6,431/);
+    assert.match((await act('GENIE_PREPARE_LAUNCH', want)).text!, /has a token already/);
+    assert.match((await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'buy', amount: '5' })).text!, /not published/);
+    const { url } = (await act('GENIE_PUBLISH', { game: 'Token Lab' })).data;
+    const trade = await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'buy', amount: '2.50' });
+    assert.deepEqual([trade.said, trade.effectReceipts], [[`${url}?trade=buy&amount=2.50`], undefined]);
+    assert.match(trade.text!, /Nothing is traded yet.*for 2\.50 USDC with real money/);
+    for (const amount of ['0', '-5', '1e9', 'all', '5&trade=sell']) assert.match((await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'buy', amount })).text!, /amount is a number/);
+    assert.match((await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'hold', amount: '5' })).text!, /Buy or sell/);
+    put(true, 'moving');
+    assert.match((await act('GENIE_PREPARE_TRADE', { game: 'Token Lab', side: 'sell', amount: '5' })).text!, /moving to the open market/);
+  } finally { service.api.token = real; }
+});

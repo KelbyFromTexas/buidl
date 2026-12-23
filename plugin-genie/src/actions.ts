@@ -166,4 +166,51 @@ export const sharePack = action('GENIE_SHARE_PACK', 'Share things from the owner
     return { text: `${q(p.title)} is on the marketplace (id ${p.id}): ${g.api.url}/packs`, data: { pack: p.id, url: `${g.api.url}/packs` }, did: did('share', p.id, p.version, 'pack') };
   });
 
-export const actions = [createGame, wish, playtest, publish, undo, readCode, library, findPacks, getPack, sharePack];
+const usd = (n: number) => `$${n.toLocaleString('en', { maximumFractionDigits: n < 1 ? 8 : 2 })}`;
+const money = (test: boolean | undefined) => (test ? 'play money on a test network' : 'real money');
+/** The game's token with its market, or a plain reason why there is none to trade. */
+async function traded(g: GenieService, game: Game) {
+  const v = await g.api.token(game.id);
+  if (!v.launch) throw new Error(`${game.title} has not launched a token`);
+  if (!v.market) throw new Error(`The token of ${game.title} is still on its way to the network. Try again in a minute.`);
+  return { ...v.launch, market: v.market, test: v.networks.find((n) => n.id === v.launch!.network)?.test };
+}
+
+export const token = action('GENIE_TOKEN', 'Look at the token a Genie game launched: its price, what all of it is worth, and how far it is from the open market.',
+  ['TOKEN_PRICE', 'GAME_TOKEN'], [GAME], 'How is the Moon Farm token doing?', { game: 'Moon Farm' },
+  async (g, a) => {
+    const game = await g.find(a.game), t = await traded(g, game), m = t.market;
+    const stage = m.stage === 'open' ? 'It trades on the open market.' : m.stage === 'moving' ? 'It is moving to the open market.' : `It has raised ${usd(m.raised)} of the ${usd(m.goal)} it needs to move to the open market.`;
+    return { text: `${q(t.name)} (${q(t.symbol)}) of ${game.title}, ${money(t.test)}: ${usd(m.price)} each, ${usd(m.value)} for all of them. ${stage}`, data: { ...about(game), mint: t.mint, price: m.price, value: m.value, stage: m.stage } };
+  });
+
+// These two make a link and nothing else. The site has no way for a key to launch or trade, and this plugin holds no wallet.
+export const prepareLaunch = action('GENIE_PREPARE_LAUNCH', 'Fill in the launch of a token for a Genie game and give the person a link. Launches nothing: the owner opens the link, checks it and signs with their own wallet.',
+  ['LAUNCH_TOKEN', 'CREATE_TOKEN'], [GAME, { name: 'name', description: 'What the token is called, chosen by the person', required: true, schema: { type: 'string', minLength: 1, maxLength: 32 } }, { name: 'symbol', description: 'Its short name, chosen by the person', required: true, schema: { type: 'string', minLength: 1, maxLength: 10 } }],
+  'Launch a token for Moon Farm called Moon Coin, MOON', { game: 'Moon Farm', name: 'Moon Coin', symbol: 'MOON' },
+  async (g, a, tell) => {
+    const game = await g.find(a.game), v = await g.api.token(game.id), name = String(a.name).trim(), symbol = String(a.symbol).trim().toUpperCase();
+    if (v.launch) throw new Error(`${game.title} has a token already: ${q(v.launch.symbol)}. A game launches one.`);
+    if (!v.networks[0]) throw new Error('Tokens cannot be launched on this site yet');
+    if (!name || !symbol || Buffer.byteLength(name) > 32 || Buffer.byteLength(symbol) > 10) throw new Error('A token needs a name (32 letters) and a short symbol (10 letters)');
+    const url = `${g.api.url}/g/${game.id}?${new URLSearchParams({ launch: '1', name, symbol })}`;
+    await tell(url); // word for word: a link to sign something should not be retyped by an AI
+    return { text: `Nothing is launched yet. The person has the link to launch ${q(name)} (${q(symbol)}) for ${game.title} with ${money(v.networks[0].test)}. They open it signed in as the owner, check it and sign with their wallet. A launch cannot be undone.`, data: { ...about(game), url } };
+  });
+
+export const prepareTrade = action('GENIE_PREPARE_TRADE', 'Fill in buying or selling a Genie game’s token and give the person a link. Trades nothing: they open the link, see the exact price and sign with their own wallet. Never advise whether to buy or sell.',
+  ['BUY_TOKEN', 'SELL_TOKEN'], [GAME, { name: 'side', description: 'buy or sell', required: true, schema: { type: 'string', enum: ['buy', 'sell'] } }, { name: 'amount', description: 'As the person said it: USDC to pay when buying, tokens to sell when selling', required: true, schema: { type: 'string', maxLength: 20 } }],
+  'Buy 5 dollars of the Moon Farm token', { game: 'Moon Farm', side: 'buy', amount: '5' },
+  async (g, a, tell) => {
+    const side = a.side, amount = String(a.amount).trim();
+    if (side !== 'buy' && side !== 'sell') throw new Error('Buy or sell?');
+    if (!/^\d{1,12}(\.\d{1,6})?$/.test(amount) || !(Number(amount) > 0)) throw new Error('The amount is a number, such as 5 or 2.50');
+    const game = await g.find(a.game), t = await traded(g, game);
+    if (game.live === null) throw new Error(`${game.title} is not published, so its token cannot be traded on its page`);
+    if (t.market.stage === 'moving') throw new Error('This token is moving to the open market. Try again in a few minutes.');
+    const url = `${g.api.url}/play/${game.slug}?${new URLSearchParams({ trade: side, amount })}`;
+    await tell(url);
+    return { text: `Nothing is traded yet. The person has the link to ${side === 'buy' ? `buy ${q(t.symbol)} for ${amount} USDC` : `sell ${amount} ${q(t.symbol)}`} with ${money(t.test)}. The price now is ${usd(t.market.price)} each and can change; each trade pays a 2.5% fee. They see the exact amounts on the page before they sign.`, data: { ...about(game), url } };
+  });
+
+export const actions = [createGame, wish, playtest, publish, undo, readCode, library, findPacks, getPack, sharePack, token, prepareLaunch, prepareTrade];

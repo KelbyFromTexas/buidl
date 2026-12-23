@@ -9,6 +9,11 @@ export type Asset = { id: string; name: string; kind: string };
 export type Addon = { name: string; title: string };
 export type Pack = { id: string; title: string; by: string; blurb: string; license: string; share: number; version: number; mine: boolean; assets: Asset[]; addons: Addon[] };
 export type NewPack = { title: string; blurb: string; license: string; share: number; assets: string[]; addons: string[]; rights: true };
+export type Token = {
+  networks: { id: string; name: string; test: boolean }[];
+  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done' };
+  market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
+};
 export type Tested = { ok: boolean; errors: string[]; stats?: { fps: number } | null };
 /** What this plugin uses of sdk/genie.mjs. */
 export interface GenieApi {
@@ -20,6 +25,7 @@ export interface GenieApi {
   undo(id: string, version: number): Promise<Game>;
   test(id: string): Promise<Tested>;
   publish(id: string): Promise<{ slug: string }>;
+  token(id: string): Promise<Token>;
   assets(): Promise<{ assets: Asset[] }>;
   addons(): Promise<Addon[]>;
   packs(words?: string, mine?: boolean): Promise<Pack[]>;

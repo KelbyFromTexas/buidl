@@ -13,6 +13,7 @@ import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
 import { consumeLive, idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
+import { fromLink } from '../Launch.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
@@ -37,7 +38,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [versions, setVersions] = useState<Version[]>([]);
   const [draftKey, setDraftKey] = useState('');
   const [error, setError] = useState('');
-  const [drawer, setDrawer] = useState<Drawer>(null);
+  const [drawer, setDrawer] = useState<Drawer>(() => (fromLink().launch ? 'token' : null));
   const [focused, setFocused] = useState(false);
   const [text, setText] = useState('');
   const [reload, setReload] = useState(0);
@@ -324,7 +325,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               <Inspector gameId={id} draft={game.draft} locked={locked} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={saved} />
             ) : drawer === 'builders' ? (
               <Builders gameId={id} team={team} t={t} onChanged={refresh} />
-            ) : drawer === 'token' ? (
+            ) : drawer === 'token' && owner ? (
               <Token gameId={id} published={game.live !== null} />
             ) : drawer === 'budget' ? (
               <Budget gameId={id} finished={run.finished} />

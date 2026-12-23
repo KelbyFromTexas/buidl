@@ -33,6 +33,12 @@ new AgentRuntime({ character: { name: 'Lampy', settings: { GENIE_KEY, GENIE_URL 
 
 `GENIE_GAMES` tells the agent which games there are, their versions, and what is public.
 
+| `GENIE_TOKEN` | read | the price and stage of a game's token |
+| `GENIE_PREPARE_LAUNCH` | read | a link with a token launch filled in |
+| `GENIE_PREPARE_TRADE` | read | a link with a trade filled in |
+
+The last two launch and trade nothing. The person opens the link, checks it on the site and signs with their own wallet. This plugin holds no wallet, and the site refuses launches and trades made with a key.
+
 ## What a person has to agree to
 
 A pack can ask for a share of a game's income, and sharing something cannot really be taken back. So `GENIE_GET_PACK` (unless the pack is CC0 and asks nothing) and `GENIE_SHARE_PACK` do nothing the first time: they say exactly what would happen. Only a later message from the same person can say yes, whatever the agent's AI claims, and what is then done is what they were shown. If a pack's terms changed in between, the site refuses.

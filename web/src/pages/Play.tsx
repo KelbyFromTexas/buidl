@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
-import { Trade } from '../Launch.tsx';
+import { fromLink, Trade } from '../Launch.tsx';
 import { LICENSES } from './Packs.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
@@ -43,7 +43,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [players, setPlayers] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [coin, setCoin] = useState<string | null>(null);
-  const [trading, setTrading] = useState(false);
+  const [trading, setTrading] = useState(() => !!fromLink().trade);
   const [broken, setBroken] = useState(false);
   const [liked, setLiked] = useState(false);
   const stage = useRef<HTMLDivElement>(null);

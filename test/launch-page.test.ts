@@ -57,11 +57,12 @@ test('a launch from the studio to a player and back', { skip: ready ? false : 'n
     await post(`games/${g.id}/publish`, {});
 
     const o = owner.page;
-    await o.goto(`${s.appOrigin}/g/${g.id}`);
-    await o.getByRole('button', { name: 'Token', exact: true }).click();
+    // as an agent's link fills it in
+    await o.goto(`${s.appOrigin}/g/${g.id}?launch=1&name=Lamp+Coin&symbol=lamp`);
     const f = o.locator('.token fieldset', { hasText: 'Launch a token for this game' });
-    await f.getByLabel('Name').fill('Lamp Coin');
-    await f.getByLabel('Symbol').fill('lamp');
+    await f.getByText('A link filled this in').waitFor();
+    assert.deepEqual([await f.getByLabel('Name').inputValue(), await f.getByLabel('Symbol').inputValue()], ['Lamp Coin', 'LAMP']);
+    assert.equal(await owner.desk.count(), 0, 'a link opens no wallet');
     await shot(o, 'l1');
     await f.getByRole('button', { name: /^Launch it/ }).click();
     await owner.desk.getByRole('button', { name: 'Test wallet' }).click();
@@ -71,10 +72,17 @@ test('a launch from the studio to a player and back', { skip: ready ? false : 'n
     await o.getByText('LAMP, launched by this game').waitFor();
 
     const a = ann.page;
-    await a.goto(`${s.appOrigin}/p/${g.id}`);
-    await a.getByRole('button', { name: 'Buy LAMP' }).click();
+    const { key } = await post('keys', { scopes: ['read'] });
+    const seen = async (who: string) => (await fetch(`${s.appOrigin}/api/games/${g.id}/launch`, { headers: { Authorization: `Bearer ${who}` } })).json() as any;
+    assert.deepEqual([(await seen(key)).launch.symbol, (await seen(key)).fees, !!(await seen(token)).fees], ['LAMP', undefined, true], 'a key sees the token, not the earnings');
+    const { slug } = (await (await fetch(`${s.appOrigin}/api/games/${g.id}`)).json()) as any;
+    await a.goto(`${s.appOrigin}/play/${slug}?trade=sell&amount=1e9`);
+    assert.equal(await a.getByRole('region', { name: 'Trade LAMP' }).getByLabel('Sell, in LAMP').inputValue(), '', 'only a plain number');
+    await a.goto(`${s.appOrigin}/play/${slug}?trade=buy&amount=200`);
     const t = a.getByRole('region', { name: 'Trade LAMP' });
-    await t.getByLabel('Pay, in USDC').fill('200');
+    assert.equal(await t.getByLabel('Pay, in USDC').inputValue(), '200');
+    await t.getByText('A link filled this in').waitFor();
+    assert.equal(await ann.desk.count(), 0);
     await shot(a, 'l3');
     await t.getByRole('button', { name: 'See the price' }).click();
     await ann.desk.getByRole('button', { name: 'Test wallet' }).click();
@@ -82,6 +90,7 @@ test('a launch from the studio to a player and back', { skip: ready ? false : 'n
     await shot(a, 'l4');
     await ann.desk.getByRole('button', { name: 'Approve' }).click();
     await t.getByText('You bought LAMP.').waitFor();
+    assert.deepEqual([new URL(a.url()).search, new URL(o.url()).search], ['', ''], 'a used link does not fill it in again');
 
     await o.reload();
     await o.getByRole('button', { name: 'Token', exact: true }).click();
