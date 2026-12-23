@@ -1,0 +1,23 @@
+# Third-party notices
+
+Pump Engine's original source code and documentation are released under the [MIT License](LICENSE). The third-party files and materials identified below remain under their respective licenses. Installing or redistributing dependencies does not change their terms. The project license does not grant rights in third-party assets, user-created games or uploads, external services, or third-party trademarks.
+
+## Bundled font software
+
+The web app serves these font files locally. Their upstream license texts are shipped beside the files and copied by the web build.
+
+| Files | Copyright / upstream | License |
+|---|---|---|
+| `web/public/fonts/geist-sans-*.woff2` | The Geist Project Authors ([source](https://github.com/vercel/geist-font)) | [SIL Open Font License 1.1](web/public/fonts/OFL-Geist.txt) |
+| `web/public/fonts/space-grotesk-*.woff2` | The Space Grotesk Project Authors ([source](https://github.com/floriankarsten/space-grotesk)) | [SIL Open Font License 1.1](web/public/fonts/OFL-Space-Grotesk.txt) |
+
+## Adapted character models
+
+The models below are redistributed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). Model names, authors, source links, license and adaptation notes are also retained in the relevant generated source files.
+
+- `engine/bodies/player.js`: **Anime male character - PSX style**, by [xym-biomech](https://sketchfab.com/xymbionix), [original model](https://sketchfab.com/3d-models/anime-male-character-psx-style-2481e2e3fb094b4183bdd87fd00a9cba). Adapted by slimming the model, fitting the engine skeleton and repacking the texture.
+- `engine/bodies/genie.js`: **Dancing Genie**, by [pierson3972](https://sketchfab.com/pierson3972), [original model](https://sketchfab.com/3d-models/dancing-genie-4a782e717e924f1eaf5be4fba1c0ab7a). Adapted by slimming the model, fitting the engine skeleton and repacking the texture.
+
+## Dependencies and creator content
+
+The dependency lockfiles identify runtime and development packages, each governed by its own license and notices. Preserve those notices when distributing builds or vendoring packages, including the rendering, physics, wallet and server libraries. Provider credentials, hosted services, public branding or trademarks and assets distributed by individual creators are not licensed by this repository solely because the source code is open. Pack assets are governed by their selected terms (CC0, CC BY, or CC BY-NC as applicable); creator ownership and applicable third-party terms remain in force.

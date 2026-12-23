@@ -42,7 +42,7 @@
       "For rotated decorative forms do not pretend their axis-aligned addSolid box is a precise collider; use ground(fn) for playable slopes and verify nearby traversal. Preserve owner-authored layout metadata."
     ],
     "checks": ["Walk the original intended route and confirm no decorative prop blocks it.", "Repeated modules share scale, grid and material conventions without obvious gaps or intersections.", "Show screenshot from the spawn and intended traversal path, not merely a fly-through."],
-    "sources": [{"title":"Epic Games: Project setup and level blockout","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"},{"title":"Epic Games: Completing and iterating a level","url":"https://dev.epicgames.com/documentation/unreal-engine/designer-10-complete-the-level-in-unreal-engine"}]
+    "sources": [{"title":"Blender Manual: Grid snapping and transform precision","url":"https://docs.blender.org/manual/en/5.0/scene_layout/object/editing/transform/control/precision.html"},{"title":"Blender Manual: Organizing and reusing collections","url":"https://docs.blender.org/manual/en/5.0/scene_layout/collections/collections.html"}]
   },
   {
     "id": "art-environment-landmarks",
@@ -57,7 +57,7 @@
       "Place narrative props in plausible clusters that imply history or purpose; do not scatter random clutter into player routes or critical interaction areas."
     ],
     "checks": ["From spawn and each junction, the next intended destination or a purposeful landmark is visible.", "A first-time player can identify the intended route without reading a paragraph of HUD instruction.", "Props do not obscure hazards, landmarks or navigation collision."],
-    "sources": [{"title":"Epic Games: Level blockout and standardizing scale","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"},{"title":"Epic Games: Lighting and effects in scene composition","url":"https://dev.epicgames.com/documentation/unreal-engine/how-to-add-lighting-and-effects-to-a-scene"}]
+    "sources": [{"title":"GDC: Invisible Intuition, blockmesh and lighting tips for player guidance and mood","url":"https://media.gdcvault.com/gdc2018/presentations/DShaver_Invisible_Intuition_GDC2018.pdf#page=74"},{"title":"Blender Manual: Camera framing and composition guides","url":"https://docs.blender.org/manual/en/latest/render/cameras.html?highlight=lens+type"}]
   },
   {
     "id": "art-character-readability",
@@ -87,7 +87,7 @@
       "When an authored mesh is needed, specify a standalone GLB import from the library; use world.model for known assets. Do not claim Blender manipulation, texture baking or an external generation service without its actual configured workflow."
     ],
     "checks": ["Prop reads from side, front and expected gameplay distance and sits at the intended ground height.", "Collision bounds are tested against the player; no snagging on decorative geometry.", "Repeat a prop across the scene and measure render cost; do not allocate fresh geometry/materials every frame."],
-    "sources": [{"title":"Epic Games: Performance guidelines for artists and designers","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/performance-guidelines-for-artists-and-designers?application_version=4.27"},{"title":"Blender glTF 2.0 import/export manual","url":"https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html"}]
+    "sources": [{"title":"Blender glTF 2.0 import/export manual","url":"https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html"}]
   },
   {
     "id": "art-topology-deformation",
@@ -147,7 +147,7 @@
       "Use fx.post bloom only where justified, guarding expensive looks for mobile. Do not promise global illumination, ray tracing, baked lightmaps or volumetric scattering that the engine does not expose."
     ],
     "checks": ["Spawn, path, player and interaction points are readable in the chosen lighting; no overexposed hero object or crushed obstacle silhouette.", "Shadows are stable and cover the intended area without an unnecessary shadow light on each prop.", "Measure fps/calls/triangles before and after in the desktop and mobile-sized playtest, noting actual browser limits."],
-    "sources": [{"title":"Epic Games: Light a scene","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/artist-02-light-a-scene?lang=en-US"},{"title":"Godot: Optimizing 3D performance","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"}]
+    "sources": [{"title":"Three.js Manual: Lights","url":"https://threejs.org/manual/pages/lights.html"},{"title":"Three.js Manual: Shadows and rendering cost","url":"https://threejs.org/manual/pages/shadows.html"},{"title":"Three.js Manual: Fog and depth separation","url":"https://threejs.org/manual/pages/fog.html"}]
   },
   {
     "id": "art-technical-render-budget",
@@ -162,7 +162,7 @@
       "Clear timed emitters, transient meshes and per-asset resources when no longer used. world.remove does not dispose GPU geometry/materials; dispose only exclusively owned resources and preserve shared cached resources."
     ],
     "checks": ["Record before/after fps, calls and triangles in the same scene and camera; state when hardware/browser data is unavailable.", "Far LOD looks coherent without distracting pops; close interactables keep the same usable collision.", "After repeated spawn/despawn or scene entry/exit, scene objects and transient effect counts do not grow without bound."],
-    "sources": [{"title":"Godot: Optimizing 3D performance","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"},{"title":"Epic Games: Performance guidelines for artists and designers","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/performance-guidelines-for-artists-and-designers?application_version=4.27"}]
+    "sources": [{"title":"Three.js Manual: Optimizing lots of objects","url":"https://threejs.org/manual/pages/optimize-lots-of-objects.html"},{"title":"Three.js Manual: Disposing unused render resources","url":"https://threejs.org/manual/pages/how-to-dispose-of-objects.html"}]
   },
   {
     "id": "art-procedural-biomes",
@@ -177,7 +177,7 @@
       "Use instancing and distant simplified silhouettes rather than hundreds of individually moving trees; keep authored colliders selective and ensure terrain generation agrees with world.groundAt."
     ],
     "checks": ["Two clients with the same world seed produce the same navigable terrain and obstacle placements.", "Routes remain clear and water/terrain seams do not drop the player through the floor unexpectedly.", "Biome is identifiable in a normal gameplay screenshot and scenery cost is recorded at a dense location."],
-    "sources": [{"title":"Godot: Optimizing 3D performance and vegetation","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"},{"title":"Godot: Visibility ranges and distant impostors","url":"https://docs.godotengine.org/en/stable/tutorials/3d/visibility_ranges.html"}]
+    "sources": [{"title":"Three.js Documentation: Instanced meshes and draw calls","url":"https://threejs.org/docs/pages/InstancedMesh.html"},{"title":"Three.js Documentation: Distance-based levels of detail","url":"https://threejs.org/docs/pages/LOD.html"}]
   },
   {
     "id": "art-rigging-skinning",
@@ -207,7 +207,7 @@
       "Keep player motion and collision authoritative; use animation for presentation, not hidden health or position rules. Do not restart a track each frame; use dt/time and ensure animation is compatible across draft handoff."
     ],
     "checks": ["Repeated starts, stops, turnarounds and jumps do not snap through a wrong rest pose or reset clips every frame.", "Two players see motion appropriate to the same semantic state; state changes cannot be bypassed by cosmetic animation.", "Test transitions at varying frame rates and after a draft update; no accumulating mixers or detached child nodes."],
-    "sources": [{"title":"Unity Manual: Blend trees","url":"https://docs.unity3d.com/cn/2018.3/Manual/class-BlendTree.html"},{"title":"Blender manual: Keyframe interpolation","url":"https://docs.blender.org/manual/en/4.2/animation/keyframes/introduction.html"}]
+    "sources": [{"title":"Blender manual: Keyframe interpolation","url":"https://docs.blender.org/manual/en/4.2/animation/keyframes/introduction.html"}]
   },
   {
     "id": "art-motion-acting-polish",
@@ -252,7 +252,7 @@
       "Choose a simple visual fallback on weak devices; the supplied fx.post bloom can be expensive, so verify the actual renderer rather than promising advanced effects like volumetric fog or GPU simulation."
     ],
     "checks": ["Repeated scene transitions or 100 triggering events do not create an ever-growing emitter, timer or mesh count.", "Compare actual fps and draws in a busy effects scene at normal and reduced quality.", "Gameplay cues remain in both quality modes and effects stop when the owning scene ends."],
-    "sources": [{"title":"Epic Games: Scalability and best practices for Niagara","url":"https://dev.epicgames.com/documentation/unreal-engine/scalability-and-best-practices-for-niagara"},{"title":"Godot: Optimizing 3D performance and transparency","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"}]
+    "sources": [{"title":"Three.js Manual: Updating preallocated geometry and draw ranges","url":"https://threejs.org/manual/pages/how-to-update-things.html"},{"title":"Three.js Manual: Disposing textures, materials and geometry","url":"https://threejs.org/manual/pages/cleanup.html"}]
   },
   {
     "id": "art-sound-design-spatial",
@@ -282,7 +282,7 @@
       "Balance score with important sound effects, provide mute/volume choices and test without audio. Route unavailable new music generation to the explicit configured Asset Make workflow with its actual provider and price."
     ],
     "checks": ["Exploration-to-encounter and back transitions happen once per real state change, no restart stutter.", "Listen to an entire loop and check for unintended discontinuity or excessive repetition; no unlicensed external tracks are fetched.", "Music and sfx controls remain independent; muted gameplay preserves essential information."],
-    "sources": [{"title":"Godot: Interactive audio streams and transition tables","url":"https://docs.godotengine.org/en/4.4/classes/class_audiostreaminteractive.html"},{"title":"W3C Web Audio API recommendation (looping and gain)","url":"https://www.w3.org/TR/webaudio-1.0/"}]
+    "sources": [{"title":"W3C Web Audio API recommendation (looping and gain)","url":"https://www.w3.org/TR/webaudio-1.0/"}]
   },
   {
     "id": "art-cinematic-camera",
@@ -297,7 +297,7 @@
       "Keep cinematics local presentation unless the scene event must be shared; synchronized progression should be an authoritative state, not a local world.time assumption. Provide readable HUD captions for any essential narrative information."
     ],
     "checks": ["Opening/ending shot compositions are readable in desktop and phone framing.", "End/skip returns full player control with no camera lock, missing HUD or trapped input; repeated entry does not replay unintended story effects.", "Skip or reduced-motion path retains the narrative/gameplay state and works in multiplayer."],
-    "sources": [{"title":"Epic Games: Using cameras","url":"https://dev.epicgames.com/documentation/unreal-engine/using-cameras-in-unreal-engine"},{"title":"Xbox Accessibility Guideline 117: Motion settings","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"}]
+    "sources": [{"title":"Xbox Accessibility Guideline 117: Motion settings","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"}]
   },
   {
     "id": "art-feedback-juice",

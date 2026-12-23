@@ -2,7 +2,7 @@
 
 ## Built in, with no user setup
 
-Genie now ships a source-controlled professional practice library of **147 playbooks** across six disciplines. It contains 255 distinct role labels, 617 actionable recommendations, 442 observable acceptance checks and 186 unique primary-source URLs. It is a practical starting library spanning the major production disciplines, not a claim to reproduce every studio's proprietary knowledge or certify the quality of every generated game.
+Genie now ships a source-controlled professional practice library of **147 playbooks** across six disciplines. It contains 255 distinct role labels, 617 actionable recommendations, 442 observable acceptance checks and 183 distinct primary-source URLs. It is a practical starting library spanning the major production disciplines, not a claim to reproduce every studio's proprietary knowledge or certify the quality of every generated game.
 
 | Discipline | Skills | Pack |
 |---|---:|---|
