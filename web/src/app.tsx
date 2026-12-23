@@ -8,6 +8,7 @@ import { Notice, SignInDialog } from './ui.tsx';
 import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
 import './creator.css';
+import './landing-shell.css';
 
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 // Download the current route only. The creator's edit/hosting/token panels
@@ -118,7 +119,7 @@ export function App() {
   return (
     <>
       <a className="creator-skip" href="#main-content">Skip to content</a>
-      <header className={`shell creator-shell${inStudio ? ' in-studio' : ''}`}>
+      <header className={`shell creator-shell${inStudio ? ' in-studio' : ''}${path === '/' ? ' landing-shell' : ''}`}>
         <Link href="/" className="brand" aria-label="BUIDL home">
           <Cubes size={34} />
           BUIDL
