@@ -4,6 +4,8 @@ import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
 import { findSecret } from './secrets.ts';
+import { digestCode } from './quality.ts';
+import { matchesDiscovery, noDiscoveryFilters, validateDiscovery, type DiscoveryFilters, type DiscoveryMetadata } from '../sdk/discovery.ts';
 import { dataDir, isId, newId, readJson, ROOT, withLock, writeAtomic } from './files.ts';
 
 export type Game = {
@@ -12,6 +14,7 @@ export type Game = {
   createdAt: number; draft: number; live: number | null;
   slug?: string; // the readable link, /play/<slug>
   blurb?: string;
+  discovery?: DiscoveryMetadata; // explicitly set by owner, optional for legacy games
   unlisted?: boolean; // published, but only for people with the link
   cover?: number; // the version its cover picture shows
   likes?: number; plays?: number;
@@ -255,11 +258,14 @@ export async function findSlug(slug: string): Promise<Game | null> {
 }
 
 /** Makes a version the one everybody plays: the draft, or an older one to take a bad release back. */
-export function publish(id: string, version?: number): Promise<void> {
+export function publish(id: string, version?: number, verified?: { digest: string; base: number }): Promise<void> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     const n = version ?? game.draft;
-    const secret = findSecret(await readCode(id, n));
+    const code = await readCode(id, n);
+    if (verified && (game.draft !== verified.base || n !== game.draft || digestCode(code) !== verified.digest))
+      throw new HttpError(409, 'The tested draft changed; review and test again');
+    const secret = findSecret(code);
     if (secret) throw new HttpError(400, `Not published: the game contains what looks like ${secret}. Anyone could read it. Ask the genie to remove it.`);
     game.live = n;
     if (game.slug) return saveGame(game);
@@ -303,6 +309,10 @@ export function setDetails(id: string, d: Record<string, unknown>): Promise<void
     const game = await mustGet(id);
     if (d.title !== undefined) game.title = cleanText(d.title, 80) || game.title;
     if (d.blurb !== undefined) game.blurb = cleanText(d.blurb, 200);
+    if (Object.hasOwn(d, 'discovery')) {
+      try { const metadata=validateDiscovery(d.discovery); if(metadata)game.discovery=metadata;else delete game.discovery; }
+      catch (e) { throw new HttpError(400,e instanceof Error?e.message:'Invalid discovery metadata'); }
+    }
     if (d.unlisted !== undefined) game.unlisted = d.unlisted === true;
     if (d.slug !== undefined && d.slug !== game.slug) {
       if (typeof d.slug !== 'string' || !SLUG.test(d.slug)) throw new HttpError(400, 'A link name is 3 to 40 small letters, digits and single dashes');
@@ -314,11 +324,11 @@ export function setDetails(id: string, d: Record<string, unknown>): Promise<void
 }
 
 /** Published and listed games. `top` is by likes, then plays. */
-export async function discover(q = '', sort = 'new'): Promise<Game[]> {
+export async function discover(q = '', sort = 'new', filters:DiscoveryFilters=noDiscoveryFilters): Promise<Game[]> {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
   const hits = (await listGames({ published: true })).filter((g) => {
     const text = `${g.title} ${g.blurb ?? ''}`.toLowerCase();
-    return !g.unlisted && words.every((w) => text.includes(w));
+    return matchesDiscovery(g,filters) && words.every((w) => text.includes(w));
   });
   if (sort === 'top') hits.sort((x, y) => (y.likes ?? 0) - (x.likes ?? 0) || (y.plays ?? 0) - (x.plays ?? 0));
   return hits.slice(0, 100);

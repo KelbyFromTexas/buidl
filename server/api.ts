@@ -1,6 +1,7 @@
 // The JSON API and the built web app, on the app origin.
 import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
+import { parseDiscoveryFilters } from '../sdk/discovery.ts';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
 import type { Funding } from './funding.ts';
@@ -32,8 +33,11 @@ import { ROOT, withLock } from './files.ts';
 import { clientIp, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import * as store from './store.ts';
+import { createQualityReceipts, digestCode, revision, testSpec } from './quality.ts';
 import type { Game } from './store.ts';
 import type { Payer, Wisher } from './wish.ts';
+import { wishRequest } from './wish-context.ts';
+import { isRunId } from '../genie/run-contract.ts';
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
@@ -102,6 +106,7 @@ function bare(code: string): string {
 const builderId = (gameId: string, userId: string) => `builder:${gameId}:${userId}`;
 
 export function createApi(o: ApiOptions) {
+  const quality = createQualityReceipts();
   /** Prices as a game pays them. */
   const offers = o.maker.offers.map((x) => ({ ...x, price: x.price * o.ledger.markup, fromPicture: x.fromPicture * o.ledger.markup }));
   const writes = rateLimiter(o.writesPerMinute, 60_000);
@@ -495,7 +500,7 @@ export function createApi(o: ApiOptions) {
           const games = await Promise.all(builders.builds(signedIn(req).id).map((id) => store.getGame(id)));
           return sendJson(res, 200, games.filter((g) => g !== null));
         }
-        return sendJson(res, 200, await store.discover((url.searchParams.get('q') ?? '').slice(0, 100), url.searchParams.get('sort') ?? 'new'));
+        return sendJson(res, 200, await store.discover((url.searchParams.get('q') ?? '').slice(0, 100), url.searchParams.get('sort') ?? 'new', parseDiscoveryFilters(url.searchParams)));
       }
       if (is('POST', 'games')) {
         const user = signedIn(req);
@@ -629,9 +634,10 @@ export function createApi(o: ApiOptions) {
       }
       if (is('POST', 'games/:/publish')) {
         const { game } = await owned(req, gid);
-        const { version } = await readBody(req);
+        const { version, verifiedDigest } = await readBody(req);
         if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new HttpError(400, 'version must be a positive integer');
-        await store.publish(game.id, version as number | undefined);
+        const guard = verifiedDigest === undefined ? undefined : { base: revision(version), digest: quality.require(game.id, revision(version), verifiedDigest) };
+        await store.publish(game.id, version as number | undefined, guard);
         await packs.settle(game, (version as number | undefined) ?? game.draft);
         const now = (await store.getGame(game.id))!;
         if (now.live !== null && now.cover !== now.live) void o.wisher.cover(now.id, now.live);
@@ -640,8 +646,70 @@ export function createApi(o: ApiOptions) {
       if (is('POST', 'games/:/wish')) {
         const { user, game } = await building(req, gid);
         mayWish(user);
-        const text = wishText((await readBody(req)).text);
-        return o.wisher.run(req, res, ip, user, game, text, undefined, payer(req, game, user));
+        const body = await readBody(req);
+        const text = wishText(body.text);
+        return o.wisher.run(req, res, ip, user, game, text, undefined, payer(req, game, user), wishRequest(body, game.draft));
+      }
+      if (is('GET', 'games/:/runs')) {
+        const { user, game } = await building(req, gid);
+        return sendJson(res, 200, o.wisher.runHistory(game.id, user));
+      }
+      if (is('GET', 'games/:/runs/:/candidate')) {
+        const { user, game } = await building(req, gid);
+        const runId = parts[3];
+        if (!isRunId(runId)) throw new HttpError(404, 'No such wish run');
+        return sendJson(res, 200, await o.wisher.candidate(game.id, user, runId));
+      }
+      if (is('POST', 'games/:/runs/:/cancel')) {
+        const { user, game } = await building(req, gid);
+        const runId = parts[3];
+        if (!isRunId(runId)) throw new HttpError(404, 'No such wish run');
+        o.wisher.cancelRun(game.id, user, runId);
+        return sendJson(res, 200, {});
+      }
+      if (is('POST', 'games/:/runs/:/resolve')) {
+        const { user, game, by } = await building(req, gid);
+        const runId = parts[3];
+        const { apply } = await readBody(req);
+        if (!isRunId(runId) || typeof apply !== 'boolean') throw new HttpError(400, 'Invalid candidate action');
+        // Applying already paid-for code is a normal authorized edit, not another model call.
+        return sendJson(res, 200, await o.wisher.resolveCandidate(game, user, runId, apply, by));
+      }
+      if (is('GET', 'games/:/quality')) {
+        const { game } = await building(req, gid);
+        const [code,versions] = await Promise.all([store.readCode(game.id, game.draft),store.listVersions(game.id)]);
+        return sendJson(res, 200, { revision: game.draft, digest: digestCode(code), note: versions.find(v=>v.n===game.draft)?.note??'', receipts: quality.list(game.id) });
+      }
+      if (is('POST', 'games/:/quality-test')) {
+        const { game, user } = await building(req, gid);
+        const spec = testSpec(await readBody(req));
+        const abort = new AbortController();
+        const gone = () => abort.abort(new Error('Client cancelled playtest'));
+        res.once('close', gone);
+        if (res.destroyed) gone();
+        try {
+          const result = await o.wisher.playtestRevision(user, game.id, spec, abort.signal);
+          if (abort.signal.aborted) return;
+          const { version, mode, seed, digest, status, at, durationMs } = result;
+          quality.remember(game.id, { version, mode, seed, digest, status, at, durationMs });
+          return sendJson(res, 200, result);
+        } catch (err) {
+          if (!abort.signal.aborted) throw err;
+        } finally { res.removeListener('close', gone); }
+        return;
+      }
+      if (is('GET', 'games/:/quality-version')) {
+        const { game } = await building(req, gid);
+        const n = revision(Number(url.searchParams.get('version')));
+        const code = await store.readCode(game.id, n);
+        return sendJson(res, 200, { version: n, digest: digestCode(code), code, layout: readLayout(code) });
+      }
+      if (is('POST', 'games/:/quality-restore')) {
+        const { game, by } = await building(req, gid);
+        const body = await readBody(req), n = revision(body.version), base = revision(body.base);
+        if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        await store.saveVersion(game.id, await store.readCode(game.id,n), 'Restored revision '+n, undefined, base, by);
+        return sendJson(res, 200, await store.getGame(game.id));
       }
       if (is('POST', 'games/:/playtest')) {
         const { user, game } = await building(req, gid);
