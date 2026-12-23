@@ -1,7 +1,28 @@
 import { useEffect, useState } from 'react';
 import { api, type Holdings } from './api.ts';
+import { auth, startPrivyLogin } from './auth.ts';
 import { ProveWallet } from './WalletDesk.tsx';
 import { desk, short } from './wallet.ts';
+
+/** The email that opens this account, or a button to add one. Shows nothing on a site without email sign-in. */
+export function Email() {
+  const { mode, privyError } = auth.use();
+  const [linked, setLinked] = useState<boolean | null>(null);
+  useEffect(() => { api.email().then((e) => setLinked(e.linked), () => setLinked(null)); }, [mode]);
+  if (linked === null) return null;
+  return (
+    <>
+      <h2>Email</h2>
+      {privyError && <p className="bad" role="alert">{privyError}</p>}
+      {linked ? <p className="muted">Your email opens this account, from any browser.</p> : (
+        <>
+          <p className="muted">Add your email to get back to this account and its games from any browser. It also gives you a Solana wallet.</p>
+          <button onClick={startPrivyLogin}>Add an email</button>
+        </>
+      )}
+    </>
+  );
+}
 
 /** The wallets of the account and what they hold. */
 export function Wallets() {
@@ -36,6 +57,7 @@ export function Wallets() {
           return (
             <li key={address}>
               <code title={address}>{short(address)}</code>{' '}
+              <button className="quiet" onClick={() => void navigator.clipboard?.writeText(address)}>Copy address</button>
               <button className="quiet" onClick={() => void api.unlinkWallet(address).then(load, fail)}>Remove</button>
               <div className="muted">
                 {h ? <>{h.sol} SOL{coins.slice(0, 12).map((t) => <span key={t.mint}> · {t.amount} {t.symbol || short(t.mint)}</span>)}{nfts.length > 0 && <> · {nfts.length} NFTs: {nfts.slice(0, 12).map((t) => t.name || short(t.mint)).join(', ')}</>}</> : 'Looking…'}

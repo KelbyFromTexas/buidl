@@ -4,10 +4,12 @@ import type { KeyObject } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isMember } from './builders.ts';
-import { newId } from './files.ts';
+import { HttpError } from './errors.ts';
+import { newId, readJson, withLock, writeAtomic } from './files.ts';
 import { cleanText } from './store.ts';
 
 export type User = { id: string; name: string };
+type Emails = Record<string, { userId: string; name: string; at: number }>; // Privy subject -> the account it opens
 const GUEST_TTL = 365 * 24 * 3600; // seconds
 
 async function loadSecret(dir: string): Promise<Buffer> {
@@ -38,6 +40,9 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
   if (o.privyAppId && o.privyKey) {
     privy = { appId: o.privyAppId, keys: publicKeys(o.privyKey) };
   }
+  // Which account an email login opens. The address itself stays with Privy; only its subject is kept here.
+  const emailFile = path.join(o.dataDir, 'emails.json');
+  let emails = await readJson<Emails>(emailFile, {});
   const sign = (body: string) => createHmac('sha256', secret).update(body).digest();
 
   function guestUser(token: string): User | null {
@@ -51,7 +56,8 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     return { id: p.id, name: p.name };
   }
 
-  function privyUser(token: string): User | null {
+  /** The Privy subject a valid access token was issued to. */
+  function privySubject(token: string): string | null {
     if (!privy) return null;
     const parts = token.split('.');
     if (parts.length !== 3) return null;
@@ -67,8 +73,17 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     if (typeof c.nbf === 'number' && c.nbf > now + 60) return null;
     // Guest ids start with "g_", wallet ones with "w_"; a Privy subject must never be able to take one over.
     if (typeof c.sub !== 'string' || !c.sub || /^[gw]_/.test(c.sub)) return null;
-    return { id: c.sub, name: `player-${c.sub.slice(-4)}` };
+    return c.sub;
   }
+  function accountOf(sub: string): User {
+    const known = Object.hasOwn(emails, sub) ? emails[sub] : undefined;
+    return known ? { id: known.userId, name: known.name } : { id: sub, name: `player-${sub.slice(-4)}` };
+  }
+  function privyUser(token: string): User | null {
+    const sub = privySubject(token);
+    return sub === null ? null : accountOf(sub);
+  }
+  const hasEmail = (userId: string) => Object.values(emails).some((e) => e.userId === userId);
 
   const moved = new Set<string>(); // links that were used
   const KEY_TTL = 7 * 24 * 3600;
@@ -116,6 +131,26 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
       return { id, name };
     },
     privyAppId: privy?.appId ?? null,
+    hasEmail,
+    /** Signs in with an email login, or adds it to the account that is signed in. Resolves with the account it opens from now on. */
+    async useEmail(token: unknown, user: User | null): Promise<User> {
+      let sub: string | null = null;
+      try { sub = typeof token === 'string' ? privySubject(token) : null; } catch { /* not a token */ }
+      if (sub === null) throw new HttpError(401, 'That email login is not valid. Try again.');
+      const subject = sub;
+      return withLock('emails', async () => {
+        const known = Object.hasOwn(emails, subject);
+        const account = accountOf(subject);
+        if (known && (!user || user.id === account.id)) return account;
+        if (known) throw new HttpError(409, 'That email belongs to another account. Sign out and sign in with it.');
+        const owner = user ?? account;
+        if (hasEmail(owner.id)) throw new HttpError(409, 'This account has an email already');
+        const next = { ...emails, [subject]: { userId: owner.id, name: owner.name, at: Date.now() } };
+        await writeAtomic(emailFile, JSON.stringify(next));
+        emails = next;
+        return owner;
+      });
+    },
     issueGuest(name: unknown): { token: string; user: User } {
       return this.issue({ id: `g_${newId()}`, name: cleanText(name, 24) || 'Guest' });
     },

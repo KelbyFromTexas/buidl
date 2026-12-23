@@ -102,7 +102,9 @@ Ids are server-generated `[a-z0-9]{10}`; validate every id/version before touchi
 - `GET /api/config` -> `{gameOrigin, privyAppId|null, genie:'api'|'claude-cli'|'off'}`
 - Auth: `Authorization: Bearer <token>`. `POST /api/guest {name}` -> `{token,user:{id,name}}` (HMAC token, secret in data/).
   If `PRIVY_APP_ID` + `PRIVY_VERIFICATION_KEY` (PEM) set, a Privy access token (ES256 JWT; iss `privy.io`,
-  aud = app id, check exp; verify with node:crypto, dsaEncoding 'ieee-p1363') is also accepted and user id = `sub`.
+  aud = app id, check exp; verify with node:crypto, dsaEncoding 'ieee-p1363') is also accepted. The user id is the account the
+  `sub` was added to, else the `sub` itself. `POST /api/email {token: <Privy token>}` -> `{user}` signs in, or adds the
+  email to the account in the Authorization header (409 when either has one already). `GET /api/email` -> `{linked}`.
 - `GET /api/templates`, `GET /api/games?mine=1`, `GET /api/games/:id`, `POST /api/games {title, template}`
 - `POST /api/games/:id/remix`, `GET /api/games/:id/versions`, `POST /api/games/:id/undo {version}`, `POST /api/games/:id/publish`
 - `POST /api/games/:id/wish {text}` (owner; <=2000 chars) -> `text/event-stream` of GenieEvent (`data: <json>\n\n`)

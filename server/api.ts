@@ -201,7 +201,7 @@ export function createApi(o: ApiOptions) {
   }
   function mayWish(user: User): void {
     if (o.wishers && !o.wishers.has(user.id)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
-    if (o.requireLoginToWish && user.id.startsWith('g_')) {
+    if (o.requireLoginToWish && user.id.startsWith('g_') && !o.auth.hasEmail(user.id)) {
       throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
     }
   }
@@ -249,6 +249,15 @@ export function createApi(o: ApiOptions) {
       if (is('GET', 'keys')) return sendJson(res, 200, (await keys.listKeys(user.id)).map((k) => ({ ...k, usedToday: o.ledger.usedBy(`key:${k.id}`) })));
       if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes, body.dayLimit)); }
       if (is('DELETE', 'keys/:')) { await keys.removeKey(user.id, arg!); return sendJson(res, 200, {}); }
+    }
+    if (head === 'email' && o.auth.privyAppId) {
+      const user = viewer(req);
+      if (byKey.has(req)) throw new HttpError(403, 'A key cannot do this');
+      if (is('GET', 'email')) return sendJson(res, 200, { linked: o.auth.hasEmail(signedIn(req).id) });
+      if (is('POST', 'email')) {
+        if (!guests(ip)) throw new HttpError(429, 'Slow down');
+        return sendJson(res, 200, { user: await o.auth.useEmail((await readBody(req)).token, user) });
+      }
     }
     if (head === 'wallets') {
       const user = viewer(req);

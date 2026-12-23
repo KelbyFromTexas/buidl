@@ -185,6 +185,7 @@ export const api = {
   removePack: (id: string) => send(`/api/packs/${id}`, undefined, 'DELETE'),
   earnings: () => get<{ currency: string; amount: number; why: string }[]>('/api/me/earnings'),
   shares: (id: string) => get<{ parts: { name: string; why: string; percent: number }[]; notForSale: string[] }>(`${g(id)}/shares`),
+  email: () => get<{ linked: boolean }>('/api/email'),
   wallets: () => get<{ address: string; at: number }[]>('/api/wallets'),
   walletAsk: (address: string) => post<{ text: string; nonce: string }>('/api/wallets/ask', { address }),
   walletProve: (nonce: string, signature: string) => post<{ user: User; token?: string }>('/api/wallets/prove', { nonce, signature }),
