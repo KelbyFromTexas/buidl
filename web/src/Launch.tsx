@@ -52,6 +52,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
             <select value={from} onChange={(e) => setF({ ...f, from: e.target.value })}>{wallets.map((w) => <option key={w.address} value={w.address}>{short(w.address)}</option>)}</select>
           </label>
         )}
+        {net && !net.test && <p className="bad"><strong>This is real money.</strong> The token is real, on {net.name}, and people pay real USDC for it. A launch cannot be undone. The reward pot fills, but it cannot pay players on this network yet.</p>}
         {said}
         {!wallets.length && <p className="muted">Add your wallet first, further down.</p>}
         <button type="button" className="primary" disabled={busy || !net || !from || !f.name.trim() || !f.symbol.trim()} onClick={() => act(async () => {
@@ -59,7 +60,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
           if (given) usedLink();
           onLaunched();
           return `${f.symbol} is launched, and this game uses it now.`;
-        })}>Launch it{net?.test ? ' with play money' : ''}</button>
+        })}>Launch it{net ? (net.test ? ' with play money' : ' with real money') : ''}</button>
       </fieldset>
     );
   }
@@ -148,6 +149,7 @@ export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void 
         </>
       )}
       {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
+      {!net.test && <p className="bad"><strong>This is real money.</strong> You pay with real USDC, and a trade cannot be undone.</p>}
       <p className="muted"><small>{net.test ? 'Play money, on a test network. ' : ''}A token can lose all its value. Each trade pays a 2.5% fee.</small></p>
     </section>
   );

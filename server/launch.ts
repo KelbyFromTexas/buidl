@@ -1,6 +1,7 @@
 // A game's own token, launched on a Meteora bonding curve and traded for USDC. Every trade pays a fee, and the site
-// collects it and divides it in one transaction. Test networks only, until somebody independent has reviewed this.
-import { readdir } from 'node:fs/promises';
+// collects it and divides it in one transaction. On the real network only where whoever runs the site switched it on
+// (SOLANA_MAINNET_LAUNCHES=1) and named the wallet's key that collects there (FEE_KEY_FILE).
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as k from '@solana/kit';
 import { getCreateAccountWithSeedInstruction } from '@solana-program/system';
@@ -39,7 +40,6 @@ const padsFile = () => path.join(dataDir(), 'launch.json');
 const file = (id: string) => { if (!isId(id)) throw new HttpError(404, 'No such game'); return path.join(dataDir(), 'launches', `${id}.json`); };
 const read = (id: string) => readJson<Launch | null>(file(id), null);
 const write = (id: string, l: Launch | null) => writeAtomic(file(id), JSON.stringify(l));
-const claimerKey = () => withLock('claimer', () => savedKey(path.join(dataDir(), 'claimer.json')));
 const ata = async (owner: string, mint: string) => (await t.findAssociatedTokenPda({ owner: k.address(owner), mint: k.address(mint), tokenProgram: t.TOKEN_PROGRAM_ADDRESS }))[0];
 
 // Meteora's kit is large and only some requests need it
@@ -54,25 +54,44 @@ const steps = (tx: { instructions: OldStep[] }): k.Instruction[] => tx.instructi
   accounts: i.keys.map((a) => ({ address: k.address(a.pubkey.toBase58()), role: a.isSigner ? (a.isWritable ? k.AccountRole.WRITABLE_SIGNER : k.AccountRole.READONLY_SIGNER) : a.isWritable ? k.AccountRole.WRITABLE : k.AccountRole.READONLY })),
   data: new Uint8Array(i.data),
 }));
-/** The most work a transaction may do; launching needs more than the network's usual allowance. */
-const room = (limit: number): k.Instruction => { const d = Buffer.alloc(5); d[0] = 2; d.writeUInt32LE(limit, 1); return { programAddress: k.address('ComputeBudget111111111111111111111111111111'), data: new Uint8Array(d) }; };
+/** The most work a transaction may do; launching needs more than the network's usual allowance. On the real network it also
+ *  offers a little for a place in line (`TIP`), as transactions that offer nothing are often left out. */
+const TIP = 100_000; // millionths of a lamport for each unit of work
+const room = (limit: number, net: Network): k.Instruction[] => {
+  const programAddress = k.address('ComputeBudget111111111111111111111111111111');
+  const most = Buffer.alloc(5), tip = Buffer.alloc(9);
+  most[0] = 2; most.writeUInt32LE(limit, 1);
+  tip[0] = 3; tip.writeBigUInt64LE(BigInt(TIP), 1);
+  return [most, ...(net.test ? [] : [tip])].map((d) => ({ programAddress, data: new Uint8Array(d) }));
+};
+const tipFor = (limit: number, net: Network) => (net.test ? 0n : BigInt(Math.ceil(limit * TIP / 1_000_000)));
 
 /** The parts of a price that both markets give. */
 type Quoted = { includedFeeInputAmount: object; outputAmount: object; minimumAmountOut: object; protocolFee: object; tradingFee?: object; claimingFee?: object; compoundingFee?: object };
 
-export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint }) {
+export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint; feeKeyFile?: string }) {
   const least = o.least ?? 1_000_000n; // fees under a dollar wait: collecting them costs more than they are worth
   const checked = new Set<string>();
   const clients = new Map<string, ReturnType<Awaited<ReturnType<typeof load>>['connect']>>();
 
-  function testNet(id: unknown): Network {
+  function netOf(id: unknown): Network {
     const net = o.networks.find((n) => n.id === id);
     if (!net) throw new HttpError(400, 'That network is not available here');
-    if (!net.test) throw new HttpError(403, 'Tokens launch on test networks only, until the security review is done');
     return net;
   }
+  /** The switch for real money. Off means no new launches and no new buyers; whoever holds a token can still sell it, and fees still arrive. */
+  function mustBeOn(net: Network) {
+    if (!net.test && !net.launches) throw new HttpError(403, 'Launching and buying tokens with real money is switched off here');
+  }
+  /** Who collects the fees: a key the site makes itself for play money, the one it was given for real money. That one is never made up. */
+  function claimerKey(id: string): Promise<k.KeyPairSigner> {
+    if (o.networks.find((n) => n.id === id)?.test !== false) return withLock('claimer', () => savedKey(path.join(dataDir(), 'claimer.json')));
+    const from = o.feeKeyFile ?? process.env.FEE_KEY_FILE;
+    if (!from) throw new HttpError(503, 'No wallet is set up to collect real fees');
+    return readFile(from, 'utf8').then((s) => k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(s)))).catch(() => { throw new HttpError(503, 'The key that collects real fees cannot be read'); });
+  }
   async function on(id: unknown) {
-    const net = testNet(id), s = await load();
+    const net = netOf(id), s = await load();
     if (!clients.has(net.id)) clients.set(net.id, s.connect(net.url));
     return { ...s, net, ...clients.get(net.id)! };
   }
@@ -89,7 +108,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     if (checked.has(`${id} ${pad.config}`)) return pad;
     const { dbc } = await on(id);
     const c = await ask(dbc.state.getPoolConfig(pad.config));
-    const right = c && c.quoteMint.toBase58() === pad.quote && c.feeClaimer.toBase58() === (await claimerKey()).address
+    const right = c && c.quoteMint.toBase58() === pad.quote && c.feeClaimer.toBase58() === (await claimerKey(id)).address
       && Number(c.creatorTradingFeePercentage) === 0 && String(c.poolFees.baseFee.cliffFeeNumerator) === String(FEE_BPS * 100_000);
     if (!right) throw new HttpError(503, 'The launch terms on the chain are not the ones this site expects');
     checked.add(`${id} ${pad.config}`);
@@ -98,11 +117,12 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
 
   /** Writes the terms to the chain, once for each network. They can never be changed after. Without `send` it only tries. */
   async function setUp(id: string, w: { quote?: string; start: number; graduate: number; send: boolean }) {
-    const { m, key, dbc } = await on(id);
+    const { m, key, dbc, net } = await on(id);
+    mustBeOn(net);
     const quote = w.quote ?? USDC[id];
     if (!quote) throw new Error('Which token is the dollar on this network?');
     if ((await pads())[id]) throw new Error(`${id} is set up already, see ${padsFile()}`);
-    const claimer = await claimerKey(), config = await k.generateKeyPairSigner();
+    const claimer = await claimerKey(id), config = await k.generateKeyPairSigner();
     const terms = m.buildCurveWithMarketCap({
       token: { tokenType: m.TokenType.SPLToken, tokenBaseDecimal: DECIMALS, tokenQuoteDecimal: DECIMALS, tokenAuthorityOption: m.TokenAuthorityOption.Immutable, totalTokenSupply: SUPPLY, leftover: 0 },
       fee: {
@@ -126,7 +146,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const me = key(claimer.address);
     m.validateConfigParameters({ ...terms, leftoverReceiver: me } as never);
     const tx = await dbc.partner.createConfig({ ...terms, config: key(config.address), feeClaimer: me, leftoverReceiver: me, payer: me, quoteMint: key(quote) } as never);
-    const made = await o.chain.steps(id, claimer.address, steps(tx as never), [claimer, config]);
+    const made = await o.chain.steps(id, claimer.address, [...room(200_000, net), ...steps(tx as never)], [claimer, config]);
     const raised = shown(BigInt(terms.migrationQuoteThreshold.toString()), DECIMALS);
     if (!w.send) return { config: null, claimer: claimer.address, raised };
     const { signature } = await o.chain.send(id, made.tx);
@@ -142,7 +162,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
 
   /** One transaction for the owner to sign: the token, its pool, and the dollar accounts its fees will go to. */
   async function prepare(owner: User, gameId: string, raw: Record<string, unknown>): Promise<Prepared> {
-    const network = testNet(raw.network).id;
+    const net = netOf(raw.network), network = net.id;
+    mustBeOn(net);
     const pad = await padOf(network);
     const name = cleanText(raw.name, 32), symbol = cleanText(raw.symbol, 10), wallet = String(raw.from);
     if (!name || !symbol || Buffer.byteLength(name) > 32 || Buffer.byteLength(symbol) > 10) throw new HttpError(400, 'A token needs a name (32 letters) and a short symbol (10 letters)');
@@ -155,7 +176,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const pot = (await tokens.rewardKey(gameId)).address, payer = k.createNoopSigner(k.address(wallet)), quote = k.address(pad.quote);
     const tx = await ask(dbc.creator.createPool({ name, symbol, uri: '', payer: key(wallet), poolCreator: key(wallet), config: key(pad.config), baseMint: key(mint.address) }));
     const accounts = await Promise.all([wallet, pot].map(async (who) => t.getCreateAssociatedTokenIdempotentInstruction({ payer, ata: await ata(who, pad.quote), owner: k.address(who), mint: quote })));
-    const made = await o.chain.steps(network, payer.address, [room(700_000), ...steps(tx as never), ...accounts], [mint]);
+    const made = await o.chain.steps(network, payer.address, [...room(700_000, net), ...steps(tx as never), ...accounts], [mint], tipFor(700_000, net));
     const pool = m.deriveDbcPoolAddress(key(pad.quote), key(mint.address), key(pad.config)).toBase58();
     await withLock(`launch:${gameId}`, async () => {
       const old = await read(gameId);
@@ -211,7 +232,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   async function openMarket(l: Launch) {
     const { m, open, key, amm } = await on(l.network);
     const pool = m.deriveDammV2PoolAddress(m.DAMM_V2_MIGRATION_FEE_ADDRESS[m.MigrationFeeOption.Customizable]!, key(l.mint), key(l.quote));
-    const me = key((await claimerKey()).address);
+    const me = key((await claimerKey(l.network)).address);
     const [state, mine] = await ask(Promise.all([amm.fetchPoolState(pool), amm.getUserPositionByPool(pool, me)]));
     if (state.tokenAMint.toBase58() !== l.mint || state.tokenBMint.toBase58() !== l.quote) throw new HttpError(502, 'The open market pool is not the one that was expected');
     const position = mine.map((x) => ({ ...x, waiting: BigInt(open.getUnClaimLpFee(state, x.positionState).feeTokenB.toString()) })).reduce<null | { position: typeof me; positionNftAccount: typeof me; waiting: bigint }>((a, b) => (!a || b.waiting > a.waiting ? b : a), null);
@@ -220,7 +241,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   }
   /** Where a graduated token's fees land first. That market pays out everything at once, also what came in a moment ago: what was not counted stays in here for the next time. */
   async function boxOf(l: Launch, gameId: string) {
-    const base = k.address((await claimerKey()).address), seed = `fees-${gameId}`;
+    const base = k.address((await claimerKey(l.network)).address), seed = `fees-${gameId}`;
     const address = await k.createAddressWithSeed({ baseAddress: base, programAddress: t.TOKEN_PROGRAM_ADDRESS, seed });
     const held = await o.chain.held(l.network, address);
     return { address, seed, held };
@@ -229,7 +250,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** What anybody may see: the token and how it is doing. Collected fees are for the owner. */
   async function view(gameId: string, owner: boolean) {
     const all = await pads(), l = await settle(gameId);
-    const networks = o.networks.filter((n) => n.test && Object.hasOwn(all, n.id)).map(({ id, name, test, sends }) => ({ id, name, test, sends }));
+    const networks = o.networks.filter((n) => (n.test || n.launches) && Object.hasOwn(all, n.id)).sort((a, b) => Number(a.test) - Number(b.test)).map(({ id, name, test, sends }) => ({ id, name, test, sends }));
     if (!l || l.status === 'open') return { networks, launch: null };
     const launch = { network: l.network, mint: l.mint, quote: l.quote, name: l.name, symbol: l.symbol, status: l.status };
     if (l.status === 'sent') return { networks, launch };
@@ -250,11 +271,13 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const l = await launched(gameId);
     const wallet = String(raw.from), sell = raw.side === 'sell', amount = units(raw.amount, DECIMALS);
     if (!k.isAddress(wallet) || (raw.side !== 'buy' && !sell)) throw new HttpError(400, 'Buy or sell, and with which wallet?');
-    const { m, key, n } = await on(l.network);
+    const { m, key, n, net } = await on(l.network);
+    if (!sell) mustBeOn(net);
     const { dbc, p, c, state, full } = await market(l);
     const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
     if (full && !moved) throw new HttpError(409, 'This token is moving to the open market. Try again in a few minutes.');
-    const now = n(Math.floor(Date.now() / 1000));
+    // the price does not depend on the time, but a pool that opened a moment ago has not opened yet by a clock that is behind
+    const now = n(Math.max(Math.floor(Date.now() / 1000), Number(moved?.state.activationPoint ?? 0)));
     // whoever buys the last of the curve pays only for what is left of it
     const mode = sell ? m.SwapMode.ExactIn : m.SwapMode.PartialFill;
     let q;
@@ -265,7 +288,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const min = raw.atLeast === undefined ? BigInt(q.minimumAmountOut.toString()) : units(raw.atLeast, DECIMALS);
     if (min <= 0n) throw new HttpError(400, 'That is too little to trade');
     const tx = await ask(moved ? moved.amm.swap2({ ...moved.accounts, payer: key(wallet), inputTokenMint: key(sell ? l.mint : l.quote), outputTokenMint: key(sell ? l.quote : l.mint), referralTokenAccount: null, swapMode: moved.open.SwapMode.ExactIn, amountIn: n(amount), minimumAmountOut: n(min) } as never) as unknown as Promise<object> : dbc.pool.swap2({ owner: key(wallet), payer: key(wallet), pool: key(l.pool), swapBaseForQuote: sell, referralTokenAccount: null, swapMode: mode, amountIn: n(amount), minimumAmountOut: n(min) } as never));
-    const made = await o.chain.steps(l.network, k.address(wallet), [room(300_000), ...steps(tx as never)]);
+    const made = await o.chain.steps(l.network, k.address(wallet), [...room(300_000, net), ...steps(tx as never)], [], tipFor(300_000, net));
     return {
       prepared: { ...made, opensAccount: true, token: { mint: l.mint, symbol: l.symbol, decimals: DECIMALS } },
       pays: shown(BigInt(q.includedFeeInputAmount.toString()), DECIMALS), out: shown(BigInt(q.outputAmount.toString()), DECIMALS), atLeast: shown(min, DECIMALS),
@@ -288,7 +311,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const l = await launched(gameId);
     const { dbc, state } = await market(l);
     const { key, n } = await on(l.network);
-    const claimer = await claimerKey(), me = key(claimer.address), mine = await ata(claimer.address, l.quote);
+    const claimer = await claimerKey(l.network), me = key(claimer.address), mine = await ata(claimer.address, l.quote);
     const left = BigInt(state.partnerQuoteFee.toString()), moved = Number(state.isMigrated) === 1;
     let got = 0n;
     // what the curve still owes. After the move nothing is added to it, so then even a cent is worth fetching
@@ -325,8 +348,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     // these accounts were opened at launch. They are not opened again here, or closing one would be a way to drain the site
     const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
     const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(source === mine ? [] : [pay(claimer.address, s.inference + s.platform)])]);
-    const made = await o.chain.steps(l.network, claimer.address, [room(400_000), ...claim, ...parts], [claimer]);
-    o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, ...s });
+    const made = await o.chain.steps(l.network, claimer.address, [...room(400_000, netOf(l.network)), ...claim, ...parts], [claimer]);
+    o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, real: !netOf(l.network).test, ...s });
     await o.chain.send(l.network, made.tx).catch((err: Error) => console.error('fees:', err.message));
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 500));
@@ -348,6 +371,6 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** What counts as the dollar on a network, if anything does. */
   const dollar = async (id: string): Promise<string | null> => (await pads())[id]?.quote ?? USDC[id] ?? null;
 
-  return { dollar, claimer: async () => (await claimerKey()).address as string, setUp, prepare, send, view, trade, collect, collectAll };
+  return { dollar, claimer: async (id = '') => (await claimerKey(id)).address as string, setUp, prepare, send, view, trade, collect, collectAll };
 }
 export type Launcher = ReturnType<typeof createLauncher>;

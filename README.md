@@ -68,7 +68,7 @@ colossus boss fight), `server/`, `genie/`, `web/`. `CONTRACT.md` describes how t
 
 ## What is not included
 
-- **No coin or token of its own, and no real-money sending** unless `SOLANA_MAINNET_SENDS=1`. See Wallets.
+- **No coin or token of its own, and no real-money sending** unless `SOLANA_MAINNET_SENDS=1` (what games ask for) or `SOLANA_MAINNET_LAUNCHES=1` (games' own tokens). See Wallets.
 - No pump.fun or livestream integration.
 - No uploaded art, models or audio: games are built from code and synth sounds.
 - No moderation of wishes or game content beyond the model's instructions.
@@ -180,7 +180,10 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
   collects the other 2% and, in the same transaction, pays 0.25% to the creator's wallet and 0.5% to the game's reward pot;
   1% for the genie and 0.25% for the platform stay with that key, and the ledger says how much of it is whose. A collection is
   written down before it is sent, so a crash is looked up and never repeated. Run `scripts/launch-setup.ts <network>` once for
-  each network first. Test networks only, in the code and without a switch, until an independent review.
+  each network first. On the real network only with `SOLANA_MAINNET_LAUNCHES=1` and
+  `FEE_KEY_FILE`, the key file of the wallet that collects every fee there; that wallet is written into the terms for good. Switching launches off again stops new ones and buying;
+  holders can still sell and fees are still collected, as long as `FEE_KEY_FILE` stays. This has had
+  no independent review.
   A token starts at a value of $3,000 and moves to Meteora's open market at $25,000. Its liquidity stays locked there under the
   site's key, so trading, the 2.5% and its shares go on as before. Not done yet: paying anything out of the reward pot.
 - **Paying with USDC** (`server/funding.ts`): the other way to pay for a game's genie, no token needed. The owner signs one
