@@ -1,0 +1,27 @@
+{
+  "name": "genie-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The genie as a chat character on Discord, Telegram and X, built on plugin-genie.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "start": "node --env-file=.env src/main.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@elizaos/core": "2.0.5",
+    "@elizaos/plugin-anthropic": "2.0.5",
+    "@elizaos/plugin-assistant": "2.0.5",
+    "@elizaos/plugin-discord": "2.0.5",
+    "@elizaos/plugin-sql": "2.0.5",
+    "@elizaos/plugin-telegram": "2.0.5",
+    "@elizaos/plugin-x": "2.0.5",
+    "plugin-genie": "file:../plugin-genie"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}
