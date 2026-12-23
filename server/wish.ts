@@ -14,7 +14,7 @@ export type GenieEvent =
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   grantWish(o: {
-    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[];
+    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
 };
@@ -88,6 +88,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
           abort.signal.throwIfAborted();
           const work = module.grantWish({
             gameId: game.id,
+            owner: user.id,
             code: await readCode(game.id, 'draft'),
             wish: text,
             history: await wishHistory(game.id),

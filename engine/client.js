@@ -1,6 +1,7 @@
 // Browser half of the engine: renderer, keyboard/mouse/touch, HUD, sound and the
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
+import { withAddons } from './addons.js';
 import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
@@ -136,6 +137,7 @@ export async function boot({ appOrigin, gameUrl }) {
     const mod = await import(gameUrl);
     game = mod.default;
     if (!game || typeof game !== 'object') throw new Error('game.js must `export default { title, setup(world), update(world, dt) }`');
+    game = withAddons(game, mod, report);
     if (game.physics) {
       const [{ default: RAPIER }, { createPhysics }] = await Promise.all([import('/vendor/rapier/rapier.mjs'), import('./physics.js')]);
       await RAPIER.init();

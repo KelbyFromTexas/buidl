@@ -14,6 +14,8 @@ export type WishInput = {
   history: { wish: string; summary: string }[];
   /** Lasting facts noted on earlier wishes. */
   memory?: string[];
+  /** Who is wishing: their add-on library is theirs alone. */
+  owner?: string;
   onEvent: (e: GenieEvent) => void;
   signal?: AbortSignal;
 };

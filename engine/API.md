@@ -362,6 +362,10 @@ on the host or only after a local input).
 - No `document`, `window`, `fetch`, images or fonts. WebRTC is removed, and parsing HTML or SVG from a string
   (`innerHTML`, `DOMParser`, `SVGLoader.parse`) is blocked: build shapes with `THREE.Shape` and geometry.
 
+## Add-ons
+A block between \`//#addon name: Title\` and \`//#end name\` that exports \`addon_name\` with
+\`{ options, setup(world, options), update(world, dt, options) }\` runs beside the game. It must use only THREE and world.
+
 ## Testing without a browser (engine developers)
 `createWorld({ THREE, headless: true })` from `engine/runtime.js`, then `await game.setup(world)` and
 `step(world, game, dt)`. Drive it with `world.input.keyDown('KeyW')`, `keyUp`, `mouseDown`, `mouseUp`.

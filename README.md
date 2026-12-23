@@ -113,3 +113,8 @@ history. The developer numbers are at `/dev` (local CLI mode, or `GENIE_METRICS=
 `GENIE_DAILY_BUDGET_USD` stops new building for the day once the estimate (API list price) reaches it;
 settings and reused wishes keep working. If the main model is unreachable, the wish is retried once on
 `GENIE_FALLBACK_MODEL` (Sonnet).
+
+## Add-ons
+A self-contained feature the genie builds (a race, a boss) is written as a marked block. Once it passes the
+play-test on its own it joins your private library (`data/addons/`). "add a ring race" then installs it in any of
+your games with no code written, and "remove the ring race" takes it out.

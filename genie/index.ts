@@ -3,6 +3,7 @@ import { runApiWish } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { dailyBudget, FALLBACK_MODEL, isDown } from './cost.ts';
+import { learn, library } from './library.ts';
 import { meter, spentToday } from './metrics.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
@@ -67,11 +68,15 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
         return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
       }
       : (system, text, sig) => askCli(system, text, sig, { model: SMALL_MODEL(), usage: (u) => run.use(u, SMALL_MODEL()) });
-    const plan = await run.time('classify', () => planWish(o.wish, o.code, classify, signal));
+    const plan = await run.time('classify', async () => planWish(o.wish, o.code, classify, signal, o.owner ? await library(o.owner) : []));
     run.m.route = plan.route;
     if (plan.route === 'instant') {
       ok = true;
       return { code: writeTweaks(o.code, plan.tweaks), summary: plan.summary!, tweaks: plan.tweaks };
+    }
+    if (plan.route === 'addon') {
+      ok = true;
+      return { code: plan.code!, summary: plan.summary! };
     }
     if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget. Settings still work; new building opens again tomorrow.');
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
@@ -104,6 +109,8 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     const tweaks = readTweaks(o.code);
     if (Object.keys(tweaks).length && !Object.keys(readTweaks(result.code)).length) result.code = writeTweaks(result.code, tweaks);
     ok = true;
+    // kept for next time, after the player already has their game
+    if (o.owner) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
     if (key) await remember(key, o.gameId, result).catch(() => {});
     return result;
   } catch (err) {
