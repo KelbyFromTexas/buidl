@@ -1,24 +1,26 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { launchChrome } from '../genie/browser.ts';
 import { startServers } from '../server/app.ts';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
-import type { Browser } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 
-test('creator flows on actual web entrypoint: shared dashboard, scoped palette, deep links, and offline project creation', {timeout:90_000},async t=>{
+test('creator flows on actual web entrypoint: shared dashboard, scoped palette, deep links, and offline project creation', {timeout:180_000},async t=>{
   const root=path.resolve(import.meta.dirname,'..');
   if(!existsSync(path.join(root,'web','dist','index.html'))){t.skip('web app not built (npm run build)');return;}
   let browser:Browser;
-  try{browser=await launchChrome({args:['--enable-unsafe-swiftshader','--mute-audio']});}catch{t.skip('Chrome-compatible browser unavailable');return;}
+  try{browser=await launchChrome({args:['--enable-unsafe-swiftshader','--mute-audio']});}catch(e){if(process.env.GENIE_CHROME_PATH)throw e;t.skip('Chrome-compatible browser unavailable');return;}
   let dir:string|undefined, server:Awaited<ReturnType<typeof startServers>>|undefined;
   const old=process.env.DATA_DIR, templates=process.env.TEMPLATES_DIR;
   t.after(async()=>{try{await browser.close();}finally{try{await server?.close();}finally{if(old===undefined)delete process.env.DATA_DIR;else process.env.DATA_DIR=old;if(templates===undefined)delete process.env.TEMPLATES_DIR;else process.env.TEMPLATES_DIR=templates;if(dir)await rm(dir,{recursive:true,force:true});}}});
   dir=await mkdtemp(path.join(tmpdir(),'creator-ui-'));process.env.DATA_DIR=dir;delete process.env.TEMPLATES_DIR;
-  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',loadGenie:async()=>({genieMode:()=> 'off',async grantWish(){throw Error('live provider must never be called');}})});
+  let mode:'off'|'api'='off',calls=0,finishBuild:()=>void=()=>{};
+  t.after(()=>finishBuild());
+  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',live:null,wishers:[],testCredits:true,gamesRepo:null,proxySecret:'',trustProxy:false,chain:{networks:[],sponsor:false},maker:{meshyKey:'',tripoKey:'',elevenKey:'',blender:null},loadGenie:async()=>({genieMode:()=>mode,async grantWish(o){assert.equal(mode,'api');calls++;o.onEvent({type:'status',text:'Fixture building…'});await new Promise<void>(resolve=>{finishBuild=resolve;});return {code:o.code+'\n// test-only generated version',summary:'Fixture build complete'};}})});
   async function call(route:string, method='GET',body?:unknown,token?:string){const res=await fetch(s.appOrigin+'/api/'+route,{method,headers:{...(body===undefined?{}:{'content-type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});const json=await res.json();assert.ok(res.ok,JSON.stringify(json));return json;}
   const owner=await call('guest','POST',{name:'Creator Owner'}), friend=await call('guest','POST',{name:'Creator Friend'});
   const own=await call('games','POST',{title:'Owned fixture',template:'blank'},owner.token);
@@ -35,7 +37,11 @@ test('creator flows on actual web entrypoint: shared dashboard, scoped palette, 
   const context=await browser.newContext({viewport:{width:1200,height:820}});await context.addInitScript(NO_POINTER_LOCK);
   await context.addInitScript(({origin,session})=>{if(location.origin===origin) localStorage.setItem('genie.session',JSON.stringify(session));},{origin:s.appOrigin,session:{mode:'guest',token:owner.token,user:owner.user}});
   await context.route('**/*',route=>['127.0.0.1','localhost'].includes(new URL(route.request().url()).hostname)?route.continue():route.abort());
-  const page=await context.newPage();const wishes:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&/\/wish$/.test(new URL(r.url()).pathname))wishes.push(r.url());});
+  const artifacts=process.env.BUIDL_FIRST_RUN_ARTIFACT_DIR;
+  if(artifacts)await mkdir(artifacts,{recursive:true});
+  const shot=async(p:Page,name:string)=>{if(artifacts)await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true});};
+  const errors:string[]=[];
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));const wishes:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&/\/wish$/.test(new URL(r.url()).pathname))wishes.push(r.url());});
   await page.goto(s.appOrigin+'/games');await page.getByRole('heading',{name:'Projects',exact:true}).waitFor();
   await page.getByRole('heading',{name:'Owned fixture',exact:true}).waitFor();await page.getByRole('heading',{name:'Shared fixture',exact:true}).waitFor();
   await page.getByLabel('Project access').selectOption('shared');await page.getByRole('heading',{name:'Owned fixture',exact:true}).waitFor({state:'hidden'});
@@ -45,9 +51,83 @@ test('creator flows on actual web entrypoint: shared dashboard, scoped palette, 
   await page.getByLabel('Genre').selectOption('racing');await page.getByLabel('Game mode').selectOption('coop');await page.getByLabel('Presentation style').selectOption('3d');await page.waitForURL(/genre=racing/);await page.locator('#worlds').getByRole('link',{name:/Owned fixture/}).waitFor();assert.equal(await page.locator('#worlds').getByRole('link',{name:/Hidden fixture/}).count(),0);
   const selected=await call('games?genre=racing&mode=coop&style=3d');assert.deepEqual(selected.map((g:{id:string})=>g.id),[own.id]);
   await page.goto(s.appOrigin+'/create');await page.getByText('AI generation is unavailable. Choose a playable starter or blank world to create without AI.').waitFor();
+  assert.equal(await page.getByRole('radio',{name:/Playable starter/}).isChecked(),true);
+  await page.getByRole('button',{name:'Create world',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Create world',exact:true}).isEnabled(),true);
+  await shot(page,'desktop-create');
+  await page.getByRole('button',{name:'Save an idea for later'}).click();
   await page.getByLabel('Describe your game').fill('Keep this unsent idea');await page.reload();assert.equal(await page.getByLabel('Describe your game').inputValue(),'Keep this unsent idea');
   await page.getByRole('radio',{name:/Blank world/}).check();await page.getByLabel('Game name').fill('Offline launch fixture');await page.getByRole('button',{name:'Create world',exact:true}).click();await page.waitForURL(/\/g\/[a-z0-9]{10}$/);await page.getByText('Offline launch fixture',{exact:true}).first().waitFor();assert.deepEqual(wishes,[]);
+  assert.equal(await page.getByLabel('Your wish').inputValue(),'Keep this unsent idea');
   const guide=page.getByRole('region',{name:'Studio quick start'});await guide.getByRole('button',{name:'Show guide'}).click();await guide.getByText('1. Open the playable preview',{exact:false}).waitFor();await guide.getByRole('button',{name:'Hide guide'}).click();
   await page.goto(s.appOrigin+'/games');await page.getByRole('link',{name:'Resume project'}).waitFor();assert.match(await page.locator('.project-continue').innerText(),/Offline launch fixture/);
   await page.goto(s.appOrigin+'/create');assert.equal(await page.getByLabel('Describe your game').inputValue(),'Keep this unsent idea');
+  // Phone, new visitor: reach a playable starter without entering an AI prompt.
+  const phone = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  await phone.addInitScript(NO_POINTER_LOCK);
+  await phone.route('**/*',route=>['127.0.0.1','localhost'].includes(new URL(route.request().url()).hostname)?route.continue():route.abort());
+  const mobile = await phone.newPage();mobile.on('pageerror',e=>errors.push(e.message));
+  const mobileWishes:string[]=[];mobile.on('request',r=>{if(r.method()==='POST'&&/\/wish$/.test(new URL(r.url()).pathname))mobileWishes.push(r.url());});
+  await mobile.goto(s.appOrigin);await mobile.getByRole('link',{name:/Start from a playable template/}).click();
+  await mobile.locator('.sitewide-launch-submit button:not([disabled])').waitFor();
+  assert.equal(await mobile.getByRole('radio',{name:/Playable starter/}).isChecked(),true);
+  assert.equal(await mobile.getByRole('button',{name:'Create world',exact:true}).isEnabled(),true);
+  assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),'phone should not overflow');
+  const quickStart=mobile.getByRole('button',{name:'Create & play now'});
+  const quickBox=await quickStart.boundingBox();assert.ok(quickBox&&quickBox.y+quickBox.height<=844,'playable starter CTA should be in the first phone viewport');
+  await shot(mobile,'phone-create');
+  await mobile.getByLabel('Game name').fill('Mobile first project');
+  await mobile.getByRole('button',{name:'Save an idea for later'}).click();
+  await mobile.getByLabel('Describe your game').fill('Mobile unsent idea');
+  await quickStart.click();
+  await mobile.getByLabel('Your name').waitFor();await mobile.keyboard.press('Escape');
+  assert.equal(await mobile.getByLabel('Game name').inputValue(),'Mobile first project');
+  assert.equal(await mobile.getByLabel('Describe your game').inputValue(),'Mobile unsent idea');
+  await mobile.getByRole('button',{name:'Create world',exact:true}).click();
+  await mobile.getByLabel('Your name').fill('Mobile creator');
+  await mobile.getByRole('button',{name:'Play as guest'}).click();
+  await mobile.waitForURL(/\/g\/[a-z0-9]{10}$/);
+  await mobile.getByText('Mobile first project',{exact:true}).first().waitFor();
+  assert.equal(await mobile.getByLabel('Your wish').inputValue(),'Mobile unsent idea');
+  await mobile.locator('.studio-preview-status.is-ready').waitFor({timeout:45000});
+  await shot(mobile,'phone-first-play');
+  assert.deepEqual(mobileWishes,[]);
+  assert.equal(calls,0);
+  const mobileGame=mobile.url().split('/').pop()!;
+  const mobileToken=await mobile.evaluate(()=>JSON.parse(localStorage.getItem('genie.session')??'{}').token);
+  const privateGame=await call('games/'+mobileGame,'GET',undefined,mobileToken);
+  assert.equal(privateGame.live,null);assert.equal(privateGame.draft,1);
+  await phone.close();
+
+  // Explicit AI submission uses the tracked run journal; reloading does not kill the first build.
+  // The server uses a local fake provider, not the actual configured account.
+  mode='api';
+  await page.goto(s.appOrigin+'/create?mode=prompt');
+  await page.getByLabel('Describe your game').waitFor();
+  await page.getByLabel('Describe your game').fill('');
+  await page.getByRole('button',{name:/Co-op colossus/}).click();
+  assert.match(await page.getByLabel('Describe your game').inputValue(),/weak point/);
+  assert.equal(await page.getByLabel('Starting world',{exact:true}).inputValue(),'colossus');
+  assert.deepEqual(wishes,[]);
+  await page.getByLabel('Game name').fill('Generated fixture');
+  const wishRequest = page.waitForRequest(r=>r.method()==='POST'&&/\/wish$/.test(new URL(r.url()).pathname));
+  await page.getByRole('button',{name:'Generate game',exact:true}).click();
+  const request = await wishRequest;
+  const body=request.postDataJSON();
+  assert.equal(body.base,1);assert.equal(body.review,false);assert.match(body.runId,/^[0-9a-f-]{36}$/i);
+  await page.waitForURL(/\/g\/[a-z0-9]{10}$/);
+  const generated=page.url().split('/').pop()!;
+  for(let n=0;n<200&&calls===0;n++)await new Promise(r=>setTimeout(r,20));
+  assert.equal(calls,1);
+  await page.reload();
+  finishBuild();
+  let receipt:any;
+  for(let n=0;n<200;n++){const rs=await call('games/'+generated+'/runs','GET',undefined,owner.token);receipt=rs.find((r:any)=>r.id===body.runId);if(receipt?.status==='done')break;await new Promise(r=>setTimeout(r,25));}
+  assert.equal(receipt?.status,'done');assert.equal(receipt?.version,2);
+  assert.equal((await call('games/'+generated,'GET',undefined,owner.token)).live,null);
+  assert.equal(calls,1);assert.equal(wishes.length,1);
+  await page.locator('.studio-preview-status.is-ready').waitFor({timeout:45000});
+  await page.getByText('Draft v2',{exact:true}).waitFor();
+  await shot(page,'desktop-generated');
+  assert.deepEqual(errors,[]);
 });

@@ -45,7 +45,8 @@ test('real API pins tested source, checks passing receipt and owner, rejects sta
         });
       }
       if(spec?.seed===999)throw Error('Browser unavailable');
-      return {ok:spec?.seed!==666,errors:spec?.seed===666?['script error']:[],stats:{seconds:1,fps:60,calls:4,triangles:20}};
+      return {ok:spec?.seed!==666,errors:spec?.seed===666?['script error']:[],stats:{seconds:1,fps:60,calls:4,triangles:20},
+        ...(spec?.mode==='duo'?{}:{gameplay:{contract:spec?.mode==='solo',samples:3,checks:[{name:'Score',status:'passed' as const,detail:'Observed score change.'}]}})};
     },
   };
   const s=await startServers({host:'127.0.0.1',port:0,gamePort:0,loadGenie:async()=>fake,writesPerMinute:5000,guestsPerMinute:5000});
@@ -67,6 +68,8 @@ test('real API pins tested source, checks passing receipt and owner, rejects sta
   const pass=(await call(p+'/quality-test',own,{version:1,mode:'solo',seed:17})).body;
   assert.deepEqual(observed,{code:one.code,mode:'solo',seed:17});
   assert.equal(pass.status,'passed');assert.equal(pass.digest,one.digest);
+  assert.equal(pass.gameplay.contract,true);assert.equal(pass.gameplay.samples,3);assert.equal(pass.gameplay.checks[0].name,'Score');
+  assert.equal((await call(p+'/quality',own)).body.receipts[0].gameplayContract,true);
   assert.equal((await call(p+'/publish',outsider,{version:1,verifiedDigest:one.digest})).status,404);
   const newer=await call(p+'/code',own,{code:one.code+'\n// newer',base:1},'PUT'); assert.equal(newer.body.version,2);
   assert.equal((await call(p+'/publish',own,{version:1,verifiedDigest:one.digest})).status,409);
@@ -74,6 +77,7 @@ test('real API pins tested source, checks passing receipt and owner, rejects sta
   assert.equal(historical.digest,one.digest);assert.equal(observed!.code,one.code);
   const v2=(await call(p+'/quality-version?version=2',own)).body;
   const failed=(await call(p+'/quality-test',own,{version:2,mode:'mobile',seed:666})).body;assert.equal(failed.status,'failed');
+  assert.equal(failed.gameplay.contract,false);
   const skipped=(await call(p+'/quality-test',own,{version:2,mode:'solo',seed:999})).body;assert.equal(skipped.status,'skipped');
   assert.equal((await call(p+'/publish',own,{version:2,verifiedDigest:v2.digest})).status,409);
   const c=new AbortController();

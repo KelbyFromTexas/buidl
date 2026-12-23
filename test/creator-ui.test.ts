@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { discoverFrom, discoverPath, defaultView, filterProjects, markOpened, projectStatus, publicWorlds, readLaunch, readOnboarding, readRecent, readView, uniqueProjects, writeLaunch, writeOnboarding, writeView, clearLaunch } from '../web/src/creator-state.ts';
+import { discoverFrom, discoverPath, defaultView, filterProjects, markOpened, projectStatus, publicWorlds, readLaunch, launchEntry, launchIdeas, launchRunId, readOnboarding, readRecent, readView, uniqueProjects, writeLaunch, writeOnboarding, writeView, clearLaunch } from '../web/src/creator-state.ts';
 import type { Game } from '../web/src/api.ts';
 import { validateDiscovery, matchesDiscovery, noDiscoveryFilters, readDiscovery } from '../sdk/discovery.ts';
 
@@ -45,4 +45,27 @@ test('owner-authored discovery metadata is strict, optional and never inferred',
   assert.equal(matchesDiscovery(authored,filters),true);assert.equal(matchesDiscovery(legacy,filters),false);assert.equal(matchesDiscovery({...authored,unlisted:true},filters),false);
   assert.equal(matchesDiscovery(legacy,{...noDiscoveryFilters,mode:'unknown'}),true);assert.deepEqual(readDiscovery({genre:'invalid'}),{});
   const parsed=discoverFrom('?genre=rpg&mode=coop&style=3d');assert.deepEqual(discoverFrom(discoverPath(parsed).split('?')[1]!),parsed);
+});
+
+test('first-run entry defaults to an actionable no-AI starter and explicit entry links preserve private drafts',()=>{
+  const store=memory();
+  assert.deepEqual(launchEntry('one','',true,store),{mode:'template',template:'field',title:'',text:''});
+  assert.deepEqual(launchEntry('one','',false,store),{mode:'prompt',template:'blank',title:'',text:''});
+  writeLaunch('one',{mode:'manual',template:'blank',title:'Mine',text:'My unsent idea'},store);
+  assert.equal(launchEntry('one','',false,store).mode,'manual');
+  assert.deepEqual(launchEntry('one','?template=colossus',true,store),{mode:'template',template:'colossus',title:'Mine',text:'My unsent idea'});
+  assert.equal(launchEntry('one','?mode=prompt',true,store).mode,'prompt');
+  assert.equal(launchEntry('one','?mode=unknown&template=../secrets',true,store).template,'blank');
+  assert.equal(launchEntry('two','',true,store).text,'');
+  assert.equal(launchEntry('two','?mode=template',false,store).template,'field');
+  writeLaunch('two',{mode:'prompt',template:'blank',title:'Test',text:'Still my idea'},store);
+  assert.equal(launchEntry('two','',true,store).mode,'template');
+  assert.equal(launchEntry('two','',true,store).text,'Still my idea');
+  assert.ok(launchIdeas.every(i=>i.title.length>0&&i.text.length>40&&i.text.length<2000));
+});
+
+test('initial AI generation always makes a tracked UUID, even on hosts without randomUUID',()=>{
+  assert.match(launchRunId(),/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  const fake={getRandomValues(bytes:Uint8Array){bytes.fill(0xff);return bytes;}} as unknown as Crypto;
+  assert.equal(launchRunId(fake),'ffffffff-ffff-4fff-bfff-ffffffffffff');
 });
