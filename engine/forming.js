@@ -93,13 +93,38 @@ function clusters(world, added) {
   return out;
 }
 
+/** Loose pieces that touch are one building: a castle rises as a whole, not brick by brick in any order. */
+function buildings(THREE, roots) {
+  const list = roots.map((root) => ({ roots: [root], box: new THREE.Box3().setFromObject(root) }));
+  const loose = list.filter((b) => !b.box.isEmpty() && Math.max(b.box.max.x - b.box.min.x, b.box.max.z - b.box.min.z) < 40)
+    .sort((a, b) => a.box.min.x - b.box.min.x);
+  const group = new Map(loose.map((b) => [b, b]));
+  const top = (b) => { while (group.get(b) !== b) b = group.get(b); return b; };
+  const near = new THREE.Box3();
+  loose.forEach((a, i) => {
+    near.copy(a.box).expandByScalar(0.4);
+    for (let j = i + 1; j < loose.length && loose[j].box.min.x <= near.max.x; j++) {
+      if (near.intersectsBox(loose[j].box)) group.set(top(loose[j]), top(a));
+    }
+  });
+  const out = new Set(list);
+  for (const b of loose) {
+    const t = top(b);
+    if (t === b) continue;
+    t.roots.push(...b.roots);
+    out.delete(b);
+  }
+  for (const b of out) if (b.roots.length > 1) for (const o of b.roots) b.box.union(near.setFromObject(o));
+  return [...out];
+}
+
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export function createForming({ THREE, world, renderer }) {
   let jobs = [], blocks = null, clock = 0, clippingBefore = false;
   const glow = new THREE.Color(0xffd977);
-  const box = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
+  const box = new THREE.Box3(), part = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
   const point = new THREE.Vector3(), dummy = new THREE.Object3D(), color = new THREE.Color(), tint = new THREE.Color();
   const corners = [0, 1, 2].map(() => new THREE.Vector3()), side = new THREE.Vector3();
 
@@ -124,9 +149,8 @@ export function createForming({ THREE, world, renderer }) {
   }
 
   function start(job) {
-    const root = job.root;
-    root.updateWorldMatrix(true, true);
-    box.setFromObject(root);
+    box.makeEmpty();
+    for (const root of job.roots) { root.updateWorldMatrix(true, true); box.union(part.setFromObject(root)); }
     if (box.isEmpty()) return false;
     box.getSize(size);
     box.getCenter(mid);
@@ -136,13 +160,13 @@ export function createForming({ THREE, world, renderer }) {
     job.flat = size.y < 0.25;
     job.plane = new THREE.Plane(job.flat ? new THREE.Vector3(-1, 0, 0) : new THREE.Vector3(0, -1, 0), 0);
     job.axis = job.flat ? 'x' : 'y';
-    root.getWorldPosition(point);
+    job.roots[0].getWorldPosition(point);
     job.from = box.min[job.axis] - point[job.axis] - 0.05;
     job.length = size[job.axis] + 0.3;
-    job.time = clamp(1.1 + (job.flat ? wide * 0.08 : size.y * 0.28), 1.3, 4);
+    job.time = clamp(1.2 + (job.flat ? wide * 0.08 : size.y * 0.4), 1.5, 7);
     job.materials = new Map();
     job.meshes = [];
-    root.traverseVisible((o) => { // kit houses hold an unseen box for collisions
+    for (const root of job.roots) root.traverseVisible((o) => { // kit houses hold an unseen box for collisions
       const was = o.material;
       if (!o.isMesh || !was || [was].flat().every((m) => !m.visible || !m.colorWrite || (m.transparent && !m.opacity))) return;
       const swap = (m) => {
@@ -162,7 +186,7 @@ export function createForming({ THREE, world, renderer }) {
   function addBlocks(job, wide) {
     const solid = job.meshes.filter(({ was }) => (Array.isArray(was) ? was[0] : was).side !== THREE.BackSide); // not the outlines
     if (!solid.length || !blocks) return;
-    const n = Math.min(MAX_BLOCKS - blocks.list.length, Math.round(clamp(wide * 10 + size.y * 14, 24, 150)));
+    const n = Math.min(MAX_BLOCKS - blocks.list.length, Math.round(clamp(wide * 10 + size.y * 14, 24, 300)));
     const big = clamp(Math.cbrt(Math.max(0.01, size.x * size.y * size.z)) * 0.07, 0.07, 0.4);
     const reach = Math.min(wide, 30) * 0.6 + 2;
     const instance = new THREE.Matrix4();
@@ -197,10 +221,10 @@ export function createForming({ THREE, world, renderer }) {
       if (spot.m.vertexColors && spot.tints) color.multiply(tint.fromBufferAttribute(spot.tints, spot.v));
       blocks.mesh.setColorAt(blocks.list.length, color);
       const a = Math.random() * Math.PI * 2, d = reach * (0.7 + Math.random() * 0.6);
-      const part = clamp((point[job.axis] - box.min[job.axis]) / job.length, 0, 1);
+      const height = clamp((point[job.axis] - box.min[job.axis]) / job.length, 0, 1);
       blocks.list.push({
         to: point.clone(), from: new THREE.Vector3(point.x + Math.cos(a) * d, box.min.y + 0.2, point.z + Math.sin(a) * d),
-        land: clock + settle(part) * job.time, fly: 0.7 + Math.random() * 0.5, size: big * (0.6 + Math.random() * 0.8),
+        land: clock + settle(height) * job.time, fly: 0.7 + Math.random() * 0.5, size: big * (0.6 + Math.random() * 0.8),
         lift: 1 + Math.random() * 2.5, spin: Math.random() * 8 - 4,
       });
     }
@@ -213,6 +237,7 @@ export function createForming({ THREE, world, renderer }) {
     return b;
   };
 
+  const show = (job, on) => { for (const o of job.roots) o.visible = on; };
   function release(job) {
     for (const { o, was, mine } of job.meshes ?? []) if (o.material === mine) o.material = was; // unless the game changed it
     for (const m of job.materials?.values() ?? []) m.dispose();
@@ -220,7 +245,7 @@ export function createForming({ THREE, world, renderer }) {
     job.materials = null;
   }
   function finish() {
-    for (const job of jobs) { release(job); if (job.hidden) job.root.visible = true; }
+    for (const job of jobs) { release(job); if (job.hidden) show(job, true); }
     jobs = [];
     if (!blocks) return;
     world.scene.remove(blocks.mesh);
@@ -235,17 +260,17 @@ export function createForming({ THREE, world, renderer }) {
   function pose(job) {
     const t = clock - job.at;
     if (t < 0) return true;
-    if (job.hidden) { job.hidden = false; job.root.visible = true; }
+    if (job.hidden) { job.hidden = false; show(job, true); }
     if (!job.meshes) {
       let any = false;
-      job.root.traverse((o) => { any ||= !!o.isMesh; });
+      for (const root of job.roots) root.traverse((o) => { any ||= !!o.isMesh; });
       if (!any) return t < WAIT_FOR_MODEL; // its file is still on the way
       job.at = clock;
       if (!start(job)) return false;
     }
     const k = (clock - job.at) / job.time;
-    if (k >= 1 || !job.root.parent) { release(job); return false; }
-    job.root.getWorldPosition(point); // new things may walk or fly while they are built
+    if (k >= 1 || !job.roots.some((o) => o.parent)) { release(job); return false; }
+    job.roots[0].getWorldPosition(point); // new things may walk or fly while they are built
     job.plane.constant = point[job.axis] + job.from + ease(k) * job.length;
     return true;
   }
@@ -258,7 +283,6 @@ export function createForming({ THREE, world, renderer }) {
       finish();
       if (!added.length) return 0;
       const me = world.me.pos;
-      const far = (o) => { box.setFromObject(o); return box.isEmpty() ? o.getWorldPosition(mid).distanceTo(me) : box.distanceToPoint(me); };
       // Land, sea and paths across the map are simply there: nobody may stand on nothing.
       const small = added.filter((o) => {
         if (isModel(o)) return true;
@@ -266,7 +290,8 @@ export function createForming({ THREE, world, renderer }) {
         const wide = Math.max(size.x, size.z);
         return wide < 600 && !(size.y < 0.6 && wide > 40) && !(wide > 80 && !o.isInstancedMesh);
       });
-      const list = clusters(world, small).filter((o) => o.visible).map((root) => ({ root, d: far(root) }))
+      const list = buildings(THREE, clusters(world, small).filter((o) => o.visible))
+        .map(({ roots, box: b }) => ({ roots, d: b.isEmpty() ? roots[0].getWorldPosition(mid).distanceTo(me) : b.distanceToPoint(me) }))
         .sort((a, b) => a.d - b.d).slice(0, MAX_CLUSTERS);
       if (!list.length) return 0;
       clock = 0;
@@ -282,10 +307,8 @@ export function createForming({ THREE, world, renderer }) {
       world.scene.add(mesh);
       blocks = { mesh, list: [] };
       const gap = Math.min(0.35, 2.5 / list.length);
-      jobs = list.map(({ root }, i) => {
-        root.visible = false;
-        return { root, at: 0.15 + i * gap, hidden: true };
-      });
+      jobs = list.map(({ roots }, i) => ({ roots, at: i * gap, hidden: true }));
+      for (const job of jobs) show(job, false);
       this.update(0);
       return jobs.length;
     },

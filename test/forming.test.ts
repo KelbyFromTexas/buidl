@@ -59,7 +59,7 @@ test('a new thing rises from the ground, gets its own material back and leaves n
   assert.equal(house.visible, false, 'never a flash of the finished thing');
   assert.equal(old.material, shared);
   const heights: number[] = [];
-  for (let i = 0; i < 400 && forming.busy; i++) {
+  for (let i = 0; i < 600 && forming.busy; i++) {
     forming.update(1 / 60);
     const plane = (wall.material as THREE.Material).clippingPlanes?.[0];
     if (plane) heights.push(plane.constant);
@@ -108,4 +108,24 @@ test('the blocks have the colours of what is seen, not of hidden helpers', () =>
   // the rest is its stone foot, door and windows; its smoke may lend a speck of white
   assert.ok(blocks.count > 20 && red > blocks.count * 0.4 && white < blocks.count * 0.05, `${red} red, ${white} white of ${blocks.count}`);
   forming.finish();
+});
+
+test('loose pieces that touch rise as one building, others on their own', () => {
+  const w = make();
+  const look = lookOf(w);
+  const bricks: THREE.Mesh[] = [];
+  for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshToonMaterial());
+    m.position.set(10 + x, y + 0.5, 0);
+    bricks.push(w.add(m));
+  }
+  const alone = w.add(box(-10));
+  const forming = createForming({ THREE, world: w, renderer: fakeRenderer() });
+  assert.equal(forming.begin(addedSince(w, look)), 2);
+  assert.ok([...bricks, alone].every((m) => !m.visible));
+  for (let i = 0; i < 90; i++) forming.update(1 / 60);
+  const planes = new Set(bricks.map((m) => (m.material as THREE.Material).clippingPlanes?.[0]));
+  assert.equal(planes.size, 1, 'one edge for the whole wall');
+  for (let i = 0; i < 600 && forming.busy; i++) forming.update(1 / 60);
+  assert.ok(!forming.busy && bricks.every((m) => m.visible && !(m.material as THREE.Material).clippingPlanes));
 });
