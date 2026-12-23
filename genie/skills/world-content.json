@@ -1,0 +1,1114 @@
+[
+  {
+    "id": "world-blockout",
+    "title": "Playable greybox and scale",
+    "roles": [
+      "level designer",
+      "technical level designer",
+      "environment designer"
+    ],
+    "tags": [
+      "level design",
+      "blockout",
+      "scale",
+      "collision"
+    ],
+    "triggers": [
+      "design a level",
+      "greybox the map",
+      "block out a level",
+      "make a playable arena",
+      "level layout"
+    ],
+    "guidance": [
+      "Identify the player action and exit condition for each space before choosing its art; sketch a small connected graph from spawn through the intended loop.",
+      "Build the first pass with simple Three.js shapes, world.addSolid for physical walls and world.ground for walkable slopes. Keep the visible mesh and collision volume aligned; rotated meshes have enlarged axis-aligned colliders.",
+      "Use the current controller speed, jump and player diameter to set door, passage and platform dimensions. Provide walking/jumping clearance and a safe spawn that faces the first goal.",
+      "Keep existing hand-arranged layout data, stable object IDs and controls intact; dress the route only after it is demonstrably playable."
+    ],
+    "checks": [
+      "A fresh spawn can reach the primary objective and exit with default movement, without clipping through walls or jumping an impossible gap.",
+      "At least one deliberate route traversal and a return route are attempted in the real preview, including a narrow passage and an edge.",
+      "A screenshot from the default camera shows an actionable route rather than only decorative geometry."
+    ],
+    "sources": [
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      },
+      {
+        "title": "Epic Games: Level Design Best Practices",
+        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+      }
+    ]
+  },
+  {
+    "id": "world-wayfinding",
+    "title": "Spatial wayfinding and landmark design",
+    "roles": [
+      "level designer",
+      "environment designer",
+      "game ux designer"
+    ],
+    "tags": [
+      "wayfinding",
+      "navigation",
+      "landmarks",
+      "readability"
+    ],
+    "triggers": [
+      "player gets lost",
+      "guide the player",
+      "make the map readable",
+      "landmarks and paths",
+      "where do i go",
+      "wayfinding"
+    ],
+    "guidance": [
+      "Give each important junction a recognisable shape or silhouette and a visual destination before the player chooses; avoid duplicating the same landmark in different districts.",
+      "Use contrasting geometry, light pools, path edges and sign-like original props to indicate the critical route. Do not encode meaning only in hue or depend on a camera spin.",
+      "Place the first landmark within the current camera framing and check it from arrivals on multiple routes; for third person put the intended goal ahead of spawn, not overhead.",
+      "Add a compact contextual objective or world.hud.map marker only when the environmental route is insufficient, keeping the marker useful on narrow screens."
+    ],
+    "checks": [
+      "From a new spawn and from two major junctions, the next destination is visible or explicitly indicated without rotating aimlessly.",
+      "Important route signs remain distinguishable in grayscale and from the touch viewport.",
+      "Optional exploration remains possible without losing the route back."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Invisible Intuition — Blockmesh and Lighting Tips to Guide Players",
+        "url": "https://www.gdcvault.com/play/1025360/Level-"
+      },
+      {
+        "title": "GDC Vault: Rewarding Exploration in Deus Ex: Mankind Divided",
+        "url": "https://gdcvault.com/play/1024305/Level-Design-Workshop-Rewarding-Exploration"
+      }
+    ]
+  },
+  {
+    "id": "world-exploration",
+    "title": "Critical path and rewarding optional exploration",
+    "roles": [
+      "level designer",
+      "world designer",
+      "quest designer"
+    ],
+    "tags": [
+      "exploration",
+      "secrets",
+      "shortcuts",
+      "routes"
+    ],
+    "triggers": [
+      "reward exploration",
+      "secret areas",
+      "open world exploration",
+      "side paths",
+      "hidden rooms",
+      "shortcuts"
+    ],
+    "guidance": [
+      "Build a reliable critical path and separate small optional spurs or loops that reconnect near a recognisable landmark.",
+      "Give every intentional side route one distinct payoff such as a useful item, a story clue, a new vantage point or a shortcut; avoid empty corridors padded for duration.",
+      "Show a subtle clue at the branch entrance, then reveal the reward in layers. Required progress must never depend on a clue hidden in an optional dead end.",
+      "Use bounded procedural props or registered world.prefab helpers for repeated exploration setups; use stable IDs for persistent discoveries and host-owned state for shared pickups."
+    ],
+    "checks": [
+      "Primary progression completes without entering optional areas.",
+      "One optional route rewards a player and reconnects them with the main route; backtracking does not create an inescapable trap.",
+      "Revisited collected rewards behave according to their clearly defined one-time or repeatable rule."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Rewarding Exploration in Deus Ex: Mankind Divided",
+        "url": "https://gdcvault.com/play/1024305/Level-Design-Workshop-Rewarding-Exploration"
+      },
+      {
+        "title": "Roblox Creator Hub: Introduction to quest design",
+        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
+      }
+    ]
+  },
+  {
+    "id": "world-traversal",
+    "title": "Traversal geometry and safe route testing",
+    "roles": [
+      "technical level designer",
+      "level designer",
+      "gameplay designer"
+    ],
+    "tags": [
+      "traversal",
+      "platforming",
+      "geometry",
+      "checkpoints"
+    ],
+    "triggers": [
+      "jump puzzle",
+      "parkour level",
+      "climbing route",
+      "platforming layout",
+      "traversal challenge",
+      "ramps and stairs"
+    ],
+    "guidance": [
+      "Prototype against the actual movement controller instead of assuming real-world scale. Measure the comfortable horizontal reach, vertical change and landing width before setting challenge margins.",
+      "Use world.ground for continuous inclines and deliberately placed world.addSolid meshes for obstacles; the default step height is limited and moving collider meshes do not automatically carry players.",
+      "Differentiate safe, challenging and lethal traversal with clear shape cues. Offer a visible safe landing or recoverable alternate route instead of requiring blind leaps.",
+      "Use a simple safe checkpoint or reset path, with visible feedback, when a failed attempt would otherwise force repetitive travel."
+    ],
+    "checks": [
+      "Every required jump or transition is achievable with normal input and has a reachable landing.",
+      "A missed jump leads to a safe recovery or clear retry, not a soft lock.",
+      "Keyboard and touch routes are tested with actual movement rather than only a camera flythrough."
+    ],
+    "sources": [
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      },
+      {
+        "title": "Epic Games: Level Design Best Practices",
+        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+      }
+    ]
+  },
+  {
+    "id": "world-districts",
+    "title": "Distinct biomes, districts and world regions",
+    "roles": [
+      "world designer",
+      "environment designer",
+      "level designer"
+    ],
+    "tags": [
+      "world design",
+      "biomes",
+      "districts",
+      "terrain"
+    ],
+    "triggers": [
+      "different biomes",
+      "design a city",
+      "build districts",
+      "open world regions",
+      "regional map",
+      "terrain zones"
+    ],
+    "guidance": [
+      "Assign each region a clear player purpose, signature landmark, route shape, resource or activity and one transition cue to its neighbour.",
+      "Use a limited reusable palette of geometry and materials and vary silhouette, scale, vegetation, density and ambient lighting rather than duplicating entire asset sets.",
+      "For procedural rolling ground use documented world.kit.terrain and verify walkable access across biome boundaries. Keep shared landmarks deterministic in setup with world.rand.",
+      "Add geography that supports the fiction and core loop: settlement, resource collection point and route relationship should make sense before decoration is added."
+    ],
+    "checks": [
+      "Two adjacent districts are recognisable through landmarks or spatial structure without relying only on text labels.",
+      "The transition route is walkable, and both regions contain at least one different meaningful player activity.",
+      "Generated region layout is consistent for participating peers."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: End-to-End Procedural Generation in Caves of Qud",
+        "url": "https://www.gdcvault.com/play/1025914"
+      },
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      }
+    ]
+  },
+  {
+    "id": "world-procedural-layout",
+    "title": "Bounded procedural levels and deterministic routes",
+    "roles": [
+      "technical level designer",
+      "procedural content designer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "procedural generation",
+      "dungeons",
+      "seeds",
+      "connectivity"
+    ],
+    "triggers": [
+      "procedural dungeon",
+      "randomized map",
+      "procedural layout",
+      "generate terrain",
+      "roguelike levels",
+      "seeded maze"
+    ],
+    "guidance": [
+      "Generate a small connected route graph, then reserve viable spawn, exit and mandatory objective cells before placing decoration or optional rooms.",
+      "Use world.rand in setup in a stable order across players; if appropriate use documented world.gen.dungeon and world.fx.tilemap, but verify their result rather than assuming the exits are reachable.",
+      "Bound room dimensions, candidate placement attempts, loops and scene-object counts; fall back to a known playable layout if validation fails.",
+      "Use stable IDs derived from deterministic cell coordinates for doors, pickups and objective nodes. Shared runtime random choices are made by the host and replicated, not generated independently per player."
+    ],
+    "checks": [
+      "At least ten representative seeds generate finite layouts with a connected spawn-to-goal path or the playable fallback.",
+      "Two peers with the same game revision agree on mandatory geometry and stable IDs.",
+      "No retry loop or object count scales without an explicit cap."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Procedural Level Design in Eldritch",
+        "url": "https://gdcvault.com/play/1022110/Level-Design-in-a-Day"
+      },
+      {
+        "title": "GDC Vault: End-to-End Procedural Generation in Caves of Qud",
+        "url": "https://www.gdcvault.com/play/1025914"
+      }
+    ]
+  },
+  {
+    "id": "world-environmental-story",
+    "title": "Environmental storytelling through play",
+    "roles": [
+      "narrative designer",
+      "level designer",
+      "environment designer"
+    ],
+    "tags": [
+      "environmental storytelling",
+      "worldbuilding",
+      "props",
+      "story"
+    ],
+    "triggers": [
+      "environmental storytelling",
+      "tell a story through the world",
+      "lore through scenery",
+      "what happened here",
+      "abandoned settlement",
+      "story through objects"
+    ],
+    "guidance": [
+      "Decide what event, relationship or change happened in a location and what the player is meant to infer; communicate it through two or three intentionally related physical traces.",
+      "Choose original props, spatial composition and lighting that establish a cause and consequence. Avoid repeated text dumps explaining what the player can see.",
+      "Reward a player who investigates with a small interpretation, clue or interaction; ensure mandatory objective information is available independently of subtle visual storytelling.",
+      "Where player actions change the environment, update shared door, prop or state flags through world.thing and host logic rather than giving different versions of the story to peers accidentally."
+    ],
+    "checks": [
+      "A player can encounter the narrative traces along a playable route, not only in a cinematic.",
+      "The setup and aftermath are distinguishable in screenshots and consistent with the local story facts.",
+      "The optional clue is not required to understand a mandatory objective unless it is explicitly indicated."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: What Happened Here? Environmental Storytelling",
+        "url": "https://www.gdcvault.com/play/1012647"
+      },
+      {
+        "title": "GDC Vault: Narrative Sorcery — Coherent Storytelling in an Open World",
+        "url": "https://www.gdcvault.com/play/1023989/Narrative-Sorcery-Coherent-Storytelling-in"
+      }
+    ]
+  },
+  {
+    "id": "world-worldbuilding",
+    "title": "Coherent factions, lore and local motivations",
+    "roles": [
+      "worldbuilder",
+      "narrative designer",
+      "game writer"
+    ],
+    "tags": [
+      "lore",
+      "characters",
+      "factions",
+      "world consistency"
+    ],
+    "triggers": [
+      "worldbuilding",
+      "create factions",
+      "write the lore",
+      "build a fantasy world",
+      "character relationships",
+      "fictional history"
+    ],
+    "guidance": [
+      "Define a small set of original world rules, places, factions and each faction’s constraint or unmet need. Give major characters a relationship to those needs instead of isolated biography dumps.",
+      "Link locations and quests through shared objects, resources, traditions or conflicts. Express one fact through an action or encounter before adding optional dialogue about it.",
+      "Represent persistent choices and relationship changes with compact, versioned JSON flags, separate personal state from room state and initialise missing values defensively.",
+      "Keep lore names and stable IDs in small data tables, preserve established facts when expanding a game, and avoid importing real franchise characters or copyrighted worlds."
+    ],
+    "checks": [
+      "Every major new character or district contributes to at least one playable goal, relationship or discovery.",
+      "Dialogue and environment agree on the status of completed events after revisiting a region.",
+      "No new lore contradicts a pre-existing game fact unless the user explicitly requests a revision."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Narrative Sorcery — Coherent Storytelling in an Open World",
+        "url": "https://www.gdcvault.com/play/1023989/Narrative-Sorcery-Coherent-Storytelling-in"
+      },
+      {
+        "title": "GDC Vault: Pursuing Interactive Suspension of Disbelief",
+        "url": "https://gdcvault.com/play/1020565/Pursuing-Interactive-Suspension-of"
+      },
+      {
+        "title": "GDC Vault: End-to-End Procedural Generation in Caves of Qud",
+        "url": "https://www.gdcvault.com/play/1025914"
+      }
+    ]
+  },
+  {
+    "id": "world-story-arc",
+    "title": "Playable narrative beats and story arcs",
+    "roles": [
+      "narrative designer",
+      "game writer",
+      "mission designer"
+    ],
+    "tags": [
+      "narrative",
+      "story beats",
+      "campaign",
+      "player agency"
+    ],
+    "triggers": [
+      "story campaign",
+      "opening story",
+      "story arc",
+      "narrative progression",
+      "story driven game",
+      "campaign ending"
+    ],
+    "guidance": [
+      "Trace an opening question, a concrete playable goal, escalation, an earned turning point and a clear outcome. Give each beat a player action and a state transition rather than relying on cutscenes alone.",
+      "Use an optional short world.cinematic only for a moment that needs framing; ensure a controllable or skippable route to play and restore camera/controller settings after it.",
+      "Build the first complete slice before writing extra branches, dialogue variants or lore. Let a changed quest flag or world object demonstrate the consequence of important decisions.",
+      "Use small, named story states with defensive defaults and support fresh starts, resume and late arrival instead of storing an entire script or closure in save data."
+    ],
+    "checks": [
+      "A player can play through one full narrative arc from introduction to consequence and outcome.",
+      "The story remains coherent if a scene is revisited or a session is resumed midway.",
+      "An opening or transition does not permanently remove movement or camera control."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: 10 Key Quest Design Lessons from The Witcher 3 and Cyberpunk 2077",
+        "url": "https://gdcvault.com/play/1028897/10-Key-Quest-Design-Lessons"
+      },
+      {
+        "title": "GDC Vault: Narrative Sorcery — Coherent Storytelling in an Open World",
+        "url": "https://www.gdcvault.com/play/1023989/Narrative-Sorcery-Coherent-Storytelling-in"
+      }
+    ]
+  },
+  {
+    "id": "world-dialogue-choice",
+    "title": "Branching dialogue and legible choices",
+    "roles": [
+      "narrative designer",
+      "dialogue designer",
+      "game writer"
+    ],
+    "tags": [
+      "dialogue",
+      "branching",
+      "choice",
+      "npc"
+    ],
+    "triggers": [
+      "branching dialogue",
+      "npc conversations",
+      "dialogue choices",
+      "multiple endings",
+      "talk to npc",
+      "conversation tree"
+    ],
+    "guidance": [
+      "Structure dialogue as small named nodes with purposeful player options. For world.play.dialogue use the documented start node, next, do and when fields, at most three visible choices, and call update while active.",
+      "Write short lines with distinct intent, avoid presenting several differently worded versions of the same choice as if they were meaningful, and preview major commitments when the fiction allows it.",
+      "Keep local conversation UI local. If a choice changes a shared quest or world object, send a bounded request and let the host verify proximity, eligibility and once-only transition.",
+      "Provide an explicit exit and a fallback line for already completed, unavailable or out-of-order states; verify choices and destination nodes before expanding the tree."
+    ],
+    "checks": [
+      "Every visible choice can be activated by keyboard and touch, leads to a valid node or closes the dialogue, and never leaves stuck controls.",
+      "At least two genuinely different choices cause distinguishable feedback or state changes.",
+      "Unavailable choices are not offered, and revisiting a completed conversation does not re-award its reward."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Choice Architecture, Player Expression, and Narrative Design",
+        "url": "https://www.gdcvault.com/play/1016166/Do-(Say)-The-Right-Thing"
+      },
+      {
+        "title": "GDC Vault: Compiling Your Story — Using Techniques from Compiler Design to Check Your Narrative",
+        "url": "https://www.gdcvault.com/play/1025981/Compiling-Your-Story-Using-Techniques"
+      }
+    ]
+  },
+  {
+    "id": "world-quest-structure",
+    "title": "Quests with clear goals, progress and rewards",
+    "roles": [
+      "quest designer",
+      "mission designer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "quests",
+      "objectives",
+      "rewards",
+      "progression"
+    ],
+    "triggers": [
+      "add quests",
+      "quest system",
+      "fetch quest",
+      "main quest",
+      "side quest",
+      "quest log"
+    ],
+    "guidance": [
+      "Define each quest with a specific target, an understandable reason to attempt it, a measurable goal, prerequisite, completion outcome and reward; connect it to the existing core loop.",
+      "Prefer world.play.quests for compatible count goals, using start, progress and text; use stable quest and event IDs, and show objective progress via world.hud rather than building HTML.",
+      "Only progress from validated gameplay events, not every frame or unverified remote claims. For group quests the host owns the state and replicates a small save snapshot.",
+      "Apply completion rewards exactly once, record the completed ID before allowing repeat interactions, and persist small personal progress through world.save only when needed."
+    ],
+    "checks": [
+      "Accepting a quest displays a clear goal and counter; the counter changes only on actual relevant actions.",
+      "Finishing the objective grants the stated fictional reward once and closes the quest.",
+      "A prerequisite-locked quest cannot begin early and becomes reachable after its prerequisite completes."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Introduction to quest design",
+        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
+      },
+      {
+        "title": "GDC Vault: 10 Key Quest Design Lessons from The Witcher 3 and Cyberpunk 2077",
+        "url": "https://gdcvault.com/play/1028897/10-Key-Quest-Design-Lessons"
+      }
+    ]
+  },
+  {
+    "id": "world-quest-continuity",
+    "title": "Quest dependency and soft-lock prevention",
+    "roles": [
+      "quest designer",
+      "narrative designer",
+      "quality assurance designer"
+    ],
+    "tags": [
+      "quest state",
+      "continuity",
+      "branch testing",
+      "persistence"
+    ],
+    "triggers": [
+      "quest bugs",
+      "prevent soft locks",
+      "quest branches",
+      "quest failure",
+      "quest reset",
+      "quest progression save"
+    ],
+    "guidance": [
+      "List quest states and legal transitions including unstarted, active, completed, failed or intentionally abandoned. Validate dependencies and detect cycles or references to missing goals.",
+      "Decide what happens if a player reaches a target early, loses a required item, leaves a room or completes related objectives out of order; include an honest fallback or recovery route.",
+      "Use small versioned progress records with stable IDs, finite numeric counters and safe missing-field defaults. Do not treat browser-local save data as authoritative for valuable rewards.",
+      "For shared progression restore compatible host-owned state when authority changes; do not overwrite a new host snapshot with old client-local quest progress."
+    ],
+    "checks": [
+      "Wrong-order actions and a missing required item do not make the mandatory quest permanently unreachable.",
+      "Repeating a completion action, reconnecting or restoring compatible saved progress cannot duplicate rewards.",
+      "All declared completion/failure states have a valid next action or a clearly stated terminal outcome."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Compiling Your Story — Using Techniques from Compiler Design to Check Your Narrative",
+        "url": "https://www.gdcvault.com/play/1025981/Compiling-Your-Story-Using-Techniques"
+      },
+      {
+        "title": "GDC Vault: Narrative Sorcery — Coherent Storytelling in an Open World",
+        "url": "https://www.gdcvault.com/play/1023989/Narrative-Sorcery-Coherent-Storytelling-in"
+      }
+    ]
+  },
+  {
+    "id": "world-mission-spaces",
+    "title": "Mission layout and multiple valid approaches",
+    "roles": [
+      "mission designer",
+      "level designer",
+      "quest designer"
+    ],
+    "tags": [
+      "mission design",
+      "objectives",
+      "route choice",
+      "open world"
+    ],
+    "triggers": [
+      "design a mission",
+      "open world mission",
+      "multiple routes",
+      "heist level",
+      "objective layout",
+      "rescue mission"
+    ],
+    "guidance": [
+      "Write the mission’s goal and conditions in terms of in-game actions, then map entry, objective, optional route, regroup point and extraction or return.",
+      "For missions designed around freedom, offer distinct playable approaches through different traversal, social or puzzle affordances; avoid requiring one hidden scripted entry unless clearly intended.",
+      "Validate the mission goal by shared world state rather than assuming the player came through a particular doorway. Use small stable region/object IDs and world.interact or documented zones for actionable locations.",
+      "Test the shortest and alternative route, including backtracking, early arrival, retry and joining another player. Keep mission scope appropriate to the current level and engine."
+    ],
+    "checks": [
+      "At least two allowed approaches can reach the same stated goal if the design promises route choice.",
+      "The mission objective advances from its actual completion, not from merely following the intended camera path.",
+      "Extraction or return remains reachable following failure, an alternate route or regrouping."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: 360 Approach for Open World Mission Design",
+        "url": "https://www.gdcvault.com/play/1023550/Level-Design-Workshop-360-Approach"
+      },
+      {
+        "title": "Epic Games: Level Design Best Practices",
+        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+      }
+    ]
+  },
+  {
+    "id": "world-encounter-pacing",
+    "title": "Encounter beats, readable challenge and recovery",
+    "roles": [
+      "encounter designer",
+      "level designer",
+      "gameplay designer"
+    ],
+    "tags": [
+      "encounters",
+      "difficulty",
+      "pacing",
+      "challenge"
+    ],
+    "triggers": [
+      "design enemy encounters",
+      "encounter pacing",
+      "wave survival map",
+      "challenge encounters",
+      "arena waves",
+      "boss arena design"
+    ],
+    "guidance": [
+      "Give each fictional encounter one primary decision or skill and shape the space to make its rules readable before requiring rapid execution.",
+      "Alternate anticipation, challenge, resolution and recovery; introduce one new complication at a time before combining familiar mechanics. Avoid filling every space with punishment.",
+      "For shared NPCs run documented world.ai.agent behavior under host authority and replicate stable thing IDs and bounded state. Set explicit population and spawn limits and remove or hide expired entities.",
+      "Place safe entry and retry zones, visible completion feedback and a clear way out; choose timing and recovery intervals using dt or documented game-time helpers."
+    ],
+    "checks": [
+      "Players have a genuine chance to read the initial challenge before penalties begin.",
+      "One encounter resolves cleanly and the next does not spawn unbounded entities or begin with stale state.",
+      "Retry returns the encounter to a known playable state without duplicated objectives or rewards."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Level Design Fundamentals and Techniques",
+        "url": "https://www.gdcvault.com/play/1022456/Level-Design-Fundamentals"
+      },
+      {
+        "title": "Epic Games: Level Design Best Practices",
+        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+      }
+    ]
+  },
+  {
+    "id": "world-puzzle-teaching",
+    "title": "Puzzle progression, hints and resetability",
+    "roles": [
+      "puzzle designer",
+      "level designer",
+      "gameplay designer"
+    ],
+    "tags": [
+      "puzzle",
+      "teaching",
+      "mechanics",
+      "hints"
+    ],
+    "triggers": [
+      "build puzzles",
+      "puzzle room",
+      "logic puzzle",
+      "environmental puzzle",
+      "puzzle hints",
+      "escape room"
+    ],
+    "guidance": [
+      "Choose one intelligible rule and provide a safe demonstration with immediate feedback before asking players to infer an unfamiliar combination.",
+      "Use world.interact for discoverable actions; communicate state through visible object changes and concise HUD cues rather than undocumented UI. Make wrong actions informative and reversible.",
+      "Build conditions as explicit named states with validated inputs; host owns shared switch, gate or puzzle flags. Keep a reset function independent of any one player’s position or inventory.",
+      "Add a gradual optional hint after observable inactivity or repeated attempts, explaining the next reasoning step without instantly revealing the answer."
+    ],
+    "checks": [
+      "A new player can discover and exercise the core rule in a safe example.",
+      "A wrong sequence can be undone or reset; the correct sequence predictably opens the next route.",
+      "State changes agree between peers and remain understandable with touch controls."
+    ],
+    "sources": [
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      },
+      {
+        "title": "Roblox Creator Hub: Onboarding techniques",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+      }
+    ]
+  },
+  {
+    "id": "world-onboarding",
+    "title": "Contextual first-time experience and tutorial",
+    "roles": [
+      "game ux designer",
+      "game designer",
+      "level designer"
+    ],
+    "tags": [
+      "onboarding",
+      "tutorial",
+      "first time experience",
+      "learning"
+    ],
+    "triggers": [
+      "add a tutorial",
+      "first time user experience",
+      "onboard players",
+      "teach the controls",
+      "beginner tutorial",
+      "new player introduction"
+    ],
+    "guidance": [
+      "Put an achievable meaningful action close to spawn and teach the one control needed for it when it becomes relevant. Aim for an observable first success rather than a long mandatory briefing.",
+      "Use world.interact, world.hud.text and suitable documented touch controls to indicate what to do; adapt button copy for keyboard and touch as supported.",
+      "Follow the first success with an independent repetition, then introduce the next system. Keep hints optional, allow replay or skip, and do not lock normal gameplay behind irrelevant prompts.",
+      "Keep tutorial flags personal and small; distinguish first arrival from resume or a returning player, preserving their progress without changing shared world state just for instruction."
+    ],
+    "checks": [
+      "A fresh player performs one meaningful action and receives visible progress feedback with both keyboard and touch.",
+      "Returning players can proceed without replaying mandatory instructional steps; help remains recoverable.",
+      "The tutorial can be skipped or completed without losing input, quest access or game state."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Onboarding techniques",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+      },
+      {
+        "title": "Roblox Creator Hub: Core loops",
+        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
+      }
+    ]
+  },
+  {
+    "id": "world-objective-information",
+    "title": "In-game objective HUD and information hierarchy",
+    "roles": [
+      "game ux designer",
+      "mission designer",
+      "interface designer"
+    ],
+    "tags": [
+      "game hud",
+      "information architecture",
+      "objectives",
+      "navigation"
+    ],
+    "triggers": [
+      "objective hud",
+      "quest tracker",
+      "minimap",
+      "game ui clutter",
+      "help players understand goals",
+      "in game instructions"
+    ],
+    "guidance": [
+      "Prioritize the current actionable objective, its next step and immediate result; move optional lore, collection totals and detail into contextual prompts or a compact menu.",
+      "Use stable keys with world.hud.text, bar, toast or map; clear or replace outdated prompts when the state changes instead of stacking duplicate lines. Use a menu within its documented choice limit.",
+      "Use readable short labels, redundant text/icon/shape cues for critical states and a position away from the primary action. Keep information useful on a narrow touch viewport.",
+      "Adapt information to personal versus room objectives and spectators, and do not show a completed, unavailable or irrelevant task as active."
+    ],
+    "checks": [
+      "At all mission phases, the current goal and required next action are identifiable without overlapping the core action.",
+      "After completion or retry the old objective label is removed and the new state is accurately shown.",
+      "Portrait/touch and desktop screenshots show readable goal text and unobstructed interaction controls."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Onboarding techniques",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+      },
+      {
+        "title": "GDC Vault: Invisible Intuition — Blockmesh and Lighting Tips to Guide Players",
+        "url": "https://www.gdcvault.com/play/1025360/Level-"
+      }
+    ]
+  },
+  {
+    "id": "world-collectibles",
+    "title": "Collectible families and reliable rewards",
+    "roles": [
+      "systems designer",
+      "level designer",
+      "content designer"
+    ],
+    "tags": [
+      "collectibles",
+      "reward placement",
+      "progress",
+      "exploration"
+    ],
+    "triggers": [
+      "add collectibles",
+      "hidden treasures",
+      "collectible hunt",
+      "collect all items",
+      "secret coins",
+      "collection journal"
+    ],
+    "guidance": [
+      "Decide whether each collectible is optional, required, repeatable or unique, and give each family a clear visible form and relevant reward or story payoff.",
+      "Place distinct finds along accessible exploration loops and reward observation or a previously learned skill. Do not hide all mandatory items behind pixel hunting.",
+      "Use deterministic IDs and world.thing with hidden state for shared pickups, host validation of proximity and eligibility, and a compact set or bitset for personal one-time finds.",
+      "Check inventory capacity before claiming a reward, commit pickup and progress as one logical transition, and preserve already-collected IDs on compatible save or host change."
+    ],
+    "checks": [
+      "Every mandatory collectible is reachable and distinguishable, and the HUD counter matches actual collected IDs.",
+      "Two players attempting the same shared pickup cannot cause duplicate shared reward or negative counts.",
+      "An optional one-time find remains marked appropriately after a compatible resume."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Introduction to quest design",
+        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
+      },
+      {
+        "title": "GDC Vault: Rewarding Exploration in Deus Ex: Mankind Divided",
+        "url": "https://gdcvault.com/play/1024305/Level-Design-Workshop-Rewarding-Exploration"
+      }
+    ]
+  },
+  {
+    "id": "world-soft-economy",
+    "title": "Fictional shops, resource faucets and sinks",
+    "roles": [
+      "economy designer",
+      "systems designer",
+      "gameplay designer"
+    ],
+    "tags": [
+      "economy",
+      "shops",
+      "resources",
+      "virtual currency"
+    ],
+    "triggers": [
+      "in game shop",
+      "virtual economy",
+      "npc merchant",
+      "currency balance",
+      "item prices",
+      "resource sinks"
+    ],
+    "guidance": [
+      "Design only fictional in-game currency unless the user specifically requests an existing authorised token feature. Give the main resource clear gameplay sources, useful sinks, bounded prices and a small understandable starter loop.",
+      "Use an explicit price table and documented world.play.inventory for compatible item storage. Before buying check balance, item eligibility and capacity; apply debit and item grant together or leave state unchanged.",
+      "Use world.hud.menu within its choice limit or world.interact prompts, with price, effect and current balance visible before confirmation. Give a clear insufficient-resource or full-inventory response.",
+      "For shared room resources keep the ledger host-owned, reject untrusted invalid amounts and duplicate requests, and keep only small progress in world.save; browser-origin data is unfit for anything of real value."
+    ],
+    "checks": [
+      "One normal earn-and-spend loop completes with the advertised item and exact fictional balance change.",
+      "Insufficient currency, invalid requests and full inventory cannot debit or award an item.",
+      "Repeated purchase submissions obey the specified rule and never create negative balances or duplicate one-time rewards."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Balance virtual economies",
+        "url": "https://create.roblox.com/docs/production/game-design/balance-virtual-economies"
+      },
+      {
+        "title": "Roblox Creator Hub: Core loops",
+        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
+      }
+    ]
+  },
+  {
+    "id": "world-cooperative-mission",
+    "title": "Co-op objectives, regrouping and roles",
+    "roles": [
+      "multiplayer designer",
+      "mission designer",
+      "world designer"
+    ],
+    "tags": [
+      "co-op",
+      "cooperation",
+      "team objectives",
+      "mission design"
+    ],
+    "triggers": [
+      "cooperative mission",
+      "two player puzzle",
+      "teamwork objectives",
+      "co op quest",
+      "play with friends",
+      "players work together"
+    ],
+    "guidance": [
+      "Design a common objective with meaningful contributions from different players, a shared progress signal and room to regroup; do not make the second player a passive spectator.",
+      "For asymmetric puzzles, give each participant a clear action or information role and a way to communicate through ordinary game cues, without requiring third-party chat.",
+      "Host owns mission progress and validates world.act or bounded events. Read world.players plus the local player and exclude spectators; accommodate late join, leave and host change.",
+      "Plan fair solo fallback, dynamically adjusted objectives, or an explicit minimum-player lobby when cooperation is truly indispensable. Reset or release role assignments when a teammate leaves."
+    ],
+    "checks": [
+      "Two connected players can contribute to and observe the same shared objective; both can see completion.",
+      "A teammate disconnecting does not permanently hold an essential role or item hostage.",
+      "A solo player can complete the intended fallback or sees a clear minimum-player requirement without being trapped."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Designing for Co-Operative Play in an Open World",
+        "url": "https://gdcvault.com/play/1012567/Designing-for-Co-Operative-Play"
+      },
+      {
+        "title": "GDC Vault: Designing Asymmetric Gameplay for Keep Talking and Nobody Explodes",
+        "url": "https://www.gdcvault.com/play/1023471/Designing-Asymmetric-Gameplay-For-Keep"
+      }
+    ]
+  },
+  {
+    "id": "world-checkpoints",
+    "title": "Checkpoints, recovery and encounter resets",
+    "roles": [
+      "level designer",
+      "mission designer",
+      "gameplay designer"
+    ],
+    "tags": [
+      "checkpoints",
+      "respawn",
+      "recovery",
+      "retry"
+    ],
+    "triggers": [
+      "add checkpoints",
+      "respawn point",
+      "retry from checkpoint",
+      "death reset",
+      "return to safe spot",
+      "restart level section"
+    ],
+    "guidance": [
+      "Choose checkpoint positions at safe decision boundaries, outside hazards and with the next meaningful action in view. Avoid saving on a moving or disappearing surface.",
+      "Store only validated stable checkpoint or chapter IDs and bounded progression values; restore the position from current level data rather than trusting arbitrary saved coordinates.",
+      "On retry clear temporary challenge flags, input restrictions and consumed transient effects while retaining only progress the game promises to keep. Never re-award already-completed one-time goals.",
+      "For cooperative spaces distinguish personal respawn from shared mission reset. A player falling or leaving must not unexpectedly restart everyone’s progress."
+    ],
+    "checks": [
+      "A failed traversal respawns at a valid grounded location with normal movement.",
+      "Retrying a completed or failed objective does not double rewards or leave invulnerability/control flags stuck.",
+      "A personal respawn preserves other connected players’ shared mission state unless a deliberate team reset is requested."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Level Design Fundamentals and Techniques",
+        "url": "https://www.gdcvault.com/play/1022456/Level-Design-Fundamentals"
+      },
+      {
+        "title": "GDC Vault: Designing for Co-Operative Play in an Open World",
+        "url": "https://gdcvault.com/play/1012567/Designing-for-Co-Operative-Play"
+      }
+    ]
+  },
+  {
+    "id": "world-npc-routines",
+    "title": "NPC purpose, services and bounded routines",
+    "roles": [
+      "world designer",
+      "narrative designer",
+      "npc designer"
+    ],
+    "tags": [
+      "npc",
+      "routines",
+      "towns",
+      "dialogue"
+    ],
+    "triggers": [
+      "npc townspeople",
+      "npc routines",
+      "living town",
+      "quest giver npc",
+      "merchant npc",
+      "npc patrol routes"
+    ],
+    "guidance": [
+      "Give each important NPC a readable role, an accessible location and a specific player-facing interaction or story purpose. Populate the smallest useful set before adding decorative crowds.",
+      "Use documented world.ai.agent only where movement is needed; constrain wander paths to reachable ground, check world.ai.path results, and stop or return to a known location if the destination fails.",
+      "For shared characters the host updates movement and quest-facing state through world.thing; local dialogue uses world.play.dialogue or agent.talk and shared actions require validated requests.",
+      "Keep schedule changes in bounded game-time state, leave a reliable fallback for essential quest givers or shops, and avoid hiding required interactions behind an unpredictable schedule."
+    ],
+    "checks": [
+      "A quest giver or merchant remains accessible throughout the intended mission, including after a failed path.",
+      "NPC movement stays within its defined playable region and agrees across peers when shared.",
+      "A completed NPC interaction changes dialogue or behavior appropriately without duplicating rewards."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: End-to-End Procedural Generation in Caves of Qud",
+        "url": "https://www.gdcvault.com/play/1025914"
+      },
+      {
+        "title": "GDC Vault: Narrative Sorcery — Coherent Storytelling in an Open World",
+        "url": "https://www.gdcvault.com/play/1023989/Narrative-Sorcery-Coherent-Storytelling-in"
+      }
+    ]
+  },
+  {
+    "id": "world-campaign-pacing",
+    "title": "Campaign sequence and mechanical pacing",
+    "roles": [
+      "campaign designer",
+      "lead level designer",
+      "game designer"
+    ],
+    "tags": [
+      "campaign",
+      "pacing",
+      "levels",
+      "mechanic introduction"
+    ],
+    "triggers": [
+      "campaign progression",
+      "sequence the levels",
+      "difficulty curve",
+      "chapter design",
+      "game pacing",
+      "campaign map"
+    ],
+    "guidance": [
+      "Create a compact sequence table of mission IDs, introduced mechanics, practiced mechanics, challenge combinations, checkpoint and intended payoff. Use established mechanics before introducing a new one.",
+      "Alternate high-attention segments with lower-pressure discovery and recovery; calibrate length and difficulty using the current game’s movement and interaction systems, not an arbitrary content count.",
+      "Prototype one representative opening, intermediate and ending segment. Use documented world.scenes scopes for genuinely separate scenes, and keep the authoritative campaign phase in small named data.",
+      "Gate optional expansion on a complete, enjoyable core loop. Preserve safe transitions and compact versioned chapter progress across compatible saves."
+    ],
+    "checks": [
+      "Every mandatory advanced mechanic has a prior demonstration or low-risk practice opportunity.",
+      "The first playable sequence reaches a clear chapter end and next start without dead air or an endless timer.",
+      "Revisiting or restoring a chapter does not duplicate scene objects, timers or one-time rewards."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Set this Game in Order — Organizing Hundreds of Levels and Mechanics",
+        "url": "https://www.gdcvault.com/play/1025528/Spatial-Audio-in-Games-A"
+      },
+      {
+        "title": "GDC Vault: Level Design Fundamentals and Techniques",
+        "url": "https://www.gdcvault.com/play/1022456/Level-Design-Fundamentals"
+      },
+      {
+        "title": "Roblox Creator Hub: Core loops",
+        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
+      }
+    ]
+  },
+  {
+    "id": "world-module-pipeline",
+    "title": "Reusable content modules and safe level authoring",
+    "roles": [
+      "technical level designer",
+      "content designer",
+      "technical designer"
+    ],
+    "tags": [
+      "prefabs",
+      "add-ons",
+      "content pipeline",
+      "modular levels"
+    ],
+    "triggers": [
+      "reusable prefabs",
+      "modular level design",
+      "content pipeline",
+      "add more levels efficiently",
+      "reusable missions",
+      "level templates"
+    ],
+    "guidance": [
+      "Represent repeated content with data tables and deterministic IDs before copying code. Separate a location definition, its geometry factory and its gameplay rule so each can be tuned independently.",
+      "Register compatible world.prefab(name, factory) entries in setup for editor-visible reusable pieces; preserve the owner-authored export const layout instead of generating or overwriting it.",
+      "Use world.asset to share geometry/material resources and world.scenes scope helpers for disposable scene-owned objects and timers. Keep population and active objects within stated budgets.",
+      "When the feature is self-contained follow the documented add-on marker/export format; namespace its thing IDs, events and shared keys and do not call its lifecycle twice.",
+      "Create a runnable small prototype before multiplying content; keep original assets, stable naming and clear checks so additional variants need data edits rather than new bespoke systems."
+    ],
+    "checks": [
+      "Two instances of a reusable piece or activity can coexist with distinct stable identifiers and intended transforms.",
+      "Leaving and revisiting a scoped scene does not multiply objects, timers or listeners.",
+      "Adding a reusable feature preserves existing user-arranged layout and unrelated game rules."
+    ],
+    "sources": [
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      },
+      {
+        "title": "GDC Vault: Greyboxing Narrative with Story Languages",
+        "url": "https://gdcvault.com/play/1027215/Game-Narrative-Summit-Turn-Your"
+      }
+    ]
+  },
+  {
+    "id": "world-content-validation",
+    "title": "Reachability and regression checks for authored content",
+    "roles": [
+      "technical designer",
+      "quest designer",
+      "quality assurance designer"
+    ],
+    "tags": [
+      "content validation",
+      "reachability",
+      "data",
+      "regression"
+    ],
+    "triggers": [
+      "test the levels",
+      "validate quest data",
+      "check all routes",
+      "content regression",
+      "broken mission links",
+      "unreachable objectives"
+    ],
+    "guidance": [
+      "Make a compact list of content IDs and their links; check unique IDs, existing targets, legal prerequisites, reachable mandatory nodes and at least one explicit ending or recovery path.",
+      "Use finite graph traversal with a visited set for procedural rooms, quest dependencies or dialogue branches. Check that every generated fallback passes the same acceptance rules.",
+      "Test the actual entry path of representative content in the real browser or documented headless harness; verify behavior as well as absence of console errors. Keep the game playable without adding external test services.",
+      "For existing games compare the modified path, one unrelated path and a fresh start, plus resume or host transfer when relevant. Report what was actually exercised instead of claiming coverage from a screenshot alone."
+    ],
+    "checks": [
+      "Content data contains no duplicate or missing critical IDs and no unintended mandatory dependency cycle.",
+      "The changed objective path and a representative unaffected path both function in actual game execution.",
+      "Any not-yet-tested branch or multiplayer case is explicitly identified rather than claimed as verified."
+    ],
+    "sources": [
+      {
+        "title": "GDC Vault: Compiling Your Story — Using Techniques from Compiler Design to Check Your Narrative",
+        "url": "https://www.gdcvault.com/play/1025981/Compiling-Your-Story-Using-Techniques"
+      },
+      {
+        "title": "GDC Vault: Set this Game in Order — Organizing Hundreds of Levels and Mechanics",
+        "url": "https://www.gdcvault.com/play/1025528/Spatial-Audio-in-Games-A"
+      },
+      {
+        "title": "Epic Games: Project Setup and Level Blockout",
+        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+      }
+    ]
+  }
+]

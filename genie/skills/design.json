@@ -1,0 +1,1144 @@
+[
+  {
+    "id": "design-core-loop",
+    "title": "Design a complete, compelling core loop",
+    "roles": [
+      "creative director",
+      "lead game designer",
+      "systems designer"
+    ],
+    "tags": [
+      "fundamentals",
+      "gameplay",
+      "core-loop"
+    ],
+    "triggers": [
+      "core loop",
+      "game loop",
+      "make it fun",
+      "new game",
+      "gameplay loop",
+      "add gameplay",
+      "more engaging"
+    ],
+    "guidance": [
+      "Express the player fantasy in one sentence, then specify a repeating action, meaningful choice, immediate result, and reason to try again. Implement the shortest satisfying version before adding a meta-economy.",
+      "Build an observable early success, a mistake with understandable consequences, a legitimate loss/win state, and restart or rematch. Do not substitute a beautiful static world for playable rules.",
+      "Keep session state explicit (ready, playing, result); use world.machine or world.play.match when appropriate instead of unrelated booleans.",
+      "Connect feedback to the actual action with world.hud, world.sound, avatar action, or bounded visual effects. Keep score and outcomes in host-owned world.shared for multiplayer."
+    ],
+    "checks": [
+      "A fresh player can act, understand the objective, fail or succeed, see the result, and repeat without resetting the browser.",
+      "At least two plausible decisions lead to observably different outcomes; the optimal action is not endlessly repeating an effortless button.",
+      "The first meaningful interaction occurs promptly after setup, with no hidden prerequisite."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Gameplay System Design for Indies, Monica Fan",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
+      },
+      {
+        "title": "GDC: Where's the Fun? How to Test Your Game Before You Build a Thing",
+        "url": "https://www.gdcvault.com/play/1014939/Where-s-the-Fun-How"
+      }
+    ]
+  },
+  {
+    "id": "design-vertical-slice",
+    "title": "Prototype the riskiest mechanic and deliver a vertical slice",
+    "roles": [
+      "creative director",
+      "lead designer",
+      "technical game designer",
+      "producer"
+    ],
+    "tags": [
+      "prototype",
+      "scope",
+      "vertical-slice"
+    ],
+    "triggers": [
+      "prototype",
+      "vertical slice",
+      "proof of concept",
+      "build from scratch",
+      "minimum viable game",
+      "first playable",
+      "make a game"
+    ],
+    "guidance": [
+      "Write down what is unproven: control feel, readable threat, multiplayer interaction, or progression. Build a one-room or one-round experiment that answers it using original simple shapes and documented world.kit helpers.",
+      "Make one representative sequence complete from spawn to result, including minimal feedback and recovery, before expanding content. Demonstrate each expensive system at a deliberately small scale.",
+      "Keep tunable mechanics in named data and separate presentation from rule logic so the experiment can evolve. Reuse current mechanics and assets rather than discarding functioning work.",
+      "Run a scripted representative playthrough, record observed problems, change one or two variables, and retest. Do not promise production-scale content, authoritative servers, or unverified platform APIs."
+    ],
+    "checks": [
+      "Fresh start through completion is playable on actual engine; there is a visible success/failure and restart.",
+      "The highest-risk mechanic is demonstrated by a repeatable test rather than a static mockup.",
+      "Remaining speculative features are explicitly out of scope, not non-functional menu items."
+    ],
+    "sources": [
+      {
+        "title": "GDC: The Vertical Slice Challenge, Volition",
+        "url": "https://www.gdcvault.com/play/1022329/Inside-Unity-5-Engine-Architecture"
+      },
+      {
+        "title": "GDC: Rapid, Iterative Prototyping Best Practices",
+        "url": "https://www.gdcvault.com/play/1016000/Rapid-Iterative-Prototyping-Best"
+      }
+    ]
+  },
+  {
+    "id": "design-controls-feel",
+    "title": "Responsive controls and readable embodied feedback",
+    "roles": [
+      "gameplay designer",
+      "technical designer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "controls",
+      "game-feel",
+      "input"
+    ],
+    "triggers": [
+      "controls",
+      "game feel",
+      "responsive",
+      "movement feel",
+      "input lag",
+      "smooth movement",
+      "snappy",
+      "controller support",
+      "touch controls"
+    ],
+    "guidance": [
+      "Choose a documented world.controller mode matching the experience; tune speed, jump, gravity and camera parameters together. Use dt-scaled motion and timers rather than frame-dependent increments.",
+      "Define which actions are edge-triggered versus held. Prefer world.input.pressed, mouse.clicked, input.actionPressed or held actions deliberately; bind touch equivalents with world.hud.button and use world.input.touch instructions.",
+      "Prioritize readable acceleration, stopping, direction changes and recovery; measure how long common actions take and allow a small configurable input grace window where it helps intentional presses.",
+      "Trigger world.action, world.sound and limited world.burst on accepted actions, not raw key presses. Feedback must not hide player position or an attack's true result."
+    ],
+    "checks": [
+      "Same input duration at different timestep sizes produces comparable movement and cooldown outcomes.",
+      "Keyboard and touch can perform each required action; no uncontrolled repetition when a tap is held.",
+      "Dash/jump/interaction feels responsive while rejected actions do not show false success."
+    ],
+    "sources": [
+      {
+        "title": "Maddy Thorson: Celeste & Forgiveness",
+        "url": "https://www.maddymakesgames.com/articles/celeste_and_forgiveness/"
+      },
+      {
+        "title": "GDC: Game Feel: Why Your Death Animation Sucks",
+        "url": "https://gdcvault.com/play/1022759/Game-Feel-Why-Your-Death"
+      }
+    ]
+  },
+  {
+    "id": "design-platformer",
+    "title": "Platformer jump tuning, traversal and level rhythm",
+    "roles": [
+      "movement designer",
+      "level designer",
+      "technical designer"
+    ],
+    "tags": [
+      "platformer",
+      "parkour",
+      "traversal"
+    ],
+    "triggers": [
+      "platformer",
+      "parkour",
+      "metroidvania",
+      "jumping",
+      "wall jump",
+      "coyote time",
+      "jump buffer",
+      "obstacle course"
+    ],
+    "guidance": [
+      "Use world.controller.mode='side' for side-view platforming or third mode for spatial traversal; give a safe start, a short optional challenge, then a harder combination of already-taught moves.",
+      "Derive safe gap width from measured horizontal speed and airborne duration, then leave landing margin. Respect player's feet position, y-up and default collision step height; use world.ground for slopes and addSolid for platforms.",
+      "Provide bounded jump-buffer and coyote-time only if the controller behavior actually needs them; avoid applying a second jump to built-in movement. Custom platform carrying requires deliberate motion because addSolid does not carry riders.",
+      "Use explicit checkpoints and respawn position; if the fall is unavoidable, restart quickly and preserve appropriate progress instead of forcing repetition of solved sections."
+    ],
+    "checks": [
+      "A test player crosses each mandatory gap with the intended controller settings and at varied dt values.",
+      "A missed jump returns to a safe checkpoint instead of trapping or dropping the player repeatedly.",
+      "Touch controls allow all mandatory traversal; collision matches visible surfaces."
+    ],
+    "sources": [
+      {
+        "title": "Maddy Thorson: Celeste & Forgiveness",
+        "url": "https://www.maddymakesgames.com/articles/celeste_and_forgiveness/"
+      },
+      {
+        "title": "GDC: Level Design Workshop: Designing Celeste",
+        "url": "https://www.gdcvault.com/play/1024307/Level-Design-Workshop-Designing-Celeste"
+      }
+    ]
+  },
+  {
+    "id": "design-action-combat",
+    "title": "Action combat with counterplay and readable hit feedback",
+    "roles": [
+      "combat designer",
+      "gameplay animator",
+      "technical combat designer"
+    ],
+    "tags": [
+      "combat",
+      "action",
+      "counterplay"
+    ],
+    "triggers": [
+      "combat",
+      "melee",
+      "sword fight",
+      "hitboxes",
+      "hack and slash",
+      "dodge",
+      "parry",
+      "damage",
+      "action game",
+      "ability"
+    ],
+    "guidance": [
+      "Give each attack a distinct purpose, anticipation, effective window, recovery, reach, cost and understandable response. Use named configuration rather than repeating damage constants.",
+      "Separate the visual swing from the mathematical hit region; apply damage once per valid target per attack, not every rendered overlapping frame. Include a deliberately punishable miss and meaningful defensive choice.",
+      "Use world.play.fighter and play.abilities where useful, world.action for an accepted swing/punch, plus modest sound and particles. Keep visuals spatially aligned with the hit region.",
+      "For shared targets the host validates sender, phase, range, cooldown and target before changing common state. Never imply browser-hosted competitive interactions are secure for ranked or valuable rewards."
+    ],
+    "checks": [
+      "A target outside actual reach, behind an obstruction when relevant, or already hit cannot receive a duplicate hit.",
+      "A player can identify warning, danger and recovery and counter at the intended opportunity.",
+      "Health, resource and animation feedback correspond to an accepted hit, block or miss."
+    ],
+    "sources": [
+      {
+        "title": "Riot Games: Quick Gameplay Thoughts on Counterplay",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/quick-gameplay-thoughts-may-14/"
+      },
+      {
+        "title": "Riot Games: Clarity in League",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"
+      }
+    ]
+  },
+  {
+    "id": "design-fighting-frame-data",
+    "title": "Fighting-game frame advantage, cancels and training",
+    "roles": [
+      "fighting game designer",
+      "combat designer",
+      "balance designer"
+    ],
+    "tags": [
+      "fighter",
+      "frame-data",
+      "combos"
+    ],
+    "triggers": [
+      "fighting game",
+      "boxing",
+      "martial arts",
+      "street fighter",
+      "frame data",
+      "combos",
+      "guard break",
+      "uppercut",
+      "blockstun",
+      "training mode"
+    ],
+    "guidance": [
+      "Represent moves as startup, active, recovery, hitstun and blockstun durations measured in 60 Hz design frames; convert to seconds or use a bounded fixed-step accumulator. Explicitly calculate attacker advantage for hit, block and whiff.",
+      "Use fighting controller mode and distinct fast/slow/defensive actions. Keep direction plus a few buttons available via keyboard and touch; do not require inaccessible keyboard-only combinations.",
+      "A cancel requires a documented contact condition, allowed next move, window, resource or chain cap. Damage scaling and stun rules prevent an endless loop; blocked or missed attacks have intentional escape gaps.",
+      "Preserve readable stance/attack feedback, hit validation and training telemetry. Test local deterministic frame rules first; existing host/snapshot networking is not rollback netcode, so avoid claiming frame-perfect online ranking."
+    ],
+    "checks": [
+      "A declared true combo cannot be interrupted by a defending input between linked hits, and each intended gap permits escape.",
+      "Block/whiff/counter outcomes match displayed move timing; test repeated attacks for infinite hitstun and zero recovery.",
+      "Training shows the tested frame values and supports resetting position, health and input sequence."
+    ],
+    "sources": [
+      {
+        "title": "GDC: ARMS: Building a Nintendo Switch Fighter",
+        "url": "https://gdcvault.com/play/1024907/-ARMS-Building-Mario-Kart"
+      },
+      {
+        "title": "Riot Games: Counterplay principles",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/quick-gameplay-thoughts-may-14/"
+      },
+      {
+        "title": "GDC: 8 Frames in 16ms: Rollback Networking in Mortal Kombat and Injustice 2",
+        "url": "https://www.gdcvault.com/play/1025021/8-Frames-in-16ms-Rollback"
+      }
+    ]
+  },
+  {
+    "id": "design-boss-encounter",
+    "title": "Boss encounters with phase choreography and team roles",
+    "roles": [
+      "encounter designer",
+      "boss designer",
+      "combat designer"
+    ],
+    "tags": [
+      "boss",
+      "encounter",
+      "phases"
+    ],
+    "triggers": [
+      "boss",
+      "boss fight",
+      "raid boss",
+      "weak point",
+      "colossus",
+      "attack pattern",
+      "boss phase"
+    ],
+    "guidance": [
+      "Design a memorable sequence of readable patterns: teach one response safely, challenge it under pressure, then combine it with another mechanic. Provide attack windup, impact area, recovery and a safe alternative.",
+      "Use world.play.fighter for health and world.ai.boss or an explicit host state machine for phases. Store phase, countdown, health and attack choice in world.shared or a stable world.thing state.",
+      "Make weak points and hazards legible from the first view. Differentiate visual telegraph from actual damage region; avoid unavoidable damage or an attack continuing after the encounter ends.",
+      "Scale intensity with tested participant count where necessary; do not merely inflate health. Provide meaningful contribution opportunities and an explicit reward/result/cleanup."
+    ],
+    "checks": [
+      "A solo or intended minimum-group player can beat the boss using the taught responses, and cannot ignore the mechanics by standing in a safe exploit spot.",
+      "Each phase transition occurs once, health never goes below minimum, no damage after defeat.",
+      "A late joiner or host change receives current phase/countdown without resetting the fight."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Crafting AI for Epic Boss Battles in Warframe",
+        "url": "https://www.gdcvault.com/play/1023071/Crafting-AI-for-Epic-Boss"
+      },
+      {
+        "title": "Riot Games: Clarity in League",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"
+      }
+    ]
+  },
+  {
+    "id": "design-enemy-ai",
+    "title": "Purposeful NPC and enemy behavior with fair reactions",
+    "roles": [
+      "AI designer",
+      "AI programmer",
+      "encounter designer"
+    ],
+    "tags": [
+      "ai",
+      "npc",
+      "behavior"
+    ],
+    "triggers": [
+      "enemy ai",
+      "npc ai",
+      "bots",
+      "enemy behavior",
+      "pathfinding",
+      "stealth ai",
+      "patrol",
+      "attack ai",
+      "companion"
+    ],
+    "guidance": [
+      "Give agents a small explicit state set (idle/patrol, investigate, pursue, action, retreat/recover), a reason to transition, and bounded decision/repath cadence. Do not read hidden information or react on the exact frame of every player input.",
+      "Use world.ai.agent, goTo/follow/stop and world.ai.path; handle null path, blocked goals and recovery. world.ai.bt.sequence/selector/when/do or world.machine can organize more involved decisions.",
+      "For a shared agent, put its position/state into a host-controlled world.thing rather than spawning a separate active AI on each client. Make gameplay decisions on the host and cosmetic animation locally.",
+      "Give agents distinct roles and reaction delays rather than increasing all damage and speed. Keep spawn count/decision work bounded; remove defeated agents and timers."
+    ],
+    "checks": [
+      "NPC can patrol, discover a player, pursue, lose interest or recover from unreachable path, and complete its action cycle.",
+      "A player standing behind a permanent obstacle does not trigger an endless path recomputation or unjustified attack.",
+      "Two clients see one coherent shared encounter and no accumulating enemies after repeated resets."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Trees Company: Systemic AI Design in Just Cause 3",
+        "url": "https://www.gdcvault.com/play/1024020/Tree-s-Company-Systemic-AI"
+      },
+      {
+        "title": "GDC: Preparing AI Systems for God of War Ragnarok",
+        "url": "https://gdcvault.com/play/1029286/Preparing-AI-Systems-for-God"
+      }
+    ]
+  },
+  {
+    "id": "design-racing",
+    "title": "Racing and driving: handling, checkpoint integrity and track rhythm",
+    "roles": [
+      "vehicle designer",
+      "racing designer",
+      "level designer"
+    ],
+    "tags": [
+      "racing",
+      "vehicle",
+      "handling"
+    ],
+    "triggers": [
+      "race",
+      "racing game",
+      "kart",
+      "drift",
+      "driving",
+      "track",
+      "lap",
+      "racer",
+      "vehicle handling"
+    ],
+    "guidance": [
+      "Select an appropriate documented controller and ride: controller.mode='vehicle', world.ride('kart'...) or physics vehicle with physics:true and follow camera if genuinely needed. Tune braking, turning and speed on one test circuit.",
+      "Shape tracks as readable straights, turn approaches and recovery stretches. Provide landmarks and consistent barriers; space checkpoint gates so the player can see the next valid goal.",
+      "Use world.play.race with an ordered checkpoint list; host tracks standings and validates checkpoint order and finishing once. Don't count proximity to a finish as a completed lap.",
+      "Provide clear countdown, lap/position feedback, safe off-track recovery at a valid checkpoint and finish/rematch. Keep alternative routes legitimate and measurable."
+    ],
+    "checks": [
+      "A full valid circuit increments exactly one lap; reversing, crossing finish early or skipping a gate does not.",
+      "Every intended turn is navigable at target speeds with keyboard/touch, and a stuck player has a recovery path.",
+      "Two players receive consistent standings and distinct finish times; no results before the start."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Rocket League: The Road From Cult Classic to Surprise Success",
+        "url": "https://www.gdcvault.com/play/1023197/Rocket-League-The-Road-From"
+      },
+      {
+        "title": "GDC: Reinforcement Learning for Efficient Cars and Tracks Design in Racing Games",
+        "url": "https://www.gdcvault.com/play/1028060/Reinforcement-Learning-for-Efficient-Cars"
+      }
+    ]
+  },
+  {
+    "id": "design-sports",
+    "title": "Shared-object sports and scoring systems",
+    "roles": [
+      "sports game designer",
+      "physics gameplay designer",
+      "multiplayer designer"
+    ],
+    "tags": [
+      "sports",
+      "competition",
+      "shared-object"
+    ],
+    "triggers": [
+      "soccer",
+      "football game",
+      "basketball",
+      "sports game",
+      "ball game",
+      "goal scoring",
+      "hockey",
+      "volleyball"
+    ],
+    "guidance": [
+      "Prove one tactile shared-object interaction before adding special abilities or leagues. Use world.thing with carry or physics:true and stable shared body id, not a separately simulated scoring ball on each player.",
+      "Host checks scoring volumes and valid active phases; gate point assignment until the object has exited/reset. Separate point, possession, period and final result.",
+      "Create readable field boundaries, symmetrical competitive spawn and restart positions, legible goals and one-button interactions with touch support. Use world.play.match for explicit phases if appropriate.",
+      "Make passing, positioning and defense valuable, not merely the fastest action. Use clean score/time HUD and limited celebration that cannot interfere with the next kickoff."
+    ],
+    "checks": [
+      "One crossing of the scoring volume awards one point even across multiple simulation frames or host changes.",
+      "Out-of-bounds, goals, halftime/end and rematch reset the correct object and timers without stale point duplication.",
+      "Intended actions work for both sides at the same spawn distance, and one player can practice."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Rocket League: The Road From Cult Classic to Surprise Success",
+        "url": "https://www.gdcvault.com/play/1023197/Rocket-League-The-Road-From"
+      },
+      {
+        "title": "GDC: It IS Rocket Science! The Physics of Rocket League Detailed",
+        "url": "https://www.gdcvault.com/play/1025341/It-IS-Rocket-Science-The"
+      }
+    ]
+  },
+  {
+    "id": "design-card-game",
+    "title": "Card, deckbuilding and turn-based rules architecture",
+    "roles": [
+      "card game designer",
+      "systems designer",
+      "play design specialist"
+    ],
+    "tags": [
+      "cards",
+      "deckbuilding",
+      "turn-based"
+    ],
+    "triggers": [
+      "card game",
+      "trading card",
+      "tcg",
+      "deckbuilding",
+      "deck builder",
+      "card battle",
+      "mana",
+      "draw card",
+      "turn based card"
+    ],
+    "guidance": [
+      "Make a data-driven original card catalogue with stable ids, cost, eligibility, effect and concise rule text. Define deck/hand/discard/board zones, turn phases, legal targets, resource income and decisive end conditions before expanding the library.",
+      "Prototype a few contrasting archetypes and test the cost curve and interactions. Cards should create contextual choices, not simply superior versions of the same action.",
+      "Use world.play.cards for simple draw/play if its behavior meets the rules; otherwise explicit host state and validated actions. Do not put everyone's private hand contents in world.shared; existing browser-hosted game authority cannot guarantee secrecy against a malicious host.",
+      "Use a bounded resolution queue and event caps, reject invalid cost/turn/target/deck actions, and show actual current hand/board via HUD or native engine geometry; no DOM or network imports."
+    ],
+    "checks": [
+      "Deck composition, draw/discard, turn legality, costs and end result remain consistent after replaying scripted legal and illegal sequences.",
+      "A card's description accurately predicts its effect, and each archetype has at least one useful strength and counter.",
+      "No infinite effects, duplicate resolution or impossible turn advancement in bounded tests."
+    ],
+    "sources": [
+      {
+        "title": "Mark Rosewater: Nuts & Bolts #17: Finding Your Mechanics, Part 2",
+        "url": "https://magic.wizards.com/en/news/making-magic/nuts-and-bolts-17-finding-your-mechanics-part-2"
+      },
+      {
+        "title": "Mark Rosewater: Do the Math",
+        "url": "https://magic.wizards.com/en/news/making-magic/do-the-math"
+      }
+    ]
+  },
+  {
+    "id": "design-strategy",
+    "title": "Strategy, grid tactics and strategic economies",
+    "roles": [
+      "strategy designer",
+      "systems designer",
+      "level designer"
+    ],
+    "tags": [
+      "strategy",
+      "rts",
+      "tactics"
+    ],
+    "triggers": [
+      "rts",
+      "real time strategy",
+      "turn based strategy",
+      "tactics",
+      "grid battle",
+      "tower defense",
+      "strategy game",
+      "unit command"
+    ],
+    "guidance": [
+      "Define a strategic objective, finite resources, actions with opportunity costs, role-distinct units or pieces, and at least two viable strategic approaches. Avoid complexity that is only more buttons.",
+      "Use world.controller.mode='grid' or 'rts' and documented cursor/input mouse picking as appropriate. Preview selected cells or legal orders and validate bounds, occupancy, ownership and costs on the host.",
+      "Make unit or board state plain bounded JSON, use stable ids and host-owned world.thing or shared for common state; local visuals must not become rule authority.",
+      "For defense waves or AI turns, separate planning, execution and resolution with explicit timers; cap active unit counts and make invalid/stale orders harmless."
+    ],
+    "checks": [
+      "Illegal placement, negative resources, moves through blocked tiles and out-of-turn orders are rejected with feedback.",
+      "A min-maxed first strategy can be countered by a second tested approach; not every option is just an upgrade.",
+      "The match can reach final result and reset without orphaned units, queued actions or escalating timers."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Offworld Trading Company: An RTS Without Guns",
+        "url": "https://www.gdcvault.com/play/1024297/-Offworld-Trading-Company-An"
+      },
+      {
+        "title": "GDC: Designing Grand Strategy: Making the Mechanics of Total War",
+        "url": "https://gdcvault.com/play/1016700/Designing-Grand-Strategy-Making-the"
+      }
+    ]
+  },
+  {
+    "id": "design-survival-crafting",
+    "title": "Survival, resource scarcity and crafting interdependence",
+    "roles": [
+      "survival designer",
+      "crafting designer",
+      "economy designer"
+    ],
+    "tags": [
+      "survival",
+      "crafting",
+      "inventory"
+    ],
+    "triggers": [
+      "survival",
+      "crafting",
+      "base building",
+      "hunger",
+      "thirst",
+      "resource gathering",
+      "extraction",
+      "survive",
+      "inventory"
+    ],
+    "guidance": [
+      "Build a small gather/use/prepare/explore loop with a visible threat and recoverable failure. A resource should have a genuine decision attached; avoid multiplying needs meters that all punish the same activity.",
+      "Use world.play.inventory, loot, needs and builder as documented. Represent recipes and placement limits as data, consume inputs only after validating all requirements, and make full-inventory behavior explicit.",
+      "Place an accessible early resource route, safe return location, riskier better reward and reliable recovery after death. Show next recipe or goal and actual remaining needs, not unexplained decay.",
+      "Persist versioned bounded player progress with world.save, common world progress with host world.kept only if necessary. Browser saves are not authoritative inventories for anything of real value."
+    ],
+    "checks": [
+      "Every starter recipe is achievable; insufficient ingredients/full inventory leave the previous state intact.",
+      "Need timers and resources behave consistently across dt scales, death, restart and save reload.",
+      "The safest loop makes slower progress while the risky loop has a measurable benefit and danger."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Pacific Drive Under the Hood: Survival Fundamentals, Systems Design, and Speeding Past Tropes",
+        "url": "https://www.gdcvault.com/play/1035732/-Pacific-Drive-Under-the"
+      },
+      {
+        "title": "GDC: Mining Your Own Design: Crafting the Crafting System in Astroneer",
+        "url": "https://gdcvault.com/play/1026846/Mining-Your-Own-Design-Crafting"
+      }
+    ]
+  },
+  {
+    "id": "design-roguelike",
+    "title": "Roguelike runs and constrained procedural variation",
+    "roles": [
+      "procedural designer",
+      "level designer",
+      "systems designer"
+    ],
+    "tags": [
+      "roguelike",
+      "procedural",
+      "replayability"
+    ],
+    "triggers": [
+      "roguelike",
+      "roguelite",
+      "procedural generation",
+      "random dungeon",
+      "random levels",
+      "permadeath",
+      "randomized run",
+      "seeded dungeon"
+    ],
+    "guidance": [
+      "Separate the stable run rules, procedural content and optional permanent unlocks. A new run should create new decisions, not merely random colors or impossible layouts.",
+      "Use world.rand for deterministic setup on all clients; world.gen.dungeon and world.fx.tilemap are supported starting points. For runtime random rewards choose on the host and replicate the result, not independent client random rolls.",
+      "Validate connectivity from spawn to objective/exit, reachable resources, valid collision and difficulty budgets. Use bounded generation attempts with known-good fallback. Keep a reproducible seed or level description.",
+      "Define death, run reset and optional meta-progression explicitly. Do not repeat reward grants on resume; preserve only intentional progress in world.save."
+    ],
+    "checks": [
+      "Sample many deterministic seeds and confirm a traversable path to every mandatory objective; failing generation uses a valid fallback.",
+      "Same seed yields equivalent layout and rules on joining clients; new runs vary meaningful encounters.",
+      "Run death resets transient inventory/actors/timers according to design and preserves only chosen unlocks."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Procedural Level Design in Eldritch, David Pittman",
+        "url": "https://gdcvault.com/play/1022110/Level-Design-in-a-Day"
+      },
+      {
+        "title": "GDC: Rogue Legacy Design, Teddy Lee",
+        "url": "https://media.gdcvault.com/GDC2014/Presentations/Lee_Teddy_Rogue_Legacy_Design.pdf"
+      }
+    ]
+  },
+  {
+    "id": "design-puzzles",
+    "title": "Fair puzzle design and observable solution validation",
+    "roles": [
+      "puzzle designer",
+      "level designer",
+      "game designer"
+    ],
+    "tags": [
+      "puzzle",
+      "logic",
+      "teaching"
+    ],
+    "triggers": [
+      "puzzle",
+      "logic puzzle",
+      "escape room",
+      "match three",
+      "match3",
+      "switch puzzle",
+      "traps",
+      "puzzle game"
+    ],
+    "guidance": [
+      "Specify the rules, observable starting state, intended solution condition and allowed actions. Teach each rule alone before combining it with others; clues must relate to actual mechanics instead of guessing hidden information.",
+      "Use explicit state transitions; when using world.play.match3 or switch/carry objects, separate view from game state and ensure moves actually cause intended changes.",
+      "Make undo/reset available for reversible puzzles, and show whether an interaction succeeded. Avoid softlocks from consumed unique items or inaccessible objects; detect dead-end state or supply a restart.",
+      "For shared puzzles, the host validates move, turn or proximity and owns solution state. Don't treat color alone as the only clue; provide shape, position or text as appropriate."
+    ],
+    "checks": [
+      "A documented or test-derived sequence solves each puzzle from a fresh start.",
+      "Invalid moves leave state unchanged, and a mistaken sequence can undo/reset without reloading the whole game.",
+      "The key clue and state feedback are visible from intended views on phone and keyboard play."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Level Design Workshop: Solving Puzzle Design",
+        "url": "https://www.gdcvault.com/play/1023549/Level-Design-Workshop-Solving-Puzzle"
+      },
+      {
+        "title": "GDC: Teaching by Design: Tips for Effective Tutorials from Mushroom 11",
+        "url": "https://www.gdcvault.com/play/1024187/Teaching-by-Design-Tips-for"
+      }
+    ]
+  },
+  {
+    "id": "design-quest-rpg",
+    "title": "RPG quests, dialogue and consequence-driven player agency",
+    "roles": [
+      "quest designer",
+      "narrative designer",
+      "RPG systems designer"
+    ],
+    "tags": [
+      "rpg",
+      "quest",
+      "dialogue"
+    ],
+    "triggers": [
+      "rpg",
+      "quest",
+      "npc dialogue",
+      "dialogue tree",
+      "campaign",
+      "branching story",
+      "quest log",
+      "role playing",
+      "npc interaction"
+    ],
+    "guidance": [
+      "Write a small quest as motivation, player action, success condition, complication or choice, and consequence. Keep quest state separate from exposition; make objectives discoverable through play.",
+      "Use world.play.quests, dialogue or interaction prompts; track accepted/progressed/completed/rewarded state explicitly. Make choices available only when their prerequisites are satisfied, with a meaningful effect rather than cosmetic labels.",
+      "Use stable ids for quest, character and reward. Persist a bounded versioned save schema and migrate known older values defensively. Local player choices remain local unless the design explicitly makes the world state shared.",
+      "Give a visible current objective and recovery path if target/resource disappears. Recombine branches where appropriate but let consequential choices lead to different observable outcomes."
+    ],
+    "checks": [
+      "Accepting, completing, reloading and revisiting the quest cannot grant reward twice or skip required actions.",
+      "Two distinct choices produce demonstrably different state or follow-up, and all branches have readable next steps.",
+      "Quest text reflects actual progress and remains usable on touch using documented dialogue/menu controls."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Do (Say) The Right Thing: Choice Architecture, Player Expression, and Narrative Design in Fallout New Vegas",
+        "url": "https://gdcvault.com/play/1015758/Do-%28Say%29-The-Right-Thing"
+      },
+      {
+        "title": "GDC: Level Design Workshop: Balancing Action and RPG in Horizon Zero Dawn Quests",
+        "url": "https://gdcvault.com/play/1025177/Level-Design-Workshop-Balancing-Action"
+      }
+    ]
+  },
+  {
+    "id": "design-economy",
+    "title": "Virtual economies, sources/sinks and resource integrity",
+    "roles": [
+      "economy designer",
+      "systems designer",
+      "balance analyst"
+    ],
+    "tags": [
+      "economy",
+      "currency",
+      "pricing"
+    ],
+    "triggers": [
+      "game economy",
+      "virtual currency",
+      "shop",
+      "upgrade prices",
+      "currency balance",
+      "economy balance",
+      "crafting cost",
+      "resources",
+      "in game coins"
+    ],
+    "guidance": [
+      "Model each resource's source, sink, stock cap, cost and progression gate. Estimate earn/spend per typical session and compare early, mid and mature player paths using a small repeatable simulation.",
+      "Give spending choices opportunity cost and feedback before committing. Validate finite nonnegative integer amounts, affordability and inventory capacity before mutating; failed operations must not debit or duplicate resources.",
+      "Apply common economy mutations on the host after checking sender, phase and unique transaction intent; player world.save is editable browser progress and is never a secure ledger for anything of value.",
+      "Do not introduce real-money monetization, wallets or tokens unless explicitly asked. Keep core gameplay rewarding without payment; no deceptive scarcity or mandatory grinding."
+    ],
+    "checks": [
+      "Run earning/spending simulations for several play styles and flag unbounded stock, unreachable upgrades and obvious dominant loops.",
+      "Repeated clicks and insufficient funds cannot create negative balance, duplicate goods or lose currency on failure.",
+      "Saving/reloading at a transaction boundary retains exactly one accepted state change."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Gameplay System Design for Indies, Monica Fan",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
+      },
+      {
+        "title": "GDC: Fast Fail Your Systems with Modeling",
+        "url": "https://gdcvault.com/play/1021449/Fast-Fail-Your-Systems-with"
+      }
+    ]
+  },
+  {
+    "id": "design-progression",
+    "title": "Progression, unlocks and meaningful rewards",
+    "roles": [
+      "progression designer",
+      "systems designer",
+      "economy designer"
+    ],
+    "tags": [
+      "progression",
+      "rewards",
+      "unlocks"
+    ],
+    "triggers": [
+      "progression",
+      "xp",
+      "level up",
+      "skill tree",
+      "unlock",
+      "reward",
+      "achievement",
+      "loot rewards",
+      "upgrade tree"
+    ],
+    "guidance": [
+      "Define what mastery, access and power each progression tier grants. Prefer a small number of meaningful unlocks over arbitrary filler. Make the next achievable milestone visible.",
+      "Use world.play.progress and inventory/loot if appropriate; separate XP or unlock predicates from presentation. Rewards should acknowledge actual accomplishments rather than unconditional repeated clicks.",
+      "Choose explicit bounded reward curves and costs; compare novice and experienced paths so early progress is understandable and later progress not instantly exhausted. For competitive modes do not quietly sell or grant decisive power.",
+      "Save progress using versioned world.save JSON, and call world.award once after a verified accomplishment (stable achievement id). Do not present browser progress as anti-cheat proof or a real-value entitlement."
+    ],
+    "checks": [
+      "Exact threshold crossing awards a level/unlock once, including reload, replay or repeated update frames.",
+      "Progress indicator stays finite and accurate through maximum level, and a new player sees an attainable goal.",
+      "A simulated slow/typical/fast player reaches plausible milestones without required payment or infinite farming."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Gameplay System Design for Indies, Monica Fan",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
+      },
+      {
+        "title": "Riot Games: Preseason 2021 gameplay plans",
+        "url": "https://www.leagueoflegends.com/en-au/news/dev/preseason-2021-gameplay-plans/"
+      }
+    ]
+  },
+  {
+    "id": "design-balance",
+    "title": "Difficulty tuning and balance evidence",
+    "roles": [
+      "balance designer",
+      "systems designer",
+      "user researcher"
+    ],
+    "tags": [
+      "difficulty",
+      "balance",
+      "tuning"
+    ],
+    "triggers": [
+      "difficulty",
+      "balance game",
+      "too hard",
+      "too easy",
+      "overpowered",
+      "nerf",
+      "buff",
+      "difficulty curve",
+      "matchup",
+      "difficulty scaling"
+    ],
+    "guidance": [
+      "State the design target and player skill groups before changing mechanics. Distinguish skill checks, information failures, control failures and raw numerical tuning; don't solve every problem with health inflation.",
+      "Put parameters in inspectable named tables. Vary one variable or a bounded combination at a time and compare representative before/after scenarios and build paths.",
+      "Collect outcomes (win/loss, time, accuracy, action frequency, resource use) from repeatable tests. Monte Carlo or bot simulations can flag outliers; keep human playtest evidence distinct and report sample size.",
+      "Support optional difficulty choices for solo play without secretly changing online opponent rules. Balance alternatives around clear strengths and weaknesses; retain counterplay and accessibility."
+    ],
+    "checks": [
+      "Scripted trials show actual win/time/usage distribution and flag dominant/outlier mechanics with sample size.",
+      "A difficulty change modifies declared parameters and yields measurable challenge difference, not arbitrary unfair input response.",
+      "Existing intended paths, controls and shared game rules still work after tuning."
+    ],
+    "sources": [
+      {
+        "title": "Riot Games: Champion Balance Framework",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/dev-champion-balance-framework/"
+      },
+      {
+        "title": "GDC: UX Summit: Difficult Games by Data and Design",
+        "url": "https://www.gdcvault.com/play/1034838/UX-Summit-Difficult-Games-by"
+      }
+    ]
+  },
+  {
+    "id": "design-cooperative",
+    "title": "Cooperative objectives, interdependence and drop-in play",
+    "roles": [
+      "multiplayer designer",
+      "social systems designer",
+      "encounter designer"
+    ],
+    "tags": [
+      "co-op",
+      "teamwork",
+      "drop-in"
+    ],
+    "triggers": [
+      "co op",
+      "co-op",
+      "coop",
+      "cooperative",
+      "with friends",
+      "teamwork",
+      "multiplayer puzzle",
+      "cooperative game"
+    ],
+    "guidance": [
+      "Design one shared objective and give each participant a useful, understandable contribution. Encourage coordination through complementary abilities, information or positioning rather than requiring voice or a specific friend count unexpectedly.",
+      "Define minimum/maximum intended participation, join-in-progress, disconnect assistance and failure/retry behavior. Offer a solo fallback or state honestly when the mechanic needs another player.",
+      "Use world.shared for score/phase and host-authoritative things for common objects. Countdown durations and participant ids must tolerate host change and reconnect. Spectators do not occupy active roles.",
+      "Prevent one participant from locking everyone else out permanently; provide bounded retries, cooldowns and reassignment. Reward participation rather than only last hit or ownership of a common reward."
+    ],
+    "checks": [
+      "Intended minimum party and two real clients can complete objective; every role can contribute through supported controls.",
+      "Joining or leaving during an objective never duplicates rewards or leaves required action assigned to a nonexistent player.",
+      "Team state and win/loss are consistent across clients and reset once."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Designing for Co-Operative Play in an Open World",
+        "url": "https://gdcvault.com/play/1012565/Designing-for-Co-Operative-Play"
+      },
+      {
+        "title": "GDC: Designing Asymmetric Gameplay For Keep Talking and Nobody Explodes",
+        "url": "https://www.gdcvault.com/play/1023113/Designing-Asymmetric-Gameplay-For-Keep"
+      }
+    ]
+  },
+  {
+    "id": "design-competitive",
+    "title": "Competitive multiplayer fairness and meaningful match phases",
+    "roles": [
+      "competitive game designer",
+      "multiplayer designer",
+      "esports design analyst"
+    ],
+    "tags": [
+      "pvp",
+      "competition",
+      "match"
+    ],
+    "triggers": [
+      "competitive",
+      "pvp",
+      "versus",
+      "ranked",
+      "tournament",
+      "matchmaking",
+      "arena",
+      "team match",
+      "competitive multiplayer"
+    ],
+    "guidance": [
+      "Define eligibility, start conditions, round duration, victory and tie handling with explicit lobby/countdown/play/result/rematch phases. Use world.play.match or a host-owned equivalent; do not start score accumulation before the round.",
+      "Provide balanced spawn geometry, readable opposing roles, symmetric access to resources or intentional documented asymmetry, and a viable counter to each advantage.",
+      "Validate host-owned scoring and shared actions against phase, identity, range, cooldown and target. Account for smoothing and latency; existing world.net.positionAt can inform bounded historical position checks, not anti-cheat proof.",
+      "Ensure late joins, spectators, disconnections and host changes have clear rules and no duplicate wins. Do not market this browser-hosted prototype as secure ranked competition, prize payout or authoritative battle service."
+    ],
+    "checks": [
+      "Two clients agree on match phase, score, winner and tie rule; actions outside active phase are rejected.",
+      "Repeated score event, late join, host change and rematch cannot produce an extra point or stale winner.",
+      "Map/character balance is tested from both sides and differences are documented instead of silently favoring one seat."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Level Design Workshop: The Holy Grail of Multiplayer Level Design",
+        "url": "https://gdcvault.com/play/1025497/Level-Design-Workshop-The-Holy"
+      },
+      {
+        "title": "Riot Games: Counterplay principles",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/quick-gameplay-thoughts-may-14/"
+      }
+    ]
+  },
+  {
+    "id": "design-multiplayer-state",
+    "title": "Multiplayer state design, network constraints and safe handoff",
+    "roles": [
+      "network gameplay designer",
+      "technical designer",
+      "multiplayer programmer"
+    ],
+    "tags": [
+      "network-state",
+      "host",
+      "sync"
+    ],
+    "triggers": [
+      "multiplayer",
+      "sync",
+      "host migration",
+      "reconnect",
+      "late join",
+      "room",
+      "networked game",
+      "desync",
+      "hot update"
+    ],
+    "guidance": [
+      "Classify each datum explicitly as local presentation, local player state or common host-owned state. Register stable shared world.thing ids on every client with small plain JSON; only the host mutates world.shared/thing state.",
+      "Store round timers as countdowns, never local world.time timestamps. Initialize defensively after welcome or host transition, do not retain object references inside world.shared, and handle joining/spectating players appropriately.",
+      "Use world.send/on or act for discrete intents within documented message and rate limits; validate data type, bounds, fromId, phase, proximity and cooldown. Never send every frame or place secrets in replicated state.",
+      "Preserve intentional semantic progress during Studio-only hot handoff with paired synchronous ≤8 KiB JSON hooks when needed; validate old schema and distinguish a fresh restart from handoff. Do not claim public match migration or fully authoritative network security."
+    ],
+    "checks": [
+      "Two clients converge on host score/thing state, including host change and reconnect; malformed events are ignored without crashing.",
+      "Network events remain bounded during held input and idle play; no duplicated effects or oversized shared data.",
+      "Fresh-start and staged preview replacement both work; preserved progress is verified only when the compatible hook/path supports it."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Handling Network Latency Variation in Modern Warfare",
+        "url": "https://gdcvault.com/play/1026833/Handling-Network-Latency-Variation-in"
+      },
+      {
+        "title": "GDC: 8 Frames in 16ms: Rollback Networking in Mortal Kombat and Injustice 2",
+        "url": "https://www.gdcvault.com/play/1025021/8-Frames-in-16ms-Rollback"
+      }
+    ]
+  },
+  {
+    "id": "design-horror-tension",
+    "title": "Horror pacing, atmosphere and fair vulnerability",
+    "roles": [
+      "horror designer",
+      "level designer",
+      "encounter designer"
+    ],
+    "tags": [
+      "horror",
+      "pacing",
+      "tension"
+    ],
+    "triggers": [
+      "horror",
+      "scary game",
+      "survival horror",
+      "suspense",
+      "haunted",
+      "stealth horror",
+      "tension"
+    ],
+    "guidance": [
+      "Design tension as alternating anticipation, evidence, threat and relief. Establish a consistent world rule before introducing a surprising exception, and make it understandable in hindsight.",
+      "Create vulnerability through limited options or imperfect information, not by making controls arbitrary. Offer meaningful avoidance, hiding or escape where the fiction permits.",
+      "Use deliberate world lighting, fog, audio cues and environmental silhouettes instead of constant jump scares or darkening gameplay to illegibility; provide reduced-intensity options if adding shakes/flashes.",
+      "Use explicit threat state with timed and spatial triggers; stop sounds, hazards and actors on scene exit/reset. Bound intensity and avoid duplicating scares every frame."
+    ],
+    "checks": [
+      "Player can distinguish safe, suspicious and imminent threat at intended device brightness, with visual or audio alternatives if sound is unavailable.",
+      "A successful intended escape or avoidance strategy works repeatedly, and defeat conveys what happened.",
+      "Repeated entry, death/restart and scene exit do not layer unbounded effects or persistent threats."
+    ],
+    "sources": [
+      {
+        "title": "GDC: MORTIS 101: FAITH's Horror Design Toolkit, Mason Smith",
+        "url": "https://gdcvault.com/play/1027195/MORTIS-101-FAITH-s-Horror"
+      },
+      {
+        "title": "GDC: Shape and Shadow: Creating Horror in The Callisto Protocol",
+        "url": "https://www.gdcvault.com/play/1029307/Shape-and-Shadow-Creating-Horror"
+      }
+    ]
+  },
+  {
+    "id": "design-mechanic-teaching",
+    "title": "Teach mechanics through safe practice and escalating mastery",
+    "roles": [
+      "game designer",
+      "tutorial designer",
+      "level designer"
+    ],
+    "tags": [
+      "onboarding",
+      "learning",
+      "gameplay"
+    ],
+    "triggers": [
+      "tutorial",
+      "teach controls",
+      "first time player",
+      "onboarding",
+      "how to play",
+      "training",
+      "learn mechanics",
+      "help player"
+    ],
+    "guidance": [
+      "Show the player the first objective and one relevant action in their immediate environment. Require a simple success before asking for combinations; use actual gameplay rather than a wall of instructions.",
+      "Build a safe demonstration, a low-risk practice opportunity, then a higher stakes test of the same rule. Allow experienced players to skip explanations without bypassing game rules.",
+      "Use world.hud.text, contextual world.interact labels or world.hud.menu for brief instructions, and tailor keys/touch using world.input.touch. Never make required actions keyboard-only.",
+      "Track actual demonstrated success rather than a timer or dismissal click. On failure give contextual feedback and an obvious retry/checkpoint; clear completed hints and allow help to be reopened."
+    ],
+    "checks": [
+      "A first-time player reaches the first objective using only in-game cues; no external explanation required.",
+      "Tutorial completion reflects the required mechanic, and a mistake does not strand progress.",
+      "Touch and keyboard instructions match their inputs; dismissed help can be reopened without resetting progression."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Prime, Teach, Observe: Tutorializing Innovative Mechanics",
+        "url": "https://gdcvault.com/play/1021120/Prime-Teach-Observe-Tutorializing-Innovative"
+      },
+      {
+        "title": "GDC: Teaching by Design: Tips for Effective Tutorials from Mushroom 11",
+        "url": "https://www.gdcvault.com/play/1024187/Teaching-by-Design-Tips-for"
+      }
+    ]
+  },
+  {
+    "id": "design-designer-playtest",
+    "title": "Designer playtesting, telemetry and iterative decision records",
+    "roles": [
+      "game designer",
+      "user researcher",
+      "gameplay QA analyst"
+    ],
+    "tags": [
+      "playtest",
+      "design-validation",
+      "iteration"
+    ],
+    "triggers": [
+      "playtest",
+      "test gameplay",
+      "test game design",
+      "fun test",
+      "gameplay qa",
+      "designer testing",
+      "balance test",
+      "play through"
+    ],
+    "guidance": [
+      "Before testing, choose a question and observable evidence: completion path, failure reason, time to success, input response, comprehension or balance. Record version, scenario, controls and expected outcomes.",
+      "Exercise the actual start-to-finish path plus deliberate failure, restart, edge input, touch and intended multiplayer. Use the supported browser test environment; headless engine probes are useful for trusted test fixtures, but never import untrusted generated game code directly into Node.",
+      "Collect explicit observations separately from interpretations. Automated smoke tests cannot prove fun, usability, or balance; report if a test is unavailable or not yet performed. Compare a targeted change against the same scenario.",
+      "Inspect game logic state and screenshots, not merely absence of console errors. Preserve existing mechanics and regression cases; avoid ornamental changes that mask a broken objective."
+    ],
+    "checks": [
+      "At least one named success and failure path is tested with expected vs observed results, and any untested path is explicitly listed.",
+      "Evidence includes outcome/state and readable feedback, not just an engine load or screenshot.",
+      "A follow-up change is evaluated against the same versioned scenario without claiming unperformed human playtests."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Moving the Needle: User Research at the End of the Production Cycle",
+        "url": "https://www.gdcvault.com/play/1022163/Moving-the-Needle-User-Research"
+      },
+      {
+        "title": "GDC: AI Summit: Automated Game Testing Using a Numeric Domain Independent AI Planner",
+        "url": "https://www.gdcvault.com/play/1027236/AI-Summit-Automated-Game-Testing"
+      }
+    ]
+  }
+]

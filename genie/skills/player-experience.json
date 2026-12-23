@@ -1,0 +1,1189 @@
+[
+  {
+    "id": "ux-research-and-usability",
+    "title": "Player research and usability testing",
+    "roles": [
+      "UX researcher",
+      "Game UX designer",
+      "Playtest coordinator"
+    ],
+    "tags": [
+      "research",
+      "usability",
+      "playtesting",
+      "player experience"
+    ],
+    "triggers": [
+      "ux research",
+      "usability test",
+      "player feedback",
+      "players are confused",
+      "playtest usability",
+      "first impression",
+      "find friction"
+    ],
+    "guidance": [
+      "Define the intended player, platform, genre familiarity and session goal before changing interface design; distinguish observations from hypotheses.",
+      "Create three realistic tasks such as starting a match, learning an ability and recovering from a mistake; observe unprompted behavior rather than explaining the answer to the tester.",
+      "Record task completion, time to first meaningful action, incorrect inputs, abandonment points and recurring questions, then prioritize one or two high-friction obstacles by severity and frequency.",
+      "Use Genie’s isolated browser tests and screenshot evidence for mechanical regressions; they do not substitute for actual player research or establish retention, satisfaction or market fit.",
+      "Do not add tracking networks, collect personal data, claim real user studies or invent analytics; report prototype observations separately from verified player feedback."
+    ],
+    "checks": [
+      "A task script, measurable success criteria and a concrete hypothesis exist before implementation.",
+      "At least one before/after route is tested with recorded actual observations, or clearly marked untested if no participants are available.",
+      "A report distinguishes automated smoke coverage from human playtest findings."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: UI and UX design",
+        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+      },
+      {
+        "title": "Roblox Creator Hub: Prototyping",
+        "url": "https://create.roblox.com/docs/production/game-design/prototyping"
+      }
+    ]
+  },
+  {
+    "id": "ux-information-architecture",
+    "title": "Information architecture and visual navigation consistency",
+    "roles": [
+      "Information architect",
+      "UX designer",
+      "Game UI designer",
+      "UI art director"
+    ],
+    "tags": [
+      "menus",
+      "navigation",
+      "information hierarchy",
+      "interaction",
+      "visual design",
+      "consistency"
+    ],
+    "triggers": [
+      "information hierarchy",
+      "menu navigation",
+      "menu flow",
+      "organize interface",
+      "clean up ui",
+      "back button",
+      "screen flow",
+      "polish ui",
+      "visual ui style",
+      "consistent interface",
+      "visual language",
+      "style guide"
+    ],
+    "guidance": [
+      "Map screens as a small state machine with explicit entry, available actions, back route and exit cleanup; prefer established genre vocabulary and stable destinations over decorative flourishes.",
+      "Use world.machine or a simple local state enum to manage generated-game screens; put shared gameplay phase in host-owned world.shared, not in each client's menu state.",
+      "Use world.hud.menu for compact choices: it supports at most five options and closes after selection; reserve its Z/X/C/V/B inputs and clear context-specific HUD items on exit.",
+      "Avoid deep menu nesting, unexplained icon-only actions and accidental state changes; provide an explicit Back or Cancel choice on secondary screens.",
+      "The BUIDL creator uses React app components; generated game.js uses the in-frame world API, not creator panels, raw DOM or direct app routes.",
+      "Define and consistently reuse an original visual vocabulary for primary, secondary, warning, disabled, resource and progress states; retain semantic labels, readable controls and the established genre/task hierarchy when decorative assets or effects are disabled."
+    ],
+    "checks": [
+      "A player can reach game start, help and settings, then return using only supported input methods.",
+      "Every screen has a visible title, stable primary action and reversible navigation when applicable.",
+      "Repeated navigation leaves no stale menu buttons, duplicate callbacks or gameplay actions triggered behind a menu.",
+      "Recurring action and status meanings stay consistent across representative menus, HUD and results; ornamental art never obscures a required control."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 112: UI navigation",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/112"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Design principles",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/design-principles"
+      },
+      {
+        "title": "Roblox Creator Hub: UI and UX design",
+        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+      }
+    ]
+  },
+  {
+    "id": "ux-title-and-launch-flow",
+    "title": "Title screen and fast entry into play",
+    "roles": [
+      "Game UI designer",
+      "Creative director",
+      "UX designer"
+    ],
+    "tags": [
+      "title screen",
+      "main menu",
+      "game start",
+      "first impression"
+    ],
+    "triggers": [
+      "title screen",
+      "main menu",
+      "start screen",
+      "press start",
+      "new game",
+      "continue game",
+      "mode select",
+      "character select"
+    ],
+    "guidance": [
+      "Give the title screen a distinctive original composition, one clear Play or Continue action, accessible settings and concise mode selection; do not cover the whole scene with competing labels.",
+      "Use world.scenes or a local state machine to move between title, selection and gameplay, cleaning old HUD entries, scene timers and selection state when transitioning.",
+      "For a title hero preview, use a stable camera composition and optional cosmetic scene motion rather than a mandatory long cinematic; preserve a fast repeat-entry route.",
+      "Only offer Continue if valid world.save.get() progress exists and a mode if its rules are implemented; do not claim login, downloads, ranked matchmaking or platform-level services from an in-game menu.",
+      "Keep accessibility and input help available before the player enters a timed or dangerous activity."
+    ],
+    "checks": [
+      "A fresh save and a valid existing save reach clearly different, correct start choices.",
+      "Starting the supported mode once produces exactly one game scene; pressing repeatedly cannot create duplicate sessions.",
+      "The title and choices fit a narrow phone and landscape without hiding the primary action."
+    ],
+    "sources": [
+      {
+        "title": "Apple Human Interface Guidelines: Designing for games",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/designing-for-games"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 112: UI navigation",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/112"
+      }
+    ]
+  },
+  {
+    "id": "ux-gameplay-hud",
+    "title": "Gameplay HUD hierarchy and readable status meters",
+    "roles": [
+      "HUD designer",
+      "Game UI designer",
+      "Gameplay programmer"
+    ],
+    "tags": [
+      "hud",
+      "meters",
+      "status",
+      "visual hierarchy",
+      "readability"
+    ],
+    "triggers": [
+      "hud",
+      "health bar",
+      "stamina bar",
+      "boss health",
+      "score display",
+      "round timer",
+      "ammo count",
+      "cooldown indicator",
+      "minimal ui"
+    ],
+    "guidance": [
+      "Prioritize information by action urgency: immediate threat, current resources and objective first; low-frequency statistics and long inventories belong in on-demand screens.",
+      "Use stable keys with world.hud.text and world.hud.bar(key, clampedFraction, label, position); derive labels and values from the same actual state, not from independently timed visual counters.",
+      "Use the documented seven HUD anchors and limit multiline text and simultaneously visible meters because the engine's corner columns are narrow, especially beside mobile controls.",
+      "Keep identity, status and numeric values readable over busy scenery; prefer labels plus filled extent over arbitrary color-only meters; place center announcements away from the aiming or fighting area.",
+      "Clear obsolete items by key at state changes, cap transient toasts and retain actionable failure descriptions as persistent text until resolved."
+    ],
+    "checks": [
+      "Taking damage, using a resource and changing an objective update the corresponding numeric text and fill without stale duplicates.",
+      "At 390x844 and 844x390, vital HUD text is readable and does not cover touch controls or the central target.",
+      "At zero, full and invalid resource values no misleading fraction, NaN or overlapping meter appears."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Create HUD meters",
+        "url": "https://create.roblox.com/docs/tutorials/use-case-tutorials/ui/create-hud-meters"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 101: Text display",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/101"
+      }
+    ]
+  },
+  {
+    "id": "ux-typography-contrast",
+    "title": "Game typography, contrast and text legibility",
+    "roles": [
+      "UI visual designer",
+      "Typography designer",
+      "Accessibility specialist"
+    ],
+    "tags": [
+      "typography",
+      "contrast",
+      "text",
+      "legibility"
+    ],
+    "triggers": [
+      "typography",
+      "font size",
+      "unreadable text",
+      "text contrast",
+      "font hierarchy",
+      "readability",
+      "large text",
+      "text scale"
+    ],
+    "guidance": [
+      "Use restrained type hierarchy: large section or mode names, ordinary readable body labels and small secondary details only when nonessential.",
+      "Use plain concise HUD strings; world.hud.text has no per-item font-size, font-file or arbitrary CSS styling API, so avoid inventing one or injecting HTML.",
+      "Review contrast against worst-case bright and dark gameplay backgrounds, not only a static menu; aim for 4.5:1 normal important text and 3:1 large text where applicable.",
+      "Prefer short numeric labels and line breaks to compressed paragraphs; check that labels remain distinct at mobile aspect ratios.",
+      "If persistent text scaling, opaque backplates or font configuration are required, identify the actual engine UI capability gap and implement it only in an explicitly authorized engine/UI scope."
+    ],
+    "checks": [
+      "Representative critical text passes an actual contrast measurement where measurable; unsupported measurement is marked unverified.",
+      "Score, settings and prompts are readable at desktop and narrow phone widths without abbreviation ambiguity.",
+      "Any claimed size/contrast customization measurably affects the important texts it describes."
+    ],
+    "sources": [
+      {
+        "title": "W3C WCAG 2.2: Understanding Contrast (Minimum)",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Typography",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/typography"
+      }
+    ]
+  },
+  {
+    "id": "ux-action-affordances",
+    "title": "Interaction prompts and in-world affordances",
+    "roles": [
+      "Interaction designer",
+      "Level UX designer",
+      "Gameplay programmer"
+    ],
+    "tags": [
+      "interaction",
+      "affordance",
+      "prompts",
+      "environment"
+    ],
+    "triggers": [
+      "interact button",
+      "interaction prompts",
+      "action prompt",
+      "usable objects",
+      "pickup prompt",
+      "context sensitive controls",
+      "door interaction",
+      "quest marker"
+    ],
+    "guidance": [
+      "Make the object and permitted action identifiable before approach through placement, shape, animation or a readable nearby label; provide meaning without relying on a single color.",
+      "Use world.interact(objectOrThingId, {label, range, onUse}) for range-based prompts and the built-in E/touch flow; choose an honest range and concise verb.",
+      "onUse runs on the local client's machine: request shared outcomes with world.act or world.send, validate against current host state, and avoid presenting success before a consequential shared action resolves.",
+      "Distinguish available, blocked, cooldown and completed states, explaining the exact reason when a player cannot interact; clear or change labels when the state changes.",
+      "Do not bind ordinary actions to E or Digit1-4 independently of the built-in interact and emote controls; avoid prompts overlapping other actions or covering aiming targets."
+    ],
+    "checks": [
+      "Walking into and out of range displays and removes the correct prompt; keyboard and actual touch tap exercise the same action.",
+      "Out-of-range, already-used and unavailable interactions do not mutate state, and show useful feedback.",
+      "Two clients see a shared door or pickup change once rather than applying competing local outcomes."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: UI and UX design",
+        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Design principles",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/design-principles"
+      }
+    ]
+  },
+  {
+    "id": "ux-action-binding-remaps",
+    "title": "Accessible action binding and remappable input",
+    "roles": [
+      "Input systems designer",
+      "Accessibility specialist",
+      "Gameplay engineer"
+    ],
+    "tags": [
+      "input",
+      "keyboard",
+      "remap",
+      "accessibility"
+    ],
+    "triggers": [
+      "remap controls",
+      "keybinds",
+      "key bindings",
+      "custom controls",
+      "input buffering",
+      "hold versus toggle",
+      "one handed controls",
+      "keyboard only"
+    ],
+    "guidance": [
+      "Separate semantic actions such as confirm, dash and inventory from physical inputs using world.input.bind(name, ...codes), input.action and input.actionPressed; use pressed for one-shot actions and down for sustained actions.",
+      "Check conflicts with movement, E interaction, 1-4 emotes, menu Z/X/C/V/B and Studio Enter/Shift+Tab escape behavior; do not steal focus or duplicate a gameplay action.",
+      "Use input.rebind(physicalCode, logicalCode) for supported remaps; reset by passing the physical code without a destination and record only a validated allowlist of mappings in the player's save.",
+      "Offer single-press or toggle alternatives for nonessential rapid tapping, repeated actions and prolonged holds; preserve meaningful timing in the core competitive mechanic unless an alternate mode is explicitly designed.",
+      "Update button and tutorial hints from the binding data; never advertise a remap UI, assistive input or input device that the runtime does not actually support."
+    ],
+    "checks": [
+      "Remapping changes the physical key that performs the intended action, updates its hint and survives reload; Reset restores default mapping.",
+      "A held key released during focus loss or remap does not remain active, and a one-shot press triggers once.",
+      "The alternative digital action completes the same nonessential task without rapid tapping or a required chord."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 107: Input",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/107"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Game controls",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/game-controls"
+      }
+    ]
+  },
+  {
+    "id": "ux-controller-parity",
+    "title": "Gamepad control parity and navigation",
+    "roles": [
+      "Controller UX designer",
+      "Input engineer",
+      "Cross-platform QA"
+    ],
+    "tags": [
+      "gamepad",
+      "controller",
+      "navigation",
+      "input"
+    ],
+    "triggers": [
+      "gamepad support",
+      "controller support",
+      "xbox controller",
+      "playstation controller",
+      "controller navigation",
+      "d pad",
+      "analog stick"
+    ],
+    "guidance": [
+      "Map game actions onto the runtime's actual standard gamepad-to-key inputs and read input.move for combined stick/keyboard/touch movement; inspect the engine mapping before promising a particular face-button label.",
+      "Default bindings include A-to-Space, face buttons mapped to KeyF/KeyE/KeyQ, arrows via D-pad and the right trigger supplying the action mouse input; check the connected device rather than treating a keyboard-only code as controller-supported.",
+      "world.hud.menu exposes Z/X/C/V/B, not a built-in gamepad carousel; for controller-accessible choices implement an explicit D-pad selection and supported confirm/cancel path, showing selection in HUD text.",
+      "Design movement and camera actions for analog values and allow digital alternatives for essential navigation; use input.pad.connected only if the current runtime field is confirmed.",
+      "Suppress simultaneous confirm and combat actions while in a menu and test disconnect/reconnect behavior, rather than inventing haptics or native device-control APIs."
+    ],
+    "checks": [
+      "Real or emulated standard controller can enter, navigate, confirm and exit supported game screens without a mouse.",
+      "Disconnecting a controller releases held state and the keyboard remains usable.",
+      "Button hints match actual mapped actions; controller-only testing is marked unverified if no connected/emulated pad was exercised."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Gamepad input",
+        "url": "https://create.roblox.com/docs/input/gamepad"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Game controls",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/game-controls"
+      }
+    ]
+  },
+  {
+    "id": "ux-mobile-touch",
+    "title": "Responsive touch controls and mobile layouts",
+    "roles": [
+      "Mobile UX designer",
+      "Cross-platform designer",
+      "UI engineer"
+    ],
+    "tags": [
+      "touch",
+      "mobile",
+      "responsive",
+      "controls"
+    ],
+    "triggers": [
+      "touch controls",
+      "mobile controls",
+      "phone ui",
+      "portrait mode",
+      "landscape mode",
+      "virtual joystick",
+      "touch buttons",
+      "left handed"
+    ],
+    "guidance": [
+      "Design for real phone portrait and landscape, tablets and desktop from the start. Use world.input.touch for concise touch hints; account for the built-in left stick, right-side look area and action/jump zone.",
+      "Reuse input.move, mouse.down/clicked and world.hud.button(code, shortLabel) rather than a second virtual joystick; custom HUD buttons act as supported keyboard code inputs and must have corresponding real actions.",
+      "Reserve a limited number of context-appropriate buttons and clear them by code when leaving a state. Avoid tiny menu labels, accidental simultaneous taps and reliance on hover, scroll-wheel or right-click.",
+      "Use browser target-size guidance for app/engine controls, aiming at least 44 CSS pixels where possible, and test the actual engine-owned controls instead of claiming arbitrary layout/sizing or handedness APIs in game.js.",
+      "If movable controls, handedness or larger touch targets require engine layout changes, state the capability gap and keep a functional simpler input route."
+    ],
+    "checks": [
+      "At 390x844 and 844x390 the player can move, aim, perform every essential action and close menus without stuck input or clipping.",
+      "Actual hit targets and spacing are checked, not inferred from labels; a missed tap never triggers an adjacent destructive action.",
+      "Touch hints and custom controls disappear or change at the correct phase; keyboard remains functional."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Mobile input",
+        "url": "https://create.roblox.com/docs/input/mobile"
+      },
+      {
+        "title": "W3C WCAG 2.2: Understanding Target Size (Minimum)",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html"
+      }
+    ]
+  },
+  {
+    "id": "ux-contextual-onboarding",
+    "title": "First-time experience and contextual onboarding",
+    "roles": [
+      "Onboarding designer",
+      "Game UX designer",
+      "Tutorial designer"
+    ],
+    "tags": [
+      "tutorial",
+      "onboarding",
+      "ftue",
+      "learnability"
+    ],
+    "triggers": [
+      "onboarding",
+      "tutorial",
+      "first time user experience",
+      "teach controls",
+      "training intro",
+      "how to play",
+      "new player experience"
+    ],
+    "guidance": [
+      "Lead with a safe, achievable action that demonstrates the core loop; teach one relevant verb and its effect, then let the player act before introducing the next mechanic.",
+      "Use a small local tutorial state machine and actual success predicates, not elapsed wait time; guide interactable targets with world.interact and short HUD text that varies for touch.",
+      "Provide optional replayable help and a safe skip path; do not gate continuing gameplay behind lengthy reading, intros or a required expert input.",
+      "Store a versioned completed-step flag only on meaningful completion, merge it into world.save.get()/set() data, and provide a replay tutorial option without deleting progress.",
+      "Treat completion rates and time-to-fun as hypotheses until measured; test first launch and return launch separately."
+    ],
+    "checks": [
+      "Fresh players see the correct first instruction, can demonstrate it, and only then proceed.",
+      "Repeat or skipped tutorial does not erase progress, award duplicate rewards or block the main game.",
+      "Keyboard and touch users can finish every required learning step with the displayed controls."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Onboarding",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding"
+      },
+      {
+        "title": "Roblox Creator Hub: Onboarding techniques",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+      }
+    ]
+  },
+  {
+    "id": "ux-responsive-feedback",
+    "title": "Action feedback, resource cues and recoverable errors",
+    "roles": [
+      "Interaction designer",
+      "Game feel designer",
+      "HUD designer"
+    ],
+    "tags": [
+      "feedback",
+      "status",
+      "errors",
+      "game feel"
+    ],
+    "triggers": [
+      "game feel feedback",
+      "button feedback",
+      "action feedback",
+      "why not feedback",
+      "cooldown feedback",
+      "hit feedback",
+      "resource feedback",
+      "error message"
+    ],
+    "guidance": [
+      "Show input acknowledgement immediately, successful outcome when confirmed, and explicit failure reason such as cooldown remaining, insufficient stamina or target out of range.",
+      "Combine concise HUD text or changing meter label with contextual visuals and optional world.sound('hit'|'coin'|'win'|'lose'); no result should depend only on sound or color.",
+      "Use world.hud.toast for event-level notifications only, not every frame; the runtime retains at most four short toasts. Persistent errors and required actions stay as HUD text until corrected.",
+      "Resolve consequential multiplayer outcomes from host-owned shared state or validated event acknowledgements; local cue may acknowledge input without claiming damage, loot or victory yet.",
+      "Resource failure must not consume another resource, queue an unintended action or mask a real error with a cosmetic animation."
+    ],
+    "checks": [
+      "Success, cooldown, insufficient resource, out-of-range and server-rejected cases produce different accurate feedback.",
+      "Repeated invalid presses do not spam multiple toasts or change unrelated game state.",
+      "Playing muted still communicates every essential outcome and next corrective action."
+    ],
+    "sources": [
+      {
+        "title": "Apple Human Interface Guidelines: Feedback",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/feedback/"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 115: Error messages and destructive actions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/115"
+      }
+    ]
+  },
+  {
+    "id": "ux-noncolor-accessibility",
+    "title": "Non-color-dependent and color-vision-accessible UI",
+    "roles": [
+      "Accessibility designer",
+      "Visual UI designer",
+      "Gameplay UX designer"
+    ],
+    "tags": [
+      "color",
+      "accessibility",
+      "status",
+      "readability"
+    ],
+    "triggers": [
+      "color blind",
+      "colorblind mode",
+      "color vision",
+      "team colors",
+      "non color indicator",
+      "accessible palette",
+      "red green"
+    ],
+    "guidance": [
+      "Every essential color-coded state also needs an independent signifier: ally/enemy text, shape, directional marker, patterned geometry or explicit numerical status.",
+      "Keep team and item identity encoded consistently across the arena, objective, scoreboard and minimap rather than changing meaning by screen.",
+      "Use available HUD labels and distinct world meshes/material patterns; world.hud.map dots expose color only, so use a companion text legend or other cues for critical categories and do not claim a shape API for map dots.",
+      "Prefer contrast across lightness as well as hue; optional accessible palettes must affect the actual indicators, not merely a toggle stored in settings.",
+      "Check deuteranopia/protanopia/tritanopia and grayscale simulations where available, and distinguish simulated checks from actual players with color-vision differences."
+    ],
+    "checks": [
+      "All key statuses and opponent/ally distinctions remain understandable in a grayscale screenshot.",
+      "A selected palette changes the intended critical world/HUD indicators while preserving distinct values and labels.",
+      "Any map marker distinction essential to gameplay has an alternative identification method."
+    ],
+    "sources": [
+      {
+        "title": "W3C WCAG 2.2: Understanding Use of Color",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 103: Additional channels for visual and audio cues",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/103"
+      }
+    ]
+  },
+  {
+    "id": "ux-captions-and-audio-cues",
+    "title": "Captions, dialogue subtitles and multimodal cues",
+    "roles": [
+      "Accessibility specialist",
+      "Audio UX designer",
+      "Narrative UI designer"
+    ],
+    "tags": [
+      "captions",
+      "subtitles",
+      "audio",
+      "accessibility"
+    ],
+    "triggers": [
+      "captions",
+      "subtitles",
+      "sound cues",
+      "deaf accessibility",
+      "dialogue subtitles",
+      "speaker name",
+      "audio accessibility"
+    ],
+    "guidance": [
+      "Provide text alternatives for important speech, objectives, nearby alarms and offscreen gameplay sound; include speaker or cue identity and direction when it changes player decisions.",
+      "Use world.hud.text with short, readable lines and a stable caption location; synchronize caption start/end with the actual sound or dialogue state using the game's timer, not an unrelated animation.",
+      "Use world.play.dialogue for structured dialogue choices with authored text; avoid claiming automatic speech transcription, TTS, live voice chat or system screen-reader integration from the existing game API.",
+      "Allow captions independently of music and sound effect volume; keep essential directional/effect descriptions readable even when players mute audio.",
+      "Do not obscure timing-critical HUD, interaction prompts or touch controls with captions; retain necessary non-audio cues in all settings."
+    ],
+    "checks": [
+      "A muted playthrough can understand the same objective and important sound-driven events as the audible playthrough.",
+      "Simultaneous speech and alerts are intelligible, attributed and clear at phone size without stale caption text.",
+      "Caption setting can be changed before gameplay and persists without muting unrelated channels."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 104: Subtitles and captions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/104"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 103: Additional channels for visual and audio cues",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/103"
+      }
+    ]
+  },
+  {
+    "id": "ux-motion-and-photosensitivity",
+    "title": "Reduced motion, comfortable cameras and photosensitivity",
+    "roles": [
+      "Accessibility designer",
+      "Camera designer",
+      "VFX UX specialist"
+    ],
+    "tags": [
+      "motion",
+      "accessibility",
+      "camera",
+      "visual comfort"
+    ],
+    "triggers": [
+      "reduced motion",
+      "motion sickness",
+      "screen shake",
+      "camera shake",
+      "camera bob",
+      "flashing effects",
+      "photosensitivity",
+      "fov settings"
+    ],
+    "guidance": [
+      "Make cosmetic camera shake, quick zooms, background motion and celebratory bursts optional or reduced by default; keep the mechanics and warnings understandable without those effects.",
+      "Gate calls to world.shake, world.cinematic and cosmetic particle effects behind a validated local motion preference; include explicit settings and never claim operating-system preference support unless that engine/app behavior is verified.",
+      "Do not use repeated full-screen saturated red or high-contrast flashes for damage or difficulty cues; avoid rapid flashing by design and test worst-case simultaneous effects rather than relying on a safety warning.",
+      "Use documented controller.distance, height, shoulder and sensitivity where applicable; do not invent camera-FOV or haptic settings. Provide camera controls only when the actual runtime supports them.",
+      "Never remove core collision, telegraph timing or competitive information as an incidental effect of a reduced-motion mode."
+    ],
+    "checks": [
+      "Reduced-motion mode disables the identified nonessential world.shake/camera effects while preserving the same game-state and event timing.",
+      "Damage and rapid repeated effects do not cause deliberate rapid full-screen flashing; review captures of the worst-case sequence.",
+      "Camera and motion preferences are adjustable and independently resettable; platform preference or flash compliance is not claimed without evidence."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 117: Visual distractions and motion settings",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"
+      },
+      {
+        "title": "W3C WCAG 2.2: Understanding Three Flashes or Below Threshold",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html"
+      }
+    ]
+  },
+  {
+    "id": "ux-pause-resume-and-confirmation",
+    "title": "Pause, resume, restart and destructive-action confirmation",
+    "roles": [
+      "Game UX designer",
+      "Game state programmer",
+      "Accessibility specialist"
+    ],
+    "tags": [
+      "pause",
+      "resume",
+      "confirmation",
+      "game state"
+    ],
+    "triggers": [
+      "pause menu",
+      "resume countdown",
+      "restart confirmation",
+      "quit match",
+      "forfeit confirmation",
+      "pause on focus loss",
+      "cancel action",
+      "solo pause"
+    ],
+    "guidance": [
+      "Separate local menu state from shared match state. In solo, intentionally gate movement, combat and simulation systems while paused; in multiplayer a local menu never claims to pause other players' authoritative match.",
+      "Provide a clear Resume, Settings, Restart and Leave/Back route, reserving confirmation for actions that actually discard progress or forfeit a match; Cancel keeps state unchanged.",
+      "Use a game-time countdown or explicit ready state for solo resume where retaliation would otherwise be unfair; do not advance paused hazards under the countdown.",
+      "Use game-owned state gates rather than inventing world.pause or triggering creator-side Restart; the Studio Pause/Restart controls are separate from generated game behavior.",
+      "After a menu exits or focus loss, require a fresh input edge for attacks/confirmation so the key or tap used to leave the menu does not trigger a gameplay action."
+    ],
+    "checks": [
+      "Solo pause freezes applicable timers and movement; resume preserves position and uses the declared countdown without stray input.",
+      "Two-client test shows a local menu does not freeze the opponent's active match.",
+      "Canceling Restart/Leave preserves progress and the game only commits the destructive action once after confirmation."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 115: Error messages and destructive actions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/115"
+      },
+      {
+        "title": "W3C WCAG 2.2: Understanding Pause, Stop, Hide",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide"
+      }
+    ]
+  },
+  {
+    "id": "ux-settings-preference-model",
+    "title": "Player settings, accessibility options and reset",
+    "roles": [
+      "Settings UX designer",
+      "Accessibility specialist",
+      "UI systems engineer"
+    ],
+    "tags": [
+      "settings",
+      "preferences",
+      "audio",
+      "accessibility"
+    ],
+    "triggers": [
+      "settings menu",
+      "audio options",
+      "volume sliders",
+      "accessibility menu",
+      "reset settings",
+      "camera sensitivity",
+      "difficulty settings",
+      "player preferences"
+    ],
+    "guidance": [
+      "Organize settings into meaningful categories such as input, audio, camera, accessibility and gameplay; expose relevant options before they become needed and keep a known default.",
+      "Use real world.audio.volume('master'|'music'|'sfx', 0..1) and supported controller/ability settings; use compact key/touch options for increment/decrement rather than pretending world.hud has a slider, checkbox or arbitrary DOM UI API.",
+      "Persist settings with a small versioned object inside world.save data, merging with existing progress; validate ranges, types and unsupported older fields before applying changes.",
+      "Keep UI labels and actual runtime effects synchronized, avoid automatically changing balance or difficulty without the player's explicit choice, and provide a Reset settings option that does not delete saves.",
+      "Do not imply global browser, device, accessibility or account preference synchronization unless the current platform integration genuinely supports it."
+    ],
+    "checks": [
+      "Each supported option affects the intended live behavior and displays the actual selected value.",
+      "Reload restores preferences; resetting them restores documented defaults without altering campaign, inventory or profile progress.",
+      "Malformed/missing save settings fall back to safe defaults and do not crash or lock player input."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 112: UI navigation",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/112"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 115: Error messages and destructive actions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/115"
+      }
+    ]
+  },
+  {
+    "id": "ux-save-and-checkpoint-feedback",
+    "title": "Save, checkpoint, continue and recovery UX",
+    "roles": [
+      "Progression UX designer",
+      "Gameplay systems engineer",
+      "Save systems QA"
+    ],
+    "tags": [
+      "saves",
+      "checkpoint",
+      "continue",
+      "recovery"
+    ],
+    "triggers": [
+      "save system",
+      "autosave",
+      "checkpoint",
+      "continue game",
+      "reload progress",
+      "save backup",
+      "progress recovery",
+      "resume progress"
+    ],
+    "guidance": [
+      "Design checkpoints at comprehensible, safe milestones; communicate what has been saved and what may be lost if leaving, while avoiding repetitive writes during every frame.",
+      "Use world.save.get()/set(data) for at most 16 KiB of local player progress, version and validate the payload, and merge preferences with progress. For host-kept room state use world.keep/world.kept under the documented 6 KiB limit.",
+      "Do not display 'Synced' or guarantee cloud durability from world.save.set alone; it queues progress through the platform and has no game-facing persistence confirmation API.",
+      "Separate explicit new game/reset confirmation from continue; make missing, older and invalid progress recoverable without overwriting valid data prematurely.",
+      "The Studio local draft hot handoff is not a public save migration; do not expose guest tokens, secrets, player account identifiers or an unsupported export system in game UI."
+    ],
+    "checks": [
+      "Reload after a checkpoint restores supported progress and settings, while fresh/invalid data safely starts a valid state.",
+      "A canceled destructive reset keeps progress byte-for-byte; a confirmed reset changes only the intended progress.",
+      "Repeated checkpoint attempts remain bounded and never claim remote persistence without a genuine acknowledgement."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 115: Error messages and destructive actions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/115"
+      },
+      {
+        "title": "Apple Human Interface Guidelines: Design principles",
+        "url": "https://developer.apple.com/design/human-interface-guidelines/design-principles"
+      }
+    ]
+  },
+  {
+    "id": "ux-matchmaking-and-lobby",
+    "title": "Multiplayer lobby, ready state and reconnect experience",
+    "roles": [
+      "Multiplayer UX designer",
+      "Lobby systems designer",
+      "Network gameplay engineer"
+    ],
+    "tags": [
+      "multiplayer",
+      "lobby",
+      "matchmaking",
+      "reconnect"
+    ],
+    "triggers": [
+      "lobby",
+      "matchmaking",
+      "ready up",
+      "private match",
+      "join friend",
+      "searching for opponent",
+      "reconnect",
+      "spectator mode",
+      "host migration"
+    ],
+    "guidance": [
+      "Show only real players and match state from world.me, world.players, world.isHost and world.shared; label local waiting, ready, countdown, playing, results and reconnect conditions distinctly.",
+      "Use world.play.match or an explicit host-owned phase/timer in world.shared; store countdown/elapsed duration rather than per-client absolute world.time so a host change can continue correctly.",
+      "Validate ready/leave requests on the host, handle empty/full/spectating cases, and allow a safe cancel-before-start path; spectating clients cannot participate or award themselves scores.",
+      "BUIDL app Play/Lobby handles public/private rooms and version admission. Generated game.js cannot query public server lists, invent region/skill-ranked queues or show fake online counts; only use observed room participants and world.net.ping when available.",
+      "Public sessions are pinned to versions, and a dropped player has a bounded resume period. Communicate uncertainty rather than claiming persistent seat, latency or recovery when not observed."
+    ],
+    "checks": [
+      "Two local clients agree on ready state, countdown and host-owned round transitions; a spectator cannot start or score.",
+      "Leaving, disconnected/reconnected and host-change scenarios update actual state and do not fabricate a player or seat.",
+      "A real unsupported matchmaking feature is explicitly unavailable instead of displaying invented search results or wait estimates."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Matchmaking",
+        "url": "https://create.roblox.com/docs/matchmaking"
+      },
+      {
+        "title": "Roblox Creator Hub: Studio testing modes",
+        "url": "https://create.roblox.com/docs/studio/testing-modes"
+      }
+    ]
+  },
+  {
+    "id": "ux-results-rematch",
+    "title": "Round results, scoreboards and rematch flow",
+    "roles": [
+      "Results screen designer",
+      "Competitive UX designer",
+      "Gameplay systems designer"
+    ],
+    "tags": [
+      "results",
+      "scoreboard",
+      "match",
+      "rematch"
+    ],
+    "triggers": [
+      "results screen",
+      "match results",
+      "post match",
+      "scorecard",
+      "leaderboard",
+      "rematch",
+      "round summary",
+      "victory screen",
+      "defeat screen"
+    ],
+    "guidance": [
+      "A results screen makes outcome, objective contribution and next actions legible; distinguish actual victory, draw, defeat, disconnect and unfinished match instead of forcing all into a win/lose binary.",
+      "Freeze the finalized round snapshot from the host's actual scoring state and display it with world.hud.text or world.hud.board. The board sorts descending; for lower-is-better race times render the correctly ordered values explicitly.",
+      "Give actionable feedback grounded in recorded counters such as objective completions, accuracy, checkpoint times or resource usage; do not manufacture stats, ratings, skill or performance diagnoses.",
+      "Provide rematch, practice or back choices; validate eligibility and ready state, clear previous round HUD and transient score only after a new round actually starts.",
+      "In multiplayer use shared results/phase rather than each client's local guess; never issue achievements or repeated rewards from per-frame rendering."
+    ],
+    "checks": [
+      "Winner, tie and quit scenarios show matching outcome on both clients and preserve the finalized statistics.",
+      "Scoreboard order is correct, labels identify the metric and names remain plain text.",
+      "Rematch starts exactly one fresh round without duplicating results, score increments or rewards."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: UI and UX design",
+        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+      },
+      {
+        "title": "Roblox Creator Hub: Onboarding techniques",
+        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+      }
+    ]
+  },
+  {
+    "id": "ux-social-communication",
+    "title": "Safe player social interaction and quick communication",
+    "roles": [
+      "Social systems designer",
+      "Trust and safety UX designer",
+      "Multiplayer UI designer"
+    ],
+    "tags": [
+      "social",
+      "communication",
+      "quick chat",
+      "cooperation"
+    ],
+    "triggers": [
+      "quick chat",
+      "ping system",
+      "emotes",
+      "player communication",
+      "mute player",
+      "team communication",
+      "co op social",
+      "friends ux"
+    ],
+    "guidance": [
+      "Design concise, contextual social actions: ready, regroup, help, thanks and objective callouts, using a fixed allowlisted event vocabulary rather than unmoderated free-form chat.",
+      "Use built-in world.emote or bounded world.send/on events, validate sender and event shapes, debounce repeated messages and avoid sending anything on every frame.",
+      "Offer local mute/hide of cosmetic communication without suppressing necessary objective markers, gameplay state or moderation controls; display sender identity from actual room data, not arbitrary event-provided names.",
+      "Do not implement external messaging, account linking, private draft sharing, voice transcription, friend or block-management APIs from game.js. Existing app room sharing/profile flows remain separate.",
+      "Provide keyboard/touch parity for social actions and no coercive rewards for inviting friends, exposing identifiers or enabling chats."
+    ],
+    "checks": [
+      "Preset signals reach intended recipients once, reject invalid payloads and respect local mute/rate limits.",
+      "A player can play the full game without communicating or providing personal information.",
+      "Displayed labels identify actual participants and no fake chat/voice or reporting capability is presented."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 120: Communication experiences",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/120"
+      },
+      {
+        "title": "Roblox Creator Hub: Design for Roblox",
+        "url": "https://create.roblox.com/docs/production/game-design/design-for-roblox"
+      }
+    ]
+  },
+  {
+    "id": "ux-localization-internationalization",
+    "title": "Localization-ready UI and internationalization",
+    "roles": [
+      "Localization engineer",
+      "Localization UX designer",
+      "Technical UI writer"
+    ],
+    "tags": [
+      "localization",
+      "translation",
+      "internationalization",
+      "typography"
+    ],
+    "triggers": [
+      "localization",
+      "translate ui",
+      "multiple languages",
+      "internationalization",
+      "spanish text",
+      "rtl layout",
+      "language selector",
+      "pseudolocalization"
+    ],
+    "guidance": [
+      "Keep authored interface strings in a local keyed dictionary with explicit context and default fallback, separating stable mechanic identifiers from translated visible text.",
+      "Use full sentence templates and placeholders for player names/counts; format numbers and times deliberately with supported Intl features, and avoid concatenating translated partial phrases or baking essential words into textures.",
+      "Use short menu labels mindful that world.hud.menu touch buttons truncate labels at 12 characters; choose locale-specific concise controls and keep the full meaning in visible menu text.",
+      "Pseudolocalize by expanding representative strings, using accented glyphs and testing long names; inspect actual phone and desktop layout. Right-to-left and shaping support require explicit real validation, not a claim from a dictionary alone.",
+      "Use local authored translations checked for accuracy; no network translation calls, external services, remote fonts or automatic locale detection unless supported within authorized platform scope."
+    ],
+    "checks": [
+      "Switching language changes all intended generated-game labels, preserves game-state identifiers and falls back for missing keys.",
+      "Long and accented test strings do not hide critical labels or overlap essential controls; unsupported scripts/directions are disclosed.",
+      "Counts and player names interpolate in the correct positions without treating user-supplied text as markup."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Add source content",
+        "url": "https://create.roblox.com/docs/production/localization/add-source-content"
+      },
+      {
+        "title": "Roblox Creator Hub: Translate dynamic content",
+        "url": "https://create.roblox.com/docs/production/localization/translate-dynamic-content"
+      }
+    ]
+  },
+  {
+    "id": "ux-genre-specific-interaction",
+    "title": "Genre-specific interaction patterns and task-oriented UI",
+    "roles": [
+      "Genre UX designer",
+      "Game designer",
+      "Interaction architect"
+    ],
+    "tags": [
+      "genre",
+      "combat",
+      "racing",
+      "strategy",
+      "interaction"
+    ],
+    "triggers": [
+      "genre ui",
+      "fighting game hud",
+      "racing hud",
+      "shooter hud",
+      "strategy ui",
+      "rpg ui",
+      "platformer ui",
+      "game interaction design"
+    ],
+    "guidance": [
+      "Choose UI from the player's immediate decisions instead of copying a generic dashboard: fighters need health, round/timing, guard and resource cues; racers need lap/checkpoint and position; strategy needs selected unit and order state; RPGs need objective and resource context.",
+      "Use documented controller modes and APIs that match the experience: fighting/side, vehicle/follow, rts with world.cursor, grid, first/third or none for a custom controller when warranted.",
+      "Show truthful signals that match the underlying mechanic: in fighting, indicate actual reach/cooldown and blocked versus landed; in racing, valid checkpoint/lap; in strategy, selection and order confirmation; never change balance implicitly for presentation.",
+      "Contextual action and resource prompts are short and readable on both keyboard and touch. Use one semantic action to serve each input route rather than a separate ruleset.",
+      "Keep original visual identity; professional genre conventions are inspiration for clarity, not copying another game's UI, assets, code or exact trade dress."
+    ],
+    "checks": [
+      "Observed HUD states correspond to actual genre-specific rules under normal, unavailable and failure conditions.",
+      "A player familiar with the genre can identify key next decisions without reading unrelated panels.",
+      "Existing rule/balance tests continue to pass unless the user explicitly authorized mechanical redesign."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Design for Roblox",
+        "url": "https://create.roblox.com/docs/production/game-design/design-for-roblox"
+      },
+      {
+        "title": "Roblox Creator Hub: UI and UX design",
+        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+      }
+    ]
+  },
+  {
+    "id": "ux-inventory-quest-dialogue",
+    "title": "Inventory, quest journal and dialogue choice usability",
+    "roles": [
+      "RPG UX designer",
+      "Narrative UI designer",
+      "Systems UI designer"
+    ],
+    "tags": [
+      "inventory",
+      "quest",
+      "dialogue",
+      "choices"
+    ],
+    "triggers": [
+      "inventory ui",
+      "quest journal",
+      "quest tracker",
+      "dialogue choices",
+      "npc conversation",
+      "crafting menu",
+      "equipment screen",
+      "item comparison"
+    ],
+    "guidance": [
+      "Group item labels by function and expose actual count, comparable stats and capacity; make available/unavailable crafting criteria visible before committing an action.",
+      "Use world.play.inventory and quests for real state and world.play.dialogue for structured choices; compact HUD menus support at most five choices and built-in dialogue uses Z/X/C, so paginate or select explicitly rather than inventing a scrollable DOM inventory.",
+      "Present quest text as objective, progress and next actionable step; preserve previously discovered facts and hide or label locked options without revealing arbitrary private opponent data.",
+      "Validate item actions against current capacity, requirements and ownership; shared outcomes use host-owned state and only commit once, with consistent feedback and confirmation for actual irreversible consumption.",
+      "Keep the player oriented when closing a journal or dialogue and use local language strings, accessible labels and safe keyboard/touch routes."
+    ],
+    "checks": [
+      "Full inventory, missing resources, locked choice and canceled consumption leave state unchanged with accurate explanation.",
+      "Quest progress advances only after a real valid action; dialogue choices close and restore controls without duplicate callbacks.",
+      "Every essential item or choice remains accessible in a small-screen/keyboard test and visible counts match underlying data."
+    ],
+    "sources": [
+      {
+        "title": "Xbox Accessibility Guideline 112: UI navigation",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/112"
+      },
+      {
+        "title": "Xbox Accessibility Guideline 115: Error messages and destructive actions",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/115"
+      }
+    ]
+  },
+  {
+    "id": "ux-performance-and-input-latency",
+    "title": "Responsive UI, bounded HUD work and input latency",
+    "roles": [
+      "UI performance engineer",
+      "Game QA engineer",
+      "UX designer"
+    ],
+    "tags": [
+      "performance",
+      "input latency",
+      "hud",
+      "responsiveness"
+    ],
+    "triggers": [
+      "ui lag",
+      "slow hud",
+      "unresponsive controls",
+      "input latency",
+      "ui optimization",
+      "frame time",
+      "mobile ui performance",
+      "fps drop"
+    ],
+    "guidance": [
+      "Use stable world.hud.text/bar keys and update actual semantic values rather than allocating new keys or changing layout every frame; clear hidden panels and keep minimap/scoreboard entries bounded.",
+      "Trigger world.hud.toast, audio, confirmation and world.send events only on real state transitions or input edges; keep an action's visible feedback near the moment it is accepted.",
+      "Profile representative game frames and touch input with actual browser measurements, including high-action scenes and low-powered device constraints; separate CPU/software-renderer results from device performance.",
+      "Reduce unnecessary draw-call-heavy world UI, repeated particle celebrations and per-frame geometry allocations; reuse assets and preserve deterministic game-state semantics.",
+      "Do not claim device FPS, p95 input latency or accessibility compliance from screenshots or simulated hardware alone."
+    ],
+    "checks": [
+      "Extended play with repeated effects and menu transitions leaves HUD item count bounded and avoids growing transient state.",
+      "Measured before/after frame statistics and action response evidence are recorded under the same local conditions, with unsupported measurements stated.",
+      "Performance changes preserve gameplay state, outcome and feedback for both keyboard and touch inputs."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Test on hardware",
+        "url": "https://create.roblox.com/docs/performance-optimization/test-on-hardware"
+      },
+      {
+        "title": "Roblox Creator Hub: Adaptive design guidelines",
+        "url": "https://create.roblox.com/docs/production/publishing/adaptive-design"
+      }
+    ]
+  },
+  {
+    "id": "ux-cross-platform-review",
+    "title": "Player experience acceptance and accessibility review",
+    "roles": [
+      "UX QA lead",
+      "Accessibility tester",
+      "Game producer"
+    ],
+    "tags": [
+      "qa",
+      "accessibility",
+      "cross platform",
+      "playtesting"
+    ],
+    "triggers": [
+      "ux review",
+      "ui qa",
+      "accessibility testing",
+      "keyboard testing",
+      "mobile qa",
+      "playtest checklist",
+      "game usability polish"
+    ],
+    "guidance": [
+      "Before declaring a feature complete, test a short matrix of title/start, action gameplay, settings, failure/recovery and results on keyboard/mouse, actual or emulated touch, and controller when supported.",
+      "Include fresh and resumed progress, landscape and portrait, muted audio, non-color cues and reduced motion, plus one two-client match if multiplayer state or UI changed.",
+      "Use engine/API.md and CONTRACT.md as authority for generated game APIs; exercise headless createWorld/step for deterministic state transitions and isolated real browser tools for visible behavior and input.",
+      "Inspect screenshots and logs for clipping, repeated messages, stuck controls, contrast, stale status and accidental actions. Screen-reader, native controller, true device and photosensitivity compliance require their own actual verification.",
+      "Do not claim an unopened or skipped browser test passed, present creator application accessibility as generated-game accessibility, or claim a platform service not supported by this repository."
+    ],
+    "checks": [
+      "Each required task has a recorded pass/fail/skipped result tied to the tested revision and input mode.",
+      "Observed UI and state agree after repeated mode change, failed action, reconnect where applicable and settings reset.",
+      "Remaining device/accessibility coverage gaps are explicit with the concrete next manual checks."
+    ],
+    "sources": [
+      {
+        "title": "Roblox Creator Hub: Test on hardware",
+        "url": "https://create.roblox.com/docs/performance-optimization/test-on-hardware"
+      },
+      {
+        "title": "Xbox Accessibility Guidelines",
+        "url": "https://learn.microsoft.com/en-us/xbox/accessibility/guidelines"
+      }
+    ]
+  }
+]
