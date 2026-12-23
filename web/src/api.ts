@@ -31,6 +31,14 @@ export type Me = {
   achievements: Record<string, Record<string, { title: string; at: number }>>;
 };
 
+export type Metrics = {
+  wishes: number; errorRate: number; rollbackRate: number; reused: number;
+  routes: {
+    route: string; count: number; failed: number; outputTokens: number; promptCache: number;
+    ms: Record<string, number[]>;
+  }[];
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -62,6 +70,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 export const api = {
   config: () => get<Config>('/api/config'),
   me: () => get<Me>('/api/me'),
+  metrics: () => get<Metrics>('/api/metrics'),
   setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
   friend: (id: string, remove = false) => post<Me>('/api/me/friends', { id, remove }),
   save: (id: string) => get<{ data: unknown }>(`${g(id)}/save`),

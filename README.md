@@ -98,3 +98,13 @@ pointer-lock mouse look, and sound output.
 
 Timings and tokens go to `data/genie-metrics.jsonl` (no wish text). `node bench/report.mjs` prints P50/P95/P99;
 `node bench/wishes.mjs <label>` reruns the benchmark wishes and spends your model account.
+
+Instant wishes also add sheep, cows, chickens, pigs, ducks, trees, bushes, rocks and houses, and can be
+joined with "and". A finished wish is reused when another game makes the same wish from identical code and
+history. The developer numbers are at `/dev` (local CLI mode, or `GENIE_METRICS=1`).
+
+| Round | settings | small code edit | new system |
+|---|---|---|---|
+| Original | 15-34 s | 35 s | 80 s |
+| Routing and edit-only replies | under 10 ms | 19-23 s | 70 s |
+| Quick play-test for small edits | under 10 ms | 17-19 s | not remeasured |

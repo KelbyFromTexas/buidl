@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Game, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
-import { GameFrame, type FrameError } from '../GameFrame.tsx';
+import { forgetPlace, GameFrame, type FrameError } from '../GameFrame.tsx';
 import { errorWish } from '../protocol.ts';
 import { idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
@@ -145,7 +145,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
         <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-        <button onClick={restart}>Restart</button>
+        <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
         <button className="primary" disabled={busy || run.running || game.live === game.draft} onClick={() => change(() => api.publish(id))}>
           {game.live === game.draft ? 'Published' : 'Publish'}
         </button>

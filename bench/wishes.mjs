@@ -12,6 +12,7 @@ export const WISHES = [
   ['small', 'give me a point every time I kick the ball, and show the score'],
   ['system', 'a race through ten glowing hoops with a countdown and a best time'],
   ['property', 'everything feels so sluggish, speed me up'],
+  ['property', 'add 10 sheep and make it night'],
 ];
 const only = process.env.BENCH_ONLY?.split(',').map(Number);
 const rows = [];

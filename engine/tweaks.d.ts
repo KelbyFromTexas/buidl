@@ -1,3 +1,4 @@
+export const ADD: Record<string, string>;
 export const SKIES: Record<string, object>;
 export const SCHEMA: Record<'speed' | 'jump' | 'gravity' | 'distance', { min: number; max: number; base: number }>;
 export function cleanTweaks(raw: unknown): Record<string, number | string>;

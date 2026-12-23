@@ -1,0 +1,16 @@
+[
+ {
+  "kind": "property",
+  "wish": "add 10 sheep and make it night",
+  "ok": true,
+  "ms": 9,
+  "marks": [
+   [
+    1,
+    "status",
+    "The Genie is listening..."
+   ]
+  ],
+  "summary": "Done! added 10 sheep, sky is now night."
+ }
+]

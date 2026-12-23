@@ -1,0 +1,31 @@
+[
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 21011,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1494,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    16318,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    21010,
+    "test",
+    true
+   ]
+  ],
+  "summary": "I've added a point for each kick and a scoreboard in the top-right corner. Kicks are detected when the ball suddenly speeds up near a player, and the point goes to the nearest player. Walk into the ball to try it."
+ }
+]

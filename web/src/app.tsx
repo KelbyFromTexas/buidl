@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
 import { Play } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
@@ -87,6 +88,8 @@ export function App() {
         </main>
       ) : path === '/' ? (
         <Home />
+      ) : path === '/dev' ? (
+        <Dev />
       ) : path === '/me' ? (
         <Profile />
       ) : game?.[1] === 'g' ? (

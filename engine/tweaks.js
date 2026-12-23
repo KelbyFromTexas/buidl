@@ -18,10 +18,23 @@ export const SCHEMA = {
   weather: { values: ['clear', 'rain', 'snow', 'fog', 'storm'] },
 };
 
+/** Things that can be added by name, with no code. */
+export const ADD = { sheep: 'animal', cow: 'animal', chicken: 'animal', pig: 'animal', duck: 'animal', tree: 'plant', bush: 'plant', rock: 'plant', house: 'building' };
+const MOST = { animal: 20, plant: 30, building: 4 };
+const MAX_ADDS = 12;
+
+function cleanAdds(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((a) => (a && Object.hasOwn(ADD, a.what) && Number.isFinite(a.n) && a.n >= 1
+    ? [{ what: a.what, n: Math.min(MOST[ADD[a.what]], Math.floor(a.n)) }] : [])).slice(-MAX_ADDS);
+}
+
 /** Only known settings with sane values get through, whoever wrote them. */
 export function cleanTweaks(raw) {
   const out = {};
   if (typeof raw !== 'object' || raw === null) return out;
+  const add = cleanAdds(raw.add);
+  if (add.length) out.add = add;
   for (const [key, rule] of Object.entries(SCHEMA)) {
     const v = Object.hasOwn(raw, key) ? raw[key] : undefined;
     if (rule.values) {
@@ -39,6 +52,21 @@ export function applyTweaks(world, raw, before = {}) {
   if (t.view) c.mode = t.view;
   if (t.sky && t.sky !== before.sky) world.kit.sky(SKIES[t.sky]);
   if (t.weather && (t.weather !== before.weather || t.sky !== before.sky)) world.gen.weather(t.weather);
+  // Positions come from the count so far, so every player puts them in the same places.
+  let placed = 0;
+  (t.add ?? []).forEach((a, i) => {
+    const from = placed;
+    placed += a.n;
+    if (i < (before.add?.length ?? 0)) return;
+    const spot = (k, near, step) => {
+      const angle = (from + k) * 2.39996, far = near + Math.sqrt(from + k) * step;
+      return [Math.cos(angle) * far, Math.sin(angle) * far];
+    };
+    if (ADD[a.what] === 'animal') world.kit.herd(a.what, { count: a.n, at: spot(0, 6, 1), area: 4 + Math.sqrt(a.n), id: `added${i}` });
+    else for (let k = 0; k < a.n; k++) {
+      world.kit[a.what]({ at: ADD[a.what] === 'building' ? spot(k, 16, 3) : spot(k, 9, 2.2) });
+    }
+  });
   return t;
 }
 

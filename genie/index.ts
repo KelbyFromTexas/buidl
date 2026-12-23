@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { runApiWish } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
+import { cacheKey, recall, remember } from './cache.ts';
 import { meter } from './metrics.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
@@ -49,6 +50,14 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
   let ok = false;
   try {
     o.onEvent({ type: 'status', text: 'The Genie is listening...' });
+    // errors come from one particular run, so wishes about them are never reused
+    const key = o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o));
+    const known = key && await recall(key, o.gameId);
+    if (known) {
+      run.m.route = 'cached';
+      ok = true;
+      return known;
+    }
     const client = mode === 'api' ? new Anthropic() : null;
     const classify: Classify = client
       ? async (system, text, sig) => {
@@ -66,10 +75,11 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     warmBrowser(); // ready by the time the code is written
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
+    const test: typeof testGame = model ? (code, opts) => testGame(code, { ...opts, quick: true }) : testGame;
     const build = (m?: string) => client
-      ? run.time('model', () => runApiWish(input, { client, test: testGame, model: m }))
+      ? run.time('model', () => runApiWish(input, { client, test, model: m }))
       : runCliWish(input, {
-        test: testGame, meter: run, model: m,
+        test: m ? test : testGame, meter: run, model: m,
         // a second look costs time, so only for big builds, and only when asked for
         review: !m && process.env.GENIE_REVIEW === '1',
       });
@@ -86,6 +96,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     const tweaks = readTweaks(o.code);
     if (Object.keys(tweaks).length && !Object.keys(readTweaks(result.code)).length) result.code = writeTweaks(result.code, tweaks);
     ok = true;
+    if (key) await remember(key, o.gameId, result).catch(() => {});
     return result;
   } catch (err) {
     if (o.signal?.aborted) throw new GenieError('The wish was cancelled.');

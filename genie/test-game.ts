@@ -156,7 +156,7 @@ function parseProbe(raw: unknown): Probe {
  * ok:false means the game is at fault. Failures of the tester itself (no Chrome, no engine) throw instead,
  * so that nobody tries to "fix" a good game.
  */
-export async function testGame(code: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TestResult> {
+export async function testGame(code: string, opts: { signal?: AbortSignal; timeoutMs?: number; quick?: boolean } = {}): Promise<TestResult> {
   if (code.length > MAX_CODE_CHARS) return { ok: false, errors: [`game.js is over the ${MAX_CODE_CHARS} character limit`] };
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
   await acquire();
@@ -213,7 +213,7 @@ async function takeBrowser(): Promise<Browser> {
   return browser?.isConnected() ? browser : launch();
 }
 
-async function run(browser: Browser, code: string, frameHtml: string, opts: { signal?: AbortSignal; timeoutMs?: number }): Promise<TestResult> {
+async function run(browser: Browser, code: string, frameHtml: string, opts: { signal?: AbortSignal; timeoutMs?: number; quick?: boolean }): Promise<TestResult> {
   const errors = new Set<string>();
   const note = (text: string) => {
     if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
@@ -260,26 +260,28 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: { si
     const booted = probe as Probe;
     if (booted?.status !== 'running') return;
 
+    // a small edit gets a shorter run
+    const pace = opts.quick ? 0.4 : 1;
     // Play a little: move, jump, look around, click, press the usual action keys.
-    await sleep(500);
+    await sleep(500 * pace);
     await page.mouse.click(400, 225);
     for (const key of ['KeyW', 'KeyD', 'KeyS', 'KeyA']) {
       await page.keyboard.down(key);
-      await sleep(350);
+      await sleep(350 * pace);
       await page.keyboard.up(key);
     }
     await page.keyboard.press('Space', { delay: 80 });
     await page.mouse.move(500, 200, { steps: 5 });
     await page.mouse.down();
     await page.mouse.move(300, 260, { steps: 5 });
-    await sleep(200);
+    await sleep(200 * pace);
     await page.mouse.up();
     for (const key of ['KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'ArrowUp']) await page.keyboard.press(key, { delay: 60 });
     await page.keyboard.down('ArrowUp');
-    await sleep(600);
+    await sleep(600 * pace);
     await page.keyboard.up('ArrowUp');
     await page.mouse.click(400, 225);
-    await sleep(400);
+    await sleep(400 * pace);
     await look();
   };
 

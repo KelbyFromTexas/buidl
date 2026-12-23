@@ -51,7 +51,7 @@ export async function boot({ appOrigin, gameUrl }) {
     const m = ev.data;
     if (!m || m.genie !== 1) return;
     if (m.type === 'init' && m.player) {
-      const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24), avatar: m.player.avatar, save: m.save };
+      const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24), avatar: m.player.avatar, save: m.save, at: m.at };
       if (!player) onInit((player = p));
       else if (started) hello(); // the app reconnected its socket
     } else if (m.type === 'net' && m.msg) {
@@ -143,6 +143,16 @@ export async function boot({ appOrigin, gameUrl }) {
     }
     await game.setup?.(world);
     applied = applyTweaks(world, mod.tweaks);
+    // after an edit reloads the game, carry on from where you stood
+    const at = player?.at;
+    if (at && [at.x, at.y, at.z, at.yaw].every(Number.isFinite)) {
+      world.me.pos.set(at.x, at.y, at.z);
+      world.me.yaw = at.yaw;
+    }
+    if (framed) setInterval(() => {
+      const { pos, yaw } = world.me;
+      post('where', { at: { x: pos.x, y: pos.y, z: pos.z, yaw } });
+    }, 1000);
   } catch (e) {
     report(e);
     return;

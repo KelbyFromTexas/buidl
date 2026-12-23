@@ -2,9 +2,12 @@
 
 export const MAX_NET_BYTES = 8 * 1024;
 
+export type Place = { x: number; y: number; z: number; yaw: number };
+
 export type FrameMessage =
   | { type: 'ready' }
   | { type: 'summon' }
+  | { type: 'where'; at: Place }
   | { type: 'save'; data: unknown }
   | { type: 'award'; id: string; title: string }
   | { type: 'net'; wire: string; t: string }
@@ -18,6 +21,11 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
   if (!isObject(data) || data.genie !== 1) return null;
   if (data.type === 'ready') return { type: 'ready' };
   if (data.type === 'summon') return { type: 'summon' };
+  if (data.type === 'where') {
+    const at = data.at;
+    if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
+    return { type: 'where', at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw } as Place };
+  }
   if (data.type === 'save') {
     try {
       const text = JSON.stringify(data.data);

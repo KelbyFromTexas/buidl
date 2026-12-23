@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { cacheKey, recall, remember } from '../genie/cache.ts';
+import { summary } from '../genie/metrics.ts';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
@@ -74,4 +79,32 @@ test('the genie keeps notes, shows a plan, and fixes what the screenshot shows',
   assert.match(done.code, /const b = 4/);
   assert.deepEqual(done.remember, ['the owner likes blue']);
   assert.equal(done.summary, 'Done.');
+});
+
+test('objects are added by name, in batches, and only the new ones appear', () => {
+  const one = ruleRoute('add 10 sheep and make it night', field)!;
+  assert.deepEqual(one.tweaks, { add: [{ what: 'sheep', n: 10 }], sky: 'night' });
+  assert.equal(ruleRoute('add some trees', writeTweaks(field, one.tweaks))!.tweaks!.add!.length, 2);
+  assert.equal(ruleRoute('add a dragon', field), null);
+  assert.equal(ruleRoute('add a house and a moat', field), null);
+  assert.deepEqual(readTweaks(writeTweaks('', { add: [{ what: 'house', n: 99 }, { what: '__proto__', n: 1 }] })), { add: [{ what: 'house', n: 4 }] });
+  const made: string[] = [];
+  const world: any = { controller: {}, kit: { tree: () => made.push('tree'), herd: (w: string, o: { count: number }) => made.push(`${w}x${o.count}`) } };
+  const first = applyTweaks(world, { add: [{ what: 'sheep', n: 3 }] });
+  applyTweaks(world, { add: [{ what: 'sheep', n: 3 }, { what: 'tree', n: 2 }] }, first);
+  assert.deepEqual(made, ['sheepx3', 'tree', 'tree']);
+});
+
+test('a finished wish is reused once per other game, and only for identical input', async () => {
+  process.env.DATA_DIR = await mkdtemp(path.join(tmpdir(), 'cache-'));
+  const o = { gameId: 'a', code: field, wish: 'A boss!', history: [], onEvent: () => {} };
+  const key = await cacheKey(o);
+  assert.equal(await cacheKey({ ...o, gameId: 'b', wish: ' a boss ' }), key);
+  assert.notEqual(await cacheKey({ ...o, code: `${field} ` }), key);
+  await remember(key, 'a', { code: 'x', summary: 's' });
+  assert.equal(await recall(key, 'a'), null, 'asking again means trying again');
+  assert.equal((await recall(key, 'b'))!.code, 'x');
+  assert.equal(await recall(key, 'b'), null);
+  const s = await summary(path.join(process.env.DATA_DIR, 'none'));
+  assert.equal(s.wishes, 0);
 });

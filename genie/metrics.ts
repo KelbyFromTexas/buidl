@@ -1,5 +1,5 @@
 // One line per wish: where the time and the tokens went. No wish text, no code, no player ids.
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export type Usage = { input: number; output: number; cacheRead: number };
@@ -7,6 +7,44 @@ export type Metric = {
   at: number; route: string; ok: boolean; total: number;
   classify: number; context: number; model: number; test: number; usage: Usage;
 };
+
+const file = () => path.join(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'), 'genie-metrics.jsonl');
+
+export async function note(m: Metric): Promise<void> {
+  await mkdir(path.dirname(file()), { recursive: true });
+  await appendFile(file(), `${JSON.stringify(m)}\n`);
+}
+export const rollback = () => note({ at: Date.now(), route: 'undo', ok: true, total: 0, classify: 0, context: 0, model: 0, test: 0, usage: { input: 0, output: 0, cacheRead: 0 } });
+
+/** P50 / P95 / P99 and the rest, per route. */
+export async function summary(from = file()) {
+  const text = await readFile(from, 'utf8').catch(() => '');
+  const rows = text.split('\n').flatMap((l) => {
+    try { return l ? [JSON.parse(l) as Metric] : []; } catch { return []; }
+  });
+  const pct = (list: number[], p: number) => list.toSorted((a, b) => a - b)[Math.max(0, Math.ceil(p * list.length) - 1)] ?? 0;
+  const wishes = rows.filter((r) => r.route !== 'undo');
+  const share = (n: number, of: number) => (of ? Math.round((100 * n) / of) : 0);
+  return {
+    wishes: wishes.length,
+    errorRate: share(wishes.filter((r) => !r.ok).length, wishes.length),
+    rollbackRate: share(rows.length - wishes.length, wishes.length),
+    reused: share(wishes.filter((r) => r.route === 'cached').length, wishes.length),
+    routes: [...new Set(wishes.map((r) => r.route))].map((route) => {
+      const of = wishes.filter((r) => r.route === route);
+      const sum = (f: (r: Metric) => number) => of.reduce((n, r) => n + f(r), 0);
+      const read = sum((r) => r.usage.cacheRead);
+      return {
+        route, count: of.length, failed: of.filter((r) => !r.ok).length, outputTokens: sum((r) => r.usage.output),
+        promptCache: share(read, read + sum((r) => r.usage.input)),
+        ms: Object.fromEntries((['classify', 'context', 'model', 'test', 'total'] as const).map((k) => {
+          const v = of.map((r) => r[k]);
+          return [k, [pct(v, 0.5), pct(v, 0.95), pct(v, 0.99)]];
+        })),
+      };
+    }),
+  };
+}
 
 export function meter() {
   const t0 = performance.now();
@@ -27,9 +65,7 @@ export function meter() {
     async save(ok: boolean): Promise<void> {
       m.ok = ok;
       m.total = Math.round(performance.now() - t0);
-      const dir = process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data');
-      await mkdir(dir, { recursive: true });
-      await appendFile(path.join(dir, 'genie-metrics.jsonl'), `${JSON.stringify(m)}\n`);
+      await note(m);
     },
   };
 }

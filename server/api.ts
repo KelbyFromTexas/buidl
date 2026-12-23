@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
+import * as metrics from '../genie/metrics.ts';
 import * as players from './players.ts';
 import { HttpError } from './errors.ts';
 import { withLock } from './files.ts';
@@ -129,6 +130,11 @@ export function createApi(o: ApiOptions) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
     }
+    if (is('GET', 'metrics')) {
+      // the developer's own machine, or a server that asks for it: never public by default
+      if (process.env.GENIE_METRICS !== '1' && (await o.wisher.mode()) !== 'claude-cli') throw new HttpError(404, 'Not found');
+      return sendJson(res, 200, await metrics.summary());
+    }
     if (is('GET', 'templates')) return sendJson(res, 200, await store.listTemplates());
 
     if (head === 'me') {
@@ -201,6 +207,7 @@ export function createApi(o: ApiOptions) {
         if (!Number.isSafeInteger(version) || (version as number) < 1) throw new HttpError(400, 'version must be a positive integer');
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
         await store.setDraft(game.id, version as number);
+        await metrics.rollback().catch(() => {});
         return sendJson(res, 200, await store.getGame(game.id));
       }
       if (is('POST', 'games/:/publish')) {

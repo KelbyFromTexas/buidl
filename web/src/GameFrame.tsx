@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
 import { keeper } from './keeper.ts';
-import { parseFrameMessage } from './protocol.ts';
+import { parseFrameMessage, type Place } from './protocol.ts';
+
+// where you stood in each draft, so an edit does not send you back to the start
+const places = new Map<string, Place>();
+export const forgetPlace = (gameId: string) => places.delete(gameId);
 
 export type FrameError = { message: string; stack: string };
 type Props = {
@@ -69,7 +73,7 @@ export function GameFrame(props: Props) {
     const init = async () => {
       const { avatar, save } = await kept.load();
       const { player } = latest.current;
-      if (!closed) post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save });
+      if (!closed) post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save, at: places.get(gameId) });
     };
 
     const connect = () => {
@@ -121,6 +125,8 @@ export function GameFrame(props: Props) {
         void init();
         if (latest.current.paused) post({ type: 'pause', paused: true });
         if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
+      } else if (message.type === 'where') {
+        if (version === 'draft') places.set(gameId, message.at);
       } else if (message.type === 'save') {
         kept.save(message.data);
       } else if (message.type === 'award') {

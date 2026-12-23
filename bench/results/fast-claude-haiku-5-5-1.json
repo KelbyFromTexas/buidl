@@ -1,0 +1,31 @@
+[
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 16559,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1314,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    11878,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    16558,
+    "test",
+    true
+   ]
+  ],
+  "summary": "I'll count a point each time the ball gets a sharp burst of speed, which is what a kick looks like, and show the total in the top-right corner. Every kick now adds one point to a shared \"Kicks\" counter shown in the top-right corner, and everyone sees the same total. Kick the ball a few times to check it counts up."
+ }
+]

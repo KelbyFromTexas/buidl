@@ -2,7 +2,7 @@
 //   instant: a validated setting changes; no code is written
 //   fast:    a small model edits the existing code
 //   deep:    the large model builds something new
-import { cleanTweaks, readTweaks, SCHEMA } from '../engine/tweaks.js';
+import { cleanTweaks, readTweaks, SCHEMA, writeTweaks } from '../engine/tweaks.js';
 
 export type Route = 'instant' | 'fast' | 'deep';
 export type Plan = { route: Route; tweaks?: Record<string, unknown>; summary?: string; steps?: string[] };
@@ -32,6 +32,10 @@ const RULES: [string, Change][] = [
   ['(?:make it |let it |start )?(rain|raining|snow|snowing|foggy|fog|stormy|a storm|storm)', () => ({})],
   ['(?:stop|no more) (?:the )?(?:rain|snow|storm|fog)|(?:clear|sunny) weather', () => ({ weather: 'clear' })],
 ];
+const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, twenty: 20, some: 5, 'a few': 3, 'lots of': 15, 'a lot of': 15, more: 5 };
+const NOUN: Record<string, string> = { sheep: 'sheep', cow: 'cow', cows: 'cow', chicken: 'chicken', chickens: 'chicken', pig: 'pig', pigs: 'pig', duck: 'duck', ducks: 'duck', tree: 'tree', trees: 'tree', bush: 'bush', bushes: 'bush', rock: 'rock', rocks: 'rock', house: 'house', houses: 'house' };
+const ADDING = new RegExp(`^(?:add|spawn|give me|put in) (?:(${Object.keys(COUNT).join('|')}|\\d{1,3}) )?(?:more )?(${Object.keys(NOUN).join('|')})$`);
+
 const WORDS: Record<string, Record<string, unknown>> = {
   sunset: { sky: 'sunset' }, night: { sky: 'night' }, nighttime: { sky: 'night' }, dawn: { sky: 'dawn' }, sunrise: { sky: 'dawn' },
   day: { sky: 'day' }, daytime: { sky: 'day' }, rain: { weather: 'rain' }, raining: { weather: 'rain' }, snow: { weather: 'snow' },
@@ -52,16 +56,39 @@ function fought(code: string, key: string): boolean {
 
 function instant(code: string, patch: Record<string, unknown>): Plan | null {
   const now = readTweaks(code) as Record<string, any>;
-  const clean = cleanTweaks(patch) as Record<string, unknown>;
+  if (patch.add) patch = { ...patch, add: [...(now.add ?? []), ...(Array.isArray(patch.add) ? patch.add : [])] };
+  const clean = cleanTweaks(patch) as Record<string, any>;
   const keys = Object.keys(clean);
   if (!keys.length || keys.some((k) => fought(code, k))) return null;
-  const summary = `Done! ${keys.map((k) => `${k} is now ${clean[k]}`).join(', ')}.`;
+  const added = patch.add ? clean.add?.at(-1) : null;
+  const said = keys.filter((k) => k !== 'add').map((k) => `${k} is now ${clean[k]}`);
+  if (added) said.push(`added ${added.n} ${added.what}`);
+  const summary = `Done! ${said.join(', ')}.`;
   return { route: 'instant', tweaks: { ...now, ...clean }, summary };
 }
 
-/** Common wishes, with no model at all. */
+/** Common wishes, with no model at all. "x and y" works when both halves do. */
 export function ruleRoute(wish: string, code: string): Plan | null {
-  const text = plain(wish);
+  const parts = plain(wish).split(/ and (?:also )?/);
+  if (parts.length > 3) return null;
+  let now = code;
+  let plan: Plan | null = null;
+  const said: string[] = [];
+  for (const part of parts) {
+    plan = ruleOne(part, now);
+    if (!plan) return null;
+    now = writeTweaks(now, plan.tweaks);
+    said.push(plan.summary!.replace(/^Done! |\.$/g, ''));
+  }
+  return plan && { ...plan, summary: `Done! ${said.join(', ')}.` };
+}
+
+function ruleOne(text: string, code: string): Plan | null {
+  const adding = ADDING.exec(text);
+  if (adding) {
+    const n = adding[1] ? COUNT[adding[1]] ?? Number(adding[1]) : /s$/.test(adding[2]!) ? 5 : 1;
+    return instant(code, { add: [{ what: NOUN[adding[2]!], n }] });
+  }
   const now = readTweaks(code) as Record<string, any>;
   for (const [pattern, change] of RULES) {
     const m = new RegExp(`^(?:${pattern})$`).exec(text);
@@ -74,6 +101,7 @@ export function ruleRoute(wish: string, code: string): Plan | null {
 const CLASSIFIER = `You route a wish about a 3D browser game. Reply with one JSON object and nothing else.
 {"route":"instant","set":{...}} when the whole wish is satisfied by these settings and nothing else:
 speed (default 7, 1-30), jump (default 8.5, 0-40), gravity (default 22, 2-80), distance (camera, default 7),
+add (a list like [{"what":"sheep","n":5}]; what is sheep, cow, chicken, pig, duck, tree, bush, rock or house),
 view ("third"|"first"), sky ("day"|"sunset"|"night"|"dawn"|"space"), weather ("clear"|"rain"|"snow"|"fog"|"storm").
 {"route":"fast"} for a small change to the game's code: a score, a few objects, a colour, one simple rule.
 {"route":"deep","plan":["...","..."]} for a new system, game mode, enemies with behaviour, or anything large or
