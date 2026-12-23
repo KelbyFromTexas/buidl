@@ -71,7 +71,7 @@ async function move(): Promise<void> {
 
 /** The site has a new address: go there, on the same page, and take the account along. Resolves with false if this is the address. */
 async function goToNewAddress(config: Config): Promise<boolean> {
-  if (!config.oldOrigins.includes(location.origin)) return false;
+  if (!config.oldOrigins?.includes(location.origin)) return false;
   const rest = location.hash.slice(1);
   let hash = location.hash;
   // An account signed in with Privy signs in again there; the others live only in this browser's storage.
