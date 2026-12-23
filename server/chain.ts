@@ -11,7 +11,7 @@ import { dataDir } from './files.ts';
 import { takePaidRun } from './limits.ts';
 import { cleanText } from './store.ts';
 
-export type Network = { id: string; name: string; url: string; test: boolean; sends: boolean };
+export type Network = { id: string; name: string; url: string; test: boolean; sends: boolean; launches?: boolean };
 export type Holding = { mint: string; amount: string; decimals: number; name: string; symbol: string; nft: boolean };
 export type Intent =
   | { do: 'send'; from: string; to: string; amount: string; mint?: string }
@@ -32,11 +32,12 @@ const NAMES: Record<string, { name: string; url: string; test: boolean }> = {
   devnet: { name: 'Solana test network', url: 'https://api.devnet.solana.com', test: true },
   mainnet: { name: 'Solana', url: 'https://api.mainnet-beta.solana.com', test: false },
 };
-/** The real network can be looked at; sending there stays off until SOLANA_MAINNET_SENDS=1. */
+/** The real network can be looked at; what games ask for is sent there only with SOLANA_MAINNET_SENDS=1, and the games' own
+ *  tokens are launched and traded there only with SOLANA_MAINNET_LAUNCHES=1. */
 export function networksFromEnv(env = process.env): Network[] {
   return (env.SOLANA_NETWORKS || 'devnet,mainnet').split(',').map((s) => s.trim()).filter((id) => Object.hasOwn(NAMES, id)).map((id) => {
     const n = NAMES[id]!;
-    return { id, ...n, url: env[`SOLANA_${id.toUpperCase()}_URL`] || n.url, sends: n.test || env.SOLANA_MAINNET_SENDS === '1' };
+    return { id, ...n, url: env[`SOLANA_${id.toUpperCase()}_URL`] || n.url, sends: n.test || env.SOLANA_MAINNET_SENDS === '1', launches: n.test || env.SOLANA_MAINNET_LAUNCHES === '1' };
   });
 }
 
@@ -102,10 +103,11 @@ export function createChain(o: ChainOptions) {
   const names = new Map<string, { name: string; symbol: string }>();
   let sponsor: Promise<k.KeyPairSigner> | null = null;
 
-  function on(id: unknown, sending = false) {
+  /** `ours`: steps this site built itself, or a transaction that is signed already, not something a game asks for. */
+  function on(id: unknown, sending = false, ours = false) {
     const net = o.networks.find((n) => n.id === id);
     if (!net) throw new HttpError(400, 'That network is not available here');
-    if (sending && !net.sends) throw new HttpError(403, `Sending on ${net.name} is switched off. Use the test network.`);
+    if (sending && !net.sends && !(ours && net.launches)) throw new HttpError(403, `Sending on ${net.name} is switched off. Use the test network.`);
     return { net, rpc: rpcs.get(net.id)! };
   }
   /** Network trouble is the network's, and says so. */
@@ -257,9 +259,10 @@ export function createChain(o: ChainOptions) {
     /** Builds one transaction for a wish, tries it out, and signs for the fee when it is sponsored. */
     prepare: (network: unknown, userId: string, w: Intent, order?: string) => build(network, userId, w, order),
     /** For the site's own modules, never for a request: steps they built themselves, checked and tried like any other. */
-    async steps(network: unknown, payer: k.Address, ix: k.Instruction[], signers: k.KeyPairSigner[] = []) {
-      const { net, rpc } = on(network, true);
-      return seal(net, rpc, '', payer, ix, signers, null);
+    async steps(network: unknown, payer: k.Address, ix: k.Instruction[], signers: k.KeyPairSigner[] = [], extraFee = 0n) {
+      const { net, rpc } = on(network, true, true);
+      const made = await seal(net, rpc, '', payer, ix, signers, null);
+      return { ...made, fee: shown(units(made.fee, 9) + extraFee, 9) };
     },
     /** What one token account holds, or null when it does not exist. */
     async held(network: unknown, address: k.Address): Promise<bigint | null> {
@@ -286,7 +289,7 @@ export function createChain(o: ChainOptions) {
     signatureOf,
     /** Passes on a signed transaction. Safe to repeat: the network takes the same one only once. */
     async send(network: unknown, wire: unknown): Promise<{ signature: string }> {
-      const { rpc } = on(network, true);
+      const { rpc } = on(network, true, true);
       if (typeof wire !== 'string' || wire.length > 1700) throw new HttpError(400, 'That is not a transaction');
       const signature = signatureOf(wire);
       try {

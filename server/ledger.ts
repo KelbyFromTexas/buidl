@@ -143,9 +143,9 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
       });
     },
     /** Trading fees on their way in, written down before the transaction leaves: a crash is then looked up, never repeated. One at a time for each game. */
-    claimSent(c: { sig: string; game: string; network: string; valid: string } & Shares): void {
-      // play money only becomes credits where test credits are allowed at all
-      db.prepare("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?,'sent',?)").run(c.sig, c.game, c.network, Number(c.total), Number(c.inference), Number(c.rewards), Number(c.creator), Number(c.platform), o.testCredits ? 1 : 0, c.valid, Date.now());
+    claimSent(c: { sig: string; game: string; network: string; valid: string; real?: boolean } & Shares): void {
+      // real fees always become credits; play money only where test credits are allowed at all
+      db.prepare("INSERT INTO claims VALUES(?,?,?,?,?,?,?,?,?,?,'sent',?)").run(c.sig, c.game, c.network, Number(c.total), Number(c.inference), Number(c.rewards), Number(c.creator), Number(c.platform), c.real || o.testCredits ? 1 : 0, c.valid, Date.now());
     },
     claimEnd(sig: string, state: 'done' | 'failed' | 'expired'): void {
       all(() => {

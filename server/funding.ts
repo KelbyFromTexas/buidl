@@ -25,7 +25,7 @@ export function createFunding(o: { chain: Chain; ledger: Ledger; launcher: Launc
     const amount = units(raw.amount, 6);
     if (amount < LEAST || amount > MOST) throw new HttpError(400, 'Add between 1 and 1000 USDC at a time');
     const id = newId(), mint = (await o.launcher.dollar(net.id))!;
-    const prepared = await o.chain.prepare(net.id, userId, { do: 'send', from: String(raw.from), to: await o.launcher.claimer(), amount: shown(amount, 6), mint }, id);
+    const prepared = await o.chain.prepare(net.id, userId, { do: 'send', from: String(raw.from), to: await o.launcher.claimer(net.id), amount: shown(amount, 6), mint }, id);
     o.ledger.depositOpen({ id, game, network: net.id, amount, hash: messageHash(prepared.tx), valid: prepared.lastValid });
     return { id, prepared };
   }
