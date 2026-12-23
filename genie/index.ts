@@ -5,6 +5,7 @@ import { cacheKey, recall, remember } from './cache.ts';
 import { dailyBudget, FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
 import { meter, spentToday } from './metrics.ts';
+import { planSteps } from './plan.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
 import { readTweaks, writeTweaks } from '../engine/tweaks.js';
@@ -116,6 +117,32 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
   } catch (err) {
     if (o.signal?.aborted) throw new GenieError('The wish was cancelled.');
     if (deadline.aborted) throw new GenieError('The Genie took too long. Please try again.');
+    throw friendly(err);
+  } finally {
+    await run.save(ok).catch(() => {});
+  }
+}
+
+/** Steps for a big goal. Writes no code. */
+export async function plan(goal: string, signal?: AbortSignal): Promise<string[]> {
+  const mode = genieMode();
+  if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
+  const run = meter();
+  run.m.route = 'plan';
+  let ok = false;
+  try {
+    if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget.');
+    const model = SMALL_MODEL();
+    const steps = await run.time('model', () => planSteps(goal, async (system, text) => {
+      if (mode !== 'api') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
+      const m = await new Anthropic().messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
+      run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
+      return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    }));
+    if (!steps.length) throw new GenieError('The Genie could not plan that. Try saying it another way.');
+    ok = true;
+    return steps;
+  } catch (err) {
     throw friendly(err);
   } finally {
     await run.save(ok).catch(() => {});

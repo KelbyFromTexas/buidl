@@ -5,6 +5,7 @@ import { forgetPlace, GameFrame, type FrameError } from '../GameFrame.tsx';
 import { errorWish } from '../protocol.ts';
 import { idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
+import { Steps, usePlan } from '../Steps.tsx';
 import { Lamp, Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 
@@ -32,6 +33,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [paused, setPaused] = useState(false);
   const [players, setPlayers] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = usePlan(id);
+  const [planning, setPlanning] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
 
@@ -90,6 +93,19 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     if (!text.trim() || run.running) return;
     wish(text.trim());
     setText('');
+  };
+  const planIt = async () => {
+    const goal = text.trim();
+    setPlanning(true);
+    setError('');
+    try {
+      const { steps } = await api.plan(id, goal);
+      setPlan({ goal, steps, next: 0, sent: false });
+      setText('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setPlanning(false);
   };
   // Never sent directly: the text comes from game code, so the owner reads it in the composer first.
   const fix = () => {
@@ -226,6 +242,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             ))}
           </div>
         )}
+        {plan && <Steps plan={plan} running={run.running} failed={last?.kind === 'error'} onBuild={(step) => wish(step)} onChange={setPlan} />}
         <div className="line">
           <Lamp size={30} />
           <textarea
@@ -246,6 +263,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           <button className="primary" disabled={off || run.running || !text.trim()}>
             {run.running ? 'Working' : 'Wish'}
           </button>
+          {text.trim() && !plan && (
+            <button type="button" disabled={off || run.running || planning} onClick={planIt}>
+              {planning ? 'Planning…' : 'Plan steps'}
+            </button>
+          )}
         </div>
       </form>
     </main>

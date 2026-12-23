@@ -13,6 +13,7 @@ export type GenieEvent =
 
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
+  plan?(goal: string, signal?: AbortSignal): Promise<string[]>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
@@ -48,6 +49,18 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId),
     abortAll(): void { for (const c of running.values()) c.abort(); },
+
+    /** A plan costs a model call, so it counts as a wish. */
+    async plan(ip: string, user: User, text: string): Promise<string[]> {
+      const module = await genie();
+      if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
+      await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+      try {
+        return await module.plan(text, AbortSignal.timeout(60_000));
+      } catch (err) {
+        throw new HttpError(502, cleanText((err as Error)?.message, 300) || 'The genie could not plan that');
+      }
+    },
 
     async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
       onSaved?: (version: number) => Promise<unknown>): Promise<void> {

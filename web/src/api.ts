@@ -85,6 +85,7 @@ export const api = {
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
   publish: (id: string) => post<Game>(`${g(id)}/publish`),
+  plan: (id: string, text: string) => post<{ steps: string[] }>(`${g(id)}/plan`, { text }),
   wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),
   pitch: (id: string, text: string) => post<Wish>(`${g(id)}/wishes`, { text }),
   vote: (wid: string) => post<Wish>(`/api/wishes/${encodeURIComponent(wid)}/vote`),

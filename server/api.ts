@@ -221,6 +221,12 @@ export function createApi(o: ApiOptions) {
         const text = wishText((await readBody(req)).text);
         return o.wisher.run(req, res, ip, user, game, text);
       }
+      if (is('POST', 'games/:/plan')) {
+        const { user } = await owned(req, gid);
+        mayWish(user);
+        const text = wishText((await readBody(req)).text);
+        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, text) });
+      }
       if (is('GET', 'games/:/wishes')) {
         const user = viewer(req);
         const game = await visible(gid, user);

@@ -49,3 +49,9 @@ test('only new blocks that pass alone are kept, and only for their owner', async
   assert.equal((await library('ann')).length, 1);
   assert.equal((await library('bob')).length, 0);
 });
+
+test('a plan is a short list of wishes, and nothing else gets through', async () => {
+  const { planSteps } = await import('../genie/plan.ts');
+  assert.deepEqual(await planSteps('g', async () => 'Sure: ["Build the arena", "", 4, "Add rounds"]'), ['Build the arena', 'Add rounds']);
+  assert.deepEqual(await planSteps('g', async () => 'no'), []);
+});
