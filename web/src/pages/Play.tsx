@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
+import { roomInvitePath } from '../room-session.ts';
 import { fromLink, Trade } from '../Launch.tsx';
 import { Lobby } from '../Multiplayer.tsx';
 import { LICENSES } from './Packs.tsx';
@@ -76,6 +77,8 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [game, setGame] = useState<Game | null>(null);
   const [error, setError] = useState('');
   const [players, setPlayers] = useState(0);
+  const [assignedSeat, setAssignedSeat] = useState(0);
+  const [availableRelease, setAvailableRelease] = useState<number | null | undefined>(undefined);
   const [drawer, setDrawer] = useState(false);
   const [info, setInfo] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -87,14 +90,24 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [liked, setLiked] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const [lobby, setLobby] = useState(false);
-  const [{ room, watch, seat }] = useState(() => {
+  const leaving = useRef(false);
+  const [{ room, watch, seat, invitedRelease }] = useState(() => {
     const q = new URLSearchParams(location.search);
     const code = q.get('room') ?? '';
-    return { room: /^[a-z0-9]{4,12}$/.test(code) ? code : '', watch: q.get('watch') === '1', seat: Math.max(0, Math.trunc(Number(q.get('seat')) || 0)) };
+    return { room: /^[a-z0-9]{4,12}$/.test(code) ? code : '', watch: q.get('watch') === '1', seat: Math.max(0, Math.min(1000, Math.trunc(Number(q.get('seat')) || 0))), invitedRelease: /^[1-9][0-9]{0,8}$/.test(q.get('release') ?? '') ? Number(q.get('release')) : null };
   });
   // a full reload: the room is chosen when the game connects
-  const go = (params: Record<string, string>) => location.assign(`/p/${id}?${new URLSearchParams(params)}`);
-  const newRoom = () => go({ room: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('') });
+  const go = async (params: Record<string, string>) => {
+    if (leaving.current) return;
+    leaving.current = true;
+    const pending: Promise<void>[] = [];
+    window.dispatchEvent(new CustomEvent('genie:leave-room', { detail: { waitUntil: (work: Promise<void>) => pending.push(work) } }));
+    // Let the relay receive the explicit close on normal room switches. An
+    // unavailable connection must not prevent navigation to another room.
+    if (pending.length) await Promise.race([Promise.all(pending), new Promise<void>(resolve => setTimeout(resolve, 400))]);
+    location.assign(`/p/${id}?${new URLSearchParams(params)}`);
+  };
+  const newRoom = () => go({ room: Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('') });
   const closePanels = () => { setLobby(false); setDrawer(false); setTrading(false); setInfo(false); };
   const openPanel = (which: 'lobby' | 'wishes' | 'trade' | 'info', opener: HTMLElement) => {
     const already = which === 'lobby' ? lobby : which === 'wishes' ? drawer : which === 'trade' ? trading : info;
@@ -125,8 +138,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   }, [copied]);
   const copyInvite = async (opener: HTMLElement) => {
     try {
-      const link = new URL(`/p/${id}`, location.origin);
-      link.searchParams.set('room', room);
+      const link = new URL(roomInvitePath(id, room, assignedSeat || seat, game?.live ?? undefined), location.origin);
       await navigator.clipboard.writeText(link.href);
       setCopied(true);
     } catch {
@@ -155,11 +167,29 @@ export function Play({ config, id }: { config: Config; id: string }) {
     return () => { gone = true; };
   }, [id, restoring]);
   const live = game ? game.live !== null : false;
+  // Keep the active room and iframe pinned. Publishing is not safe evidence
+  // that arbitrary game state is compatible with a different game program.
+  useEffect(() => {
+    if (!game || game.live === null) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      if (!document.hidden) {
+        try {
+          const current = await api.game(id);
+          if (!gone) setAvailableRelease(current.live !== game.live ? current.live : undefined);
+        } catch { /* an offline network is not an update */ }
+      }
+      if (!gone) timer = setTimeout(check, 15000);
+    };
+    timer = setTimeout(check, 15000);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [id, game?.live]);
   // Invite only: arriving without a code starts your own room to invite people into.
   const inviteOnly = game?.hosting?.access === 'invite';
   useEffect(() => {
-    if (inviteOnly && !room) newRoom();
-  }, [inviteOnly, room]);
+    if (inviteOnly && !room && (invitedRelease === null || invitedRelease === game?.live)) newRoom();
+  }, [inviteOnly, room, invitedRelease, game?.live]);
   const [granted, setGranted] = useState<{
     identity: string; pass: { key?: string | null; closed?: string };
   } | null>(null);
@@ -177,9 +207,9 @@ export function Play({ config, id }: { config: Config; id: string }) {
     return () => { gone = true; };
   }, [id, live, restoring, identity]);
   useEffect(() => {
-    if (live) api.played(id).catch(() => {});
+    if (live && (invitedRelease === null || invitedRelease === game?.live)) api.played(id).catch(() => {});
     if (live) api.launched(id).then((v) => setCoin(v.market ? v.launch!.symbol : null), () => {});
-  }, [id, live]);
+  }, [id, live, invitedRelease, game?.live]);
   useEffect(() => {
     if (user && live) api.liked(id).then((r) => setLiked(r.liked), () => {});
   }, [id, live, user?.id]);
@@ -205,7 +235,9 @@ export function Play({ config, id }: { config: Config; id: string }) {
 
   if (!game) return <OpeningWorld error={error} />;
   const owner = user?.id === game.ownerId;
-  const sharePath = room ? `/p/${id}?room=${encodeURIComponent(room)}` : playPath(game);
+  const releaseMoved = availableRelease !== undefined;
+  const staleInvite = invitedRelease !== null && game.live !== null && invitedRelease !== game.live;
+  const sharePath = !releaseMoved && !staleInvite && (room || assignedSeat || seat) ? roomInvitePath(id, room, assignedSeat || seat, game.live ?? undefined) : playPath(game);
   const panelTitle = activePanel === 'lobby' ? 'Multiplayer lobby' : activePanel === 'trade' ? 'Game token' : activePanel === 'wishes' ? 'Wish board' : 'World information';
   return (
     <main className="play sitewide-play" ref={stage}>
@@ -217,6 +249,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             <div className="play-identity__details">
               <span className={`play-room-state${players > 0 ? ' is-connected' : ''}`}>{players > 0 ? <><i aria-hidden="true" /><span className="muted" role="status">{players} here</span></> : live ? <span>Published world</span> : <span>Unpublished</span>}</span>
               {room && <span className="play-room-state"><PlayerIcon name="room" />Private room</span>}
+              {!room && assignedSeat > 0 && !watch && <span className="play-room-state">Room {assignedSeat}</span>}
               {watch && <span className="play-room-state play-room-state--watch"><PlayerIcon name="eye" />Watching</span>}
               <small className="muted play-key-hint" title="Return keyboard focus from the game"><kbd>Shift+Tab</kbd> exits game controls</small>
             </div>
@@ -224,9 +257,10 @@ export function Play({ config, id }: { config: Config; id: string }) {
         </div>
         <div className="play-toolbar__controls" role="group" aria-label="Game and room controls" tabIndex={0}>
           <div className="play-control-group" role="group" aria-label="Room">
-            {room ? <button onClick={e => void copyInvite(e.currentTarget)}><PlayerIcon name="share" />Copy invite</button> : <button onClick={newRoom}><PlayerIcon name="room" />Private room</button>}
+            <button disabled={releaseMoved || staleInvite || (!room && !assignedSeat)} onClick={e => void copyInvite(e.currentTarget)}><PlayerIcon name="share" />Copy invite</button>
+            {!room && <button onClick={newRoom}><PlayerIcon name="room" />Private room</button>}
             {!inviteOnly && <button aria-expanded={lobby} aria-controls="play-side-panel" onClick={e => openPanel('lobby', e.currentTarget)}><PlayerIcon name="world" />Lobby</button>}
-            <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}><PlayerIcon name="eye" />{watch ? 'Join in' : 'Watch'}</button>
+            <button disabled={releaseMoved || staleInvite} onClick={() => go({ ...(room ? { room } : assignedSeat || seat ? { seat: String(assignedSeat || seat) } : {}), ...(watch ? {} : { watch: '1' }) })}><PlayerIcon name="eye" />{watch ? 'Join in' : 'Watch'}</button>
           </div>
           <div className="play-control-group" role="group" aria-label="World">
             {live && <button className="play-like" aria-pressed={liked} onClick={like}><PlayerIcon name="heart" />{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
@@ -240,6 +274,10 @@ export function Play({ config, id }: { config: Config; id: string }) {
         </div>
       </div>
       {copied && <div className="play-copy-confirmation" role="status">Invite copied</div>}
+      {releaseMoved && <div className="play-release-notice" role="status">
+        <span>{availableRelease === null ? <><strong>This world is offline.</strong> This existing connection may continue, but no new public seats can be opened.</> : <><strong>Release {availableRelease} is available.</strong> You can finish this session in release {game.live}. New players join the current release; session-only progress may not transfer.</>}</span>
+        {availableRelease !== null && <button onClick={() => go(room ? { room } : seat ? { seat: String(seat) } : {})}>Switch release</button>}
+      </div>}
       {(error || broken) && <div className="play-notices">
         {error && <Notice bad>{error}</Notice>}
         {broken && <Notice bad>Something in this game broke. Its owner can ask the genie to fix it.</Notice>}
@@ -253,6 +291,16 @@ export function Play({ config, id }: { config: Config; id: string }) {
               <h2>Not ready to play</h2>
               <Notice>This game has not been published yet.</Notice>
               <div className="play-interstitial__actions">{owner && <Link className="button primary" href={`/g/${id}`}>Open studio</Link>}<Link className="button" href="/">Discover games</Link></div>
+            </div>
+          </div>
+        ) : staleInvite ? (
+          <div className="play-stage__state">
+            <div className="play-interstitial">
+              <span className="play-interstitial__mark"><PlayerIcon name="room" /></span>
+              <h2>This invite is for an earlier release</h2>
+              <p>The invite was created for release {invitedRelease}; release {game.live} is now published. Your friend may still be in the earlier room.</p>
+              <button className="primary" onClick={() => go(room ? { room } : seat ? { seat: String(seat) } : {})}>Join current release</button>
+              <Link className="button" href="/">Discover games</Link>
             </div>
           </div>
         ) : !pass || (inviteOnly && !room) ? (
@@ -288,6 +336,16 @@ export function Play({ config, id }: { config: Config; id: string }) {
             watch={watch}
             player={playerFor(user)}
             onPlayers={setPlayers}
+            onRoomSeat={(n) => {
+              setAssignedSeat(n);
+              // Pin even ordinary quick-join sessions in the visible URL. A
+              // refresh after publish must not silently open a newer game.
+              const url = new URL(location.href);
+              if (!url.searchParams.has('release') && game.live !== null) {
+                url.searchParams.set('release', String(game.live));
+                history.replaceState(history.state, '', url);
+              }
+            }}
             onError={() => setBroken(true)}
           />
         )}
@@ -314,8 +372,9 @@ export function Play({ config, id }: { config: Config; id: string }) {
                     <p className="muted play-panel__hint"><kbd>Shift+Tab</kbd> returns keyboard focus from the game controls.</p>
                   </div>}
                   <div className="play-panel__share">
-                    <h3>{activePanel === 'info' && room ? 'Invite to this private room' : 'Share this world'}</h3>
+                    <h3>{activePanel === 'info' && !releaseMoved && !staleInvite ? room ? 'Invite to this private room' : assignedSeat ? `Invite to room ${assignedSeat}` : 'Share this world' : 'Share current release'}</h3>
                     <ShareLink path={activePanel === 'info' ? sharePath : playPath(game)} />
+                    {(releaseMoved || staleInvite) && <small>Friends using this link will join the current published release, not this older room.</small>}
                   </div>
                   {!!game.uses?.length && (
                     <p className="muted">
