@@ -5,6 +5,7 @@ import { Assets } from '../Assets.tsx';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
 import { Cubes, type CubeState } from '../Cubes.tsx';
+import { HostingPanel } from '../Multiplayer.tsx';
 import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
@@ -24,7 +25,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'multiplayer' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -229,6 +230,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         </div>
         <div className="tools" role="group" aria-label="Project">
+        <button aria-pressed={drawer === 'multiplayer'} onClick={() => toggle('multiplayer')}>Multiplayer</button>
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
         <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>
         <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>
@@ -291,6 +293,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               <Inspector gameId={id} draft={game.draft} locked={run.running} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={() => void refresh()} />
             ) : drawer === 'token' ? (
               <Token gameId={id} published={game.live !== null} />
+            ) : drawer === 'multiplayer' ? (
+              <HostingPanel gameId={id} />
             ) : drawer === 'budget' ? (
               <Budget gameId={id} finished={run.finished} />
             ) : drawer === 'details' ? (

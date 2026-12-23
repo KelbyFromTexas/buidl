@@ -7,6 +7,7 @@ import { findSecret } from './secrets.ts';
 import { dataDir, isId, newId, readJson, ROOT, withLock, writeAtomic } from './files.ts';
 
 export type Game = {
+  hosting?: { maxPlayers: number; access: 'open' | 'invite' };
   id: string; title: string; ownerId: string; remixOf?: string;
   createdAt: number; draft: number; live: number | null;
   slug?: string; // the readable link, /play/<slug>
@@ -273,6 +274,14 @@ export function setUses(id: string, uses: Use[]): Promise<void> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     if (JSON.stringify(game.uses ?? []) !== JSON.stringify(uses)) await saveGame({ ...game, uses });
+  });
+}
+
+export function setHosting(id: string, hosting: NonNullable<Game['hosting']>): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    game.hosting = hosting;
+    await saveGame(game);
   });
 }
 

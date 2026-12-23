@@ -118,8 +118,16 @@ export async function startServers(o: ServerOptions = {}) {
   let collecting: Promise<void> | null = null;
   const collector = setInterval(() => { collecting ??= funding.settleAll().then(launcher.collectAll).catch((err: Error) => console.error('fees:', err.message)).finally(() => { collecting = null; }); }, num(env.COLLECT_FEES_MINUTES, 10) * 60_000);
   collector.unref();
+  const mayPlay = async (id: string, key: string | null) => !(await tokens.settings(id))?.door || auth.checkPlayPass(id, key) || auth.checkDraftKey(id, key);
+  const rooms = createRooms({
+    allowedOrigins, checkDraftKey: auth.checkDraftKey, mayPlay, trustProxy,
+    helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
+    socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
+    socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
+  });
+
   const api = createApi({
-    auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
+    rooms, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -128,7 +136,6 @@ export async function startServers(o: ServerOptions = {}) {
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
   });
-  const mayPlay = async (id: string, key: string | null) => !(await tokens.settings(id))?.door || auth.checkPlayPass(id, key) || auth.checkDraftKey(id, key);
   const frame = {
     appOrigin, gameOrigin,
     engineDir: o.engineDir ?? path.join(ROOT, 'engine'),
@@ -136,13 +143,6 @@ export async function startServers(o: ServerOptions = {}) {
     rapierDir: path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist'),
     checkDraftKey: auth.checkDraftKey, mayPlay,
   };
-  const rooms = createRooms({
-    allowedOrigins, checkDraftKey: auth.checkDraftKey, mayPlay, trustProxy,
-    helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
-    socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
-    socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
-  });
-
   appServer.on('request', (req, res) => void api(req, res));
   appServer.on('upgrade', (req, socket, head) => {
     rooms.upgrade(req, socket, head).catch((err) => {
