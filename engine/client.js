@@ -160,9 +160,25 @@ export async function boot({ appOrigin, gameUrl }) {
   const advance = (dt) => {
     try { step(world, game, dt); } catch (e) { report(e); }
   };
+  // Glow is loaded only for games that ask for it.
+  let composer = null;
+  let wanted = null;
+  const compose = async (fx) => {
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all(
+      ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass'].map((n) => import(`three/addons/postprocessing/${n}.js`)));
+    const next = new EffectComposer(renderer);
+    next.addPass(new RenderPass(world.scene, world.camera));
+    next.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold));
+    next.addPass(new OutputPass());
+    next.setSize(window.innerWidth, window.innerHeight);
+    window.addEventListener('resize', () => next.setSize(window.innerWidth, window.innerHeight));
+    composer = next;
+  };
   const draw = () => {
     try {
-      renderer.render(world.scene, world.camera);
+      if (world.postEffects && wanted !== world.postEffects) compose((wanted = world.postEffects)).catch(report);
+      if (composer) composer.render();
+      else renderer.render(world.scene, world.camera);
       genie.render(renderer);
     } catch (e) { report(e); }
   };

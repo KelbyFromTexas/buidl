@@ -2,6 +2,7 @@
 // and in Node tests. See API.md.
 import { createKit } from './kit.js';
 import { installCore } from './core.js';
+import { createFx } from './fx.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -1266,6 +1267,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
+  world.fx = createFx(world);
   return world;
 }
 

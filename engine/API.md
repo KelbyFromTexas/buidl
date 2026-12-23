@@ -209,6 +209,14 @@ These run on each player's own machine. Anything others must see goes in `world.
 - `world.asset(key, () => geometryOrMaterial)`: make once, reuse. `world.use(plugin)`, `world.version`.
 - A timer, machine or system that throws three times is switched off; the rest of the game keeps running.
 
+## `world.fx`: rendering extras
+- `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
+- `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle', { at, rate, color, size })` returns `{ at, stop() }`.
+- `fx.lod([[0, near], [30, far]], { at })`, `fx.instances(geometry, material, count, (i) => ({ at, rot, scale }))`.
+- `fx.sprite(rows, { k: 'black', r: '#f33' }, { at, height })`: pixel art from strings; pass an array of frames to animate.
+- `fx.tilemap(['####', '#..#'], { '#': { color, height, solid } }, { at, tile })`: levels from strings.
+- `fx.post({ bloom, threshold })`: glow on bright things. Costs speed on phones.
+
 ## `world.kit`: ready-made cartoon things
 
 Everything is built from code (no textures, no canvas) and works headless. Use it before hand-building meshes.
