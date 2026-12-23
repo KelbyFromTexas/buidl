@@ -12,7 +12,7 @@ import { MAX_CODE_BYTES } from '../server/store.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
 export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats };
-type Options = { signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number };
+type Options = { signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -260,8 +260,9 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
   };
 
+  const viewport = opts.viewport ?? { width: 800, height: 450 };
   const context = await browser.newContext({
-    viewport: { width: 800, height: 450 },
+    viewport,
     serviceWorkers: 'block',
     acceptDownloads: false,
   });
@@ -306,23 +307,23 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     const pace = opts.quick ? 0.4 : 1;
     // Play a little: move, jump, look around, click, press the usual action keys.
     await sleep(500 * pace);
-    await page.mouse.click(400, 225);
+    await page.mouse.click(viewport.width / 2, viewport.height / 2);
     for (const key of ['KeyW', 'KeyD', 'KeyS', 'KeyA']) {
       await page.keyboard.down(key);
       await sleep(350 * pace);
       await page.keyboard.up(key);
     }
     await page.keyboard.press('Space', { delay: 80 });
-    await page.mouse.move(500, 200, { steps: 5 });
+    await page.mouse.move(viewport.width * .625, viewport.height * .44, { steps: 5 });
     await page.mouse.down();
-    await page.mouse.move(300, 260, { steps: 5 });
+    await page.mouse.move(viewport.width * .375, viewport.height * .58, { steps: 5 });
     await sleep(200 * pace);
     await page.mouse.up();
     for (const key of ['KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'ArrowUp']) await page.keyboard.press(key, { delay: 60 });
     await page.keyboard.down('ArrowUp');
     await sleep(600 * pace);
     await page.keyboard.up('ArrowUp');
-    await page.mouse.click(400, 225);
+    await page.mouse.click(viewport.width / 2, viewport.height / 2);
     await sleep(400 * pace);
     await look();
   };
@@ -333,7 +334,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     let n = opts.seed ?? 1;
     const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
     const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]!;
-    await page.mouse.click(400, 225);
+    await page.mouse.click(viewport.width / 2, viewport.height / 2);
     await look();
     const first = (probe as Probe)?.frames ?? 0;
     const from = Date.now();
@@ -342,9 +343,9 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       await page.keyboard.down(move);
       await page.keyboard.press(pick(['Space', 'KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'Digit1']), { delay: 40 });
       if (rand() < 0.3) {
-        await page.mouse.move(100 + rand() * 600, 80 + rand() * 300);
+        await page.mouse.move(viewport.width * (0.125 + rand() * 0.75), viewport.height * (0.17 + rand() * 0.66));
         await page.mouse.down();
-        await page.mouse.move(100 + rand() * 600, 80 + rand() * 300, { steps: 4 });
+        await page.mouse.move(viewport.width * (0.125 + rand() * 0.75), viewport.height * (0.17 + rand() * 0.66), { steps: 4 });
         await page.mouse.up();
       }
       await sleep(200 + rand() * 600);

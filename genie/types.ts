@@ -1,11 +1,7 @@
 import type { testGame } from './test-game.ts';
 
-export type GenieEvent =
-  | { type: 'status'; text: string }
-  | { type: 'say'; text: string }
-  | { type: 'test'; ok: boolean; errors: string[] }
-  | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> }
-  | { type: 'error'; message: string };
+import type { RunEvent } from './run-contract.ts';
+export type GenieEvent = RunEvent;
 
 /** The money of one piece of work, when somebody is billed for it. */
 export type Purse = { spend(dollars: number): void; empty(): boolean };
