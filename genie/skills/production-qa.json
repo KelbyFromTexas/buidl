@@ -1,0 +1,377 @@
+[
+  {
+    "id": "qa-design-brief",
+    "title": "Creative brief and scope control",
+    "roles": ["creative director", "game director", "producer", "lead designer"],
+    "tags": ["planning", "scope", "production"],
+    "triggers": ["game design document", "new game idea", "design brief", "scope this game", "production plan"],
+    "guidance": [
+      "Summarize the intended player, platform, player fantasy, core verb, repeatable loop, win or loss, and one distinguishing mechanic before implementing.",
+      "Separate first playable essentials, later improvements, optional polish, and explicitly excluded features; use the existing BUIDL revision as evidence of what is already working.",
+      "Translate subjective wishes such as fun, realistic or professional into visible outcomes and a small number of measurable gameplay acceptance criteria.",
+      "Prefer one coherent mechanic and reusable content over disconnected feature promises; account for BUIDL's engine API and available assets rather than assuming a native engine or arbitrary plugins."
+    ],
+    "checks": ["Brief names the core loop and target controls/device.", "At least one observable success criterion describes each essential mechanic.", "Existing behavior to preserve and excluded work are explicit."],
+    "sources": [{"title":"Unity Learn: The real-time production cycle","url":"https://learn.unity.com/tutorial/the-real-time-production-cycle?uv=2021.3"}]
+  },
+  {
+    "id": "qa-vertical-slice",
+    "title": "Playable vertical-slice acceptance",
+    "roles": ["executive producer", "game director", "technical director", "qa lead"],
+    "tags": ["milestone", "prototype", "quality"],
+    "triggers": ["vertical slice", "first playable", "prove the core loop", "version one", "minimum playable game"],
+    "guidance": [
+      "Choose a tiny representative level, encounter or match that runs from entry through interaction, outcome and restart instead of modeling the entire roadmap.",
+      "Include real player input, feedback, a coherent camera and HUD, at least one meaningful choice, and actual gameplay state changes; a decorative scene or screenshot is not a playable slice.",
+      "For multiplayer, exercise the same representative sequence with two independent clients; for touch, verify the equivalent input path rather than merely drawing touch buttons.",
+      "Use Studio's current draft and Playtest Lab when available; human feel, difficulty and comprehension remain separate from automated smoke evidence."
+    ],
+    "checks": ["A fresh player can start, complete or fail the slice and restart.", "At least one representative challenge and its feedback work through every supported input mode.", "Unimplemented future content and untested device or multiplayer cases are labeled."],
+    "sources": [{"title":"Unity USC Games Unlocked: Milestones and vertical slice","url":"https://learn.unity.com/course/design-and-publish-your-original-game-unity-usc-games-unlocked/unit/milestones"}]
+  },
+  {
+    "id": "qa-milestones-risk",
+    "title": "Milestones, dependencies and risk register",
+    "roles": ["producer", "project manager", "scrum master", "technical lead"],
+    "tags": ["planning", "risk", "milestone"],
+    "triggers": ["development roadmap", "plan phases", "milestone risks", "production schedule", "break this into stages"],
+    "guidance": [
+      "Order work by dependencies and uncertainty: prove the riskiest gameplay or technical assumption before building content that depends on it.",
+      "For each milestone describe one shippable behavior, its owner or responsibility, prerequisite, exit check and rollback boundary rather than estimating from feature count alone.",
+      "Keep a short risk register with likelihood, impact, mitigation and the next experiment; flag unavailable devices, network architecture or asset rights as gates.",
+      "Re-evaluate the next milestone after a verified playable revision; do not count an attempted wish, partial patch or unverified generated asset as completed."
+    ],
+    "checks": ["Milestones have measurable exit conditions and dependency order.", "The highest-impact unknown has an explicit validation experiment.", "Completed work is backed by an observed revision or reported test result."],
+    "sources": [{"title":"The Scrum Guide: Product goals, inspection and definition of done","url":"https://scrumguides.org/scrum-guide.html"}]
+  },
+  {
+    "id": "qa-technical-direction",
+    "title": "Technical design and engine boundary",
+    "roles": ["technical director", "lead programmer", "systems architect"],
+    "tags": ["architecture", "constraints", "systems"],
+    "triggers": ["technical design", "engine architecture", "technical director", "system contracts", "platform limitations"],
+    "guidance": [
+      "Read the existing game and engine/API.md before changing architecture; identify the source of truth for each system, persistent fields, message contract and presentation layer.",
+      "Keep the authored game in its supported ES module with Three and permitted addons, world APIs, no arbitrary network or DOM, and no fabricated engine calls.",
+      "Use update for time-dependent logic and world.input for controls; separate shared host-owned rules from rendering and local feedback, using stable semantic identifiers.",
+      "Write down tradeoffs, rejected alternatives and a small compatibility probe when changing state format, control scheme or another shared gameplay contract."
+    ],
+    "checks": ["Each new dependency and engine API exists and is supported.", "State ownership and update timing are explicit and consistent with the implementation.", "Design records an integration check and fallback for the highest-risk interface."],
+    "sources": [{"title":"Google Engineering Practices: What to look for in a code review","url":"https://google.github.io/eng-practices/review/reviewer/looking-for"}]
+  },
+  {
+    "id": "qa-code-review",
+    "title": "Revision-scoped code review",
+    "roles": ["lead programmer", "code reviewer", "technical qa", "engineering manager"],
+    "tags": ["review", "quality", "revision"],
+    "triggers": ["review this code", "review candidate", "audit changes", "code quality", "check generated patch"],
+    "guidance": [
+      "Inspect the actual before and after code against the user's wish, attached context and explicit constraints; review changed behavior plus affected callers, not only syntax.",
+      "Split findings into blockers, material risks, and optional polish; look for state corruption, invalid engine calls, authority errors, resource leaks and unbounded loops before minor style comments.",
+      "Keep established controls, saves, layout exports, assets and unrelated gameplay unless the brief explicitly calls for changing them; do not erase previous features to simplify a patch.",
+      "Use the candidate-review diff before applying when Studio supports it, and associate results with the exact base and proposed revision."
+    ],
+    "checks": ["Review lists affected functions or state, reproducible risk and a suggested minimal correction.", "User constraints and unrelated features survive the candidate.", "Tested, untested and intentionally deferred findings are individually distinguishable."],
+    "sources": [{"title":"Google Engineering Practices: Reviewing design, tests and complexity","url":"https://google.github.io/eng-practices/review/reviewer/looking-for"}]
+  },
+  {
+    "id": "qa-human-playtest",
+    "title": "Structured player usability and gameplay playtest",
+    "roles": ["qa tester", "user researcher", "gameplay designer", "producer"],
+    "tags": ["playtest", "usability", "gameplay"],
+    "triggers": ["playtest the game", "is this fun", "test onboarding", "watch players", "player feedback"],
+    "guidance": [
+      "Define a short participant task from game entry to an outcome without explaining the solution; observe completion, confusion, retries, input errors and unintended behaviors.",
+      "Collect a small set of open-ended questions about what happened, what the player expected, and which decisions mattered; distinguish observed behavior from preference.",
+      "Use a non-public test invitation or local disposable game when available, and record revision, environment, scenario, time and reproduction steps without collecting unnecessary personal information.",
+      "Rank discovered friction by frequency and player impact; use actual human sessions for claims about fun, fairness or comprehension, and be explicit when only a bot has played."
+    ],
+    "checks": ["Playtest has a defined task and recorded observations for each completed session.", "At least one issue is tied to an observable player behavior and reproducible revision, when found.", "No fabricated participants, satisfaction or completion statistics."],
+    "sources": [{"title":"Steamworks: Private and controlled Steam Playtest","url":"https://partner.steamgames.com/doc/features/playtest"}]
+  },
+  {
+    "id": "qa-automated-gameplay",
+    "title": "Automated gameplay smoke and assertions",
+    "roles": ["qa automation engineer", "gameplay programmer", "test engineer"],
+    "tags": ["automated testing", "gameplay", "quality"],
+    "triggers": ["automated gameplay tests", "test my game", "bot playtest", "write regression tests", "test victory and failure"],
+    "guidance": [
+      "Select a gameplay invariant such as score increases only on a legitimate pickup, the round ends once, or reset clears the old round; check an explicit before and after value.",
+      "Run untrusted game code only through the sandboxed BUIDL browser runner, using the actual revision and supported solo, duo or mobile mode; a seed controls bot inputs, not necessarily all game randomness.",
+      "For trusted engine tests, use the existing headless runtime and controlled inputs with fixed dt; do not execute unknown authored modules directly in Node to gain assertion access.",
+      "Distinguish boot and wander smoke checks from targeted assertions about game rules. Add a reproducible targeted test when authorized tooling exists, otherwise describe the missing verification."
+    ],
+    "checks": ["Test includes at least one action plus an observable assertion, not merely a screenshot.", "Receipt records revision, mode, seed, errors and observed result; skipped is not passed.", "An expected-invalid action leaves gameplay state unchanged."],
+    "sources": [{"title":"Playwright: Testing observable user behavior and isolated contexts","url":"https://playwright.dev/docs/best-practices"}]
+  },
+  {
+    "id": "qa-regression-matrix",
+    "title": "Regression and compatibility matrix",
+    "roles": ["qa lead", "automation engineer", "release engineer"],
+    "tags": ["regression", "testing", "matrix"],
+    "triggers": ["regression suite", "make sure nothing broke", "compatibility tests", "test existing features", "before and after"],
+    "guidance": [
+      "Map each changed feature to adjacent systems likely to regress; keep a short critical-path suite for boot, input, scene rules, failure, restart, save and multiplayer when relevant.",
+      "Reproduce the reported defect on the old revision when possible, then run the same scenario on the candidate; retain the exact commands or input sequence and compare expected results.",
+      "Use fresh browser contexts and disposable local state so an old save, cache, socket or earlier test cannot satisfy the new check by accident.",
+      "Do not weaken an existing assertion, retry away a deterministic failure, or replace behavior assertions with a visual screenshot; investigate flaky environment failures separately."
+    ],
+    "checks": ["Changed behavior and unchanged critical paths have recorded pass, fail or untested results.", "Known-defect test fails for the old bug and passes for the correction when reproducible.", "No cross-test state dependency or hidden skipped critical check."],
+    "sources": [{"title":"Playwright: Browser-context test isolation","url":"https://playwright.dev/docs/browser-contexts"}]
+  },
+  {
+    "id": "qa-bug-triage",
+    "title": "Bug reproduction and severity triage",
+    "roles": ["qa lead", "game tester", "support engineer", "producer"],
+    "tags": ["debugging", "triage", "defects"],
+    "triggers": ["fix this bug", "crash report", "game froze", "reproduce this issue", "bug triage"],
+    "guidance": [
+      "Capture revision, browser or device, prerequisites, input steps, expected versus actual result and minimal sanitized error details; separate a crash, gameplay defect, design request and performance issue.",
+      "Reduce the reproduction to the smallest authentic sequence while retaining the failing state, and verify whether the symptom is new or present before the wish.",
+      "Prioritize loss of progress, crashes, stuck controls, unauthorized actions and blocked goals over minor visual flaws; keep severity separate from scheduling priority.",
+      "Fix the underlying condition rather than hiding an error overlay; retest the exact scenario and one adjacent normal path, reporting unconfirmed issues honestly."
+    ],
+    "checks": ["Defect has reproducible steps or a precise missing-information blocker.", "Root cause is supported by observed code, state or error, not an invented traceback.", "Fix has a rerun and adjacent regression check with revision identifiers."],
+    "sources": [{"title":"Chromium project: Bug reporting guidelines","url":"https://www.chromium.org/for-testers/bug-reporting-guidelines/"}]
+  },
+  {
+    "id": "qa-multiplayer-reliability",
+    "title": "Multiplayer reliability and fault cases",
+    "roles": ["network programmer", "multiplayer qa", "online engineer"],
+    "tags": ["network", "multiplayer", "reliability"],
+    "triggers": ["test multiplayer", "disconnect reconnect", "host migration", "desync", "late join"],
+    "guidance": [
+      "Create two independently connected clients and assert shared score, phase, thing state and outcomes agree after replication rather than comparing local visual effects.",
+      "Inspect world.isHost, world.shared and world.thing authority boundaries; store shared countdowns and stable IDs so a replacement host can reconstruct common state.",
+      "Exercise simultaneous actions, duplicate or late events, client disconnect, rejoin and host departure; validate bounded payloads and rates against documented engine limits.",
+      "Use available BUIDL duo playtest for baseline; simulated packet loss, latency, host migrations and broader concurrency need explicit fixtures, and a player-hosted match cannot establish cheat-proof server authority."
+    ],
+    "checks": ["Two clients reach the same authoritative outcome with no duplicate award or pickup.", "A late join and host departure retain the documented state or recover safely.", "Fault scenarios not exercised are listed, not inferred from a passing duo smoke test."],
+    "sources": [{"title":"Playwright: Multiple isolated browser contexts for multi-user functionality","url":"https://playwright.dev/docs/browser-contexts"},{"title":"Google SRE: Monitoring distributed systems","url":"https://sre.google/sre-book/monitoring-distributed-systems/"}]
+  },
+  {
+    "id": "qa-performance-profiling",
+    "title": "Frame-time and rendering profiling",
+    "roles": ["performance engineer", "rendering programmer", "technical artist", "technical qa"],
+    "tags": ["profiling", "performance", "graphics"],
+    "triggers": ["game is laggy", "fps drops", "profile performance", "optimize rendering", "stuttering"],
+    "guidance": [
+      "Reproduce a representative dense scene and controlled route before optimizing; distinguish CPU main-thread work, physics, GPU render cost, asset loading and network delay.",
+      "Use the actual Studio diagnostics or supported playtest fps, draw calls and triangles; for deeper profiling record a browser performance trace when available rather than guessing bottlenecks.",
+      "Reduce measured bottlenecks with reused geometry, material sharing, suitable mesh LOD, bounded effects and event-driven updates; avoid changing combat timing or collision to hide render cost.",
+      "Compare the same revision scenario, viewport, inputs, duration and hardware before and after; include frame-time spikes and sustained behavior instead of an isolated average fps."
+    ],
+    "checks": ["Baseline and candidate measurements name environment, scene and duration.", "Optimization addresses measured bottleneck and retains expected gameplay outcomes.", "Missing GPU trace, percentile data or physical-device performance is reported as unmeasured."],
+    "sources": [{"title":"Chrome DevTools: Performance features reference","url":"https://developer.chrome.com/docs/devtools/performance/reference"}]
+  },
+  {
+    "id": "qa-performance-budgets",
+    "title": "Asset, memory and responsiveness budgets",
+    "roles": ["technical director", "performance qa", "technical artist", "web engineer"],
+    "tags": ["performance", "budgets", "memory"],
+    "triggers": ["performance budget", "memory leak", "slow load", "asset budget", "optimize mobile"],
+    "guidance": [
+      "Set measured budgets for startup transfer, scene complexity, frame time and memory appropriate to the intended device class, plus a representative worst-case scene.",
+      "Avoid recreating geometry, textures, materials or sound handles in update; reuse resources and dispose owned unused Three resources only after shared consumers release them.",
+      "For the web shell, use LCP ≤2.5 s, INP ≤200 ms and CLS ≤0.1 as field p75 goals; report browser lab samples separately and never conflate shell metrics with game fps.",
+      "Use actual available runner or browser diagnostics for memory and transfer; record unmeasured values, and confirm repeated play, reset, panel toggle and revision changes do not leak resources."
+    ],
+    "checks": ["Documented budgets compare at least one baseline with candidate for the same workload.", "Repeated transitions do not produce unbounded scene objects, listeners or measured memory.", "Any claimed field percentile has actual field observations, device grouping and sample context."],
+    "sources": [{"title":"Google web.dev: Core Web Vitals","url":"https://web.dev/articles/vitals"},{"title":"Three.js manual: Disposing of objects","url":"https://threejs.org/manual/pages/how-to-dispose-of-objects.html"}]
+  },
+  {
+    "id": "qa-device-compatibility",
+    "title": "Device, browser and platform readiness matrix",
+    "roles": ["compatibility qa", "certification tester", "release producer"],
+    "tags": ["devices", "compatibility", "certification"],
+    "triggers": ["device certification", "test on mobile", "browser compatibility", "works on all devices", "console readiness"],
+    "guidance": [
+      "Declare supported device and browser targets; exercise startup, rendering, input, camera, pause, orientation, safe area, resize and recovery on each target where equipment exists.",
+      "Use actual browser viewport profiles and BUIDL mobile playtest for a first pass, but record browser version, touch emulation and physical-device limitations separately.",
+      "Verify visible controls remain tappable, HUD text fits narrow and wide views, and keyboard or pointer-lock focus can return to the host interface.",
+      "Native console, packaged mobile store, hardware controller, certification, offline and accessibility-device requirements are separate checks; do not claim compatibility or formal approval from a browser smoke test."
+    ],
+    "checks": ["Compatibility matrix marks physical, emulated, unsupported and untested targets distinctly.", "Supported viewport examples show playable camera and accessible essential controls without shell clipping.", "Platform release or certification status is claimed only from the platform's actual review."],
+    "sources": [{"title":"Steamworks: Build and store review process","url":"https://partner.steamgames.com/doc/store/review_process"},{"title":"Apple Developer: Testing a release build","url":"https://developer.apple.com/documentation/xcode/testing-a-release-build"}]
+  },
+  {
+    "id": "qa-localization",
+    "title": "Internationalization and localization QA",
+    "roles": ["localization engineer", "localization qa", "translator", "ui designer"],
+    "tags": ["localization", "language", "ui"],
+    "triggers": ["localization", "translate game", "multiple languages", "right to left", "text expansion"],
+    "guidance": [
+      "Collect authored HUD, menus, dialogue, objectives and help in a message table with stable semantic keys; do not translate IDs, event names, save keys or gameplay state.",
+      "Use complete phrases with explicit placeholders for player names and numbers; respect pluralization, readable number formatting and text order when locale support exists.",
+      "Exercise a deliberately expanded text sample, right-to-left scripts where supported, diacritics, narrow touch screens and a missing translation fallback; retain both translated and original wording for review.",
+      "Only use the engine's supported HUD and menu APIs; recruit native-language reviewers for natural terminology and cultural context when available, rather than treating machine translation as certified."
+    ],
+    "checks": ["Gameplay IDs and save compatibility stay unchanged when language changes.", "Representative long and non-Latin strings do not clip or block essential actions in tested layouts.", "Unreviewed translations and unsupported scripts are labeled."],
+    "sources": [{"title":"Apple Developer: Localization and localization testing","url":"https://developer.apple.com/localization/"}]
+  },
+  {
+    "id": "qa-accessibility",
+    "title": "Accessible gameplay and interface QA",
+    "roles": ["accessibility specialist", "accessibility qa", "ui programmer", "game designer"],
+    "tags": ["accessibility", "inclusive design", "input"],
+    "triggers": ["accessible game", "accessibility audit", "screen reader", "reduced motion", "color blind", "keyboard only"],
+    "guidance": [
+      "Offer equivalent keyboard and touch interactions through world.input and world.hud.button where applicable; show controls, focus and escape routes without depending on hover or gestures alone.",
+      "Use legible text, visible indicators and redundant cues for damage, goals or audio warnings; avoid encoding critical state solely by color, sound or animation.",
+      "Respect reduced motion, minimize flashes and camera shake, offer manageable input and timing options as appropriate, and test them without silently changing ranked balance.",
+      "Apply WCAG 2.2 to applicable web interface elements and Xbox game accessibility guidance to gameplay; where canvas HUD or engine primitives lack assistive technology semantics, report the gap, do not invent support."
+    ],
+    "checks": ["Essential interactions can be completed with the supported alternative input path; no keyboard trap.", "Critical feedback has readable non-color/non-audio alternatives and reduced-motion setting is tested if exposed.", "Automated and human accessibility results are distinguished; formal conformance is not asserted from smoke checks."],
+    "sources": [{"title":"W3C: Web Content Accessibility Guidelines 2.2","url":"https://www.w3.org/TR/WCAG22/"},{"title":"Microsoft Game Dev: Xbox Accessibility Guidelines","url":"https://learn.microsoft.com/gaming/accessibility/guidelines"}]
+  },
+  {
+    "id": "qa-telemetry",
+    "title": "Diagnostics, event design and QA telemetry",
+    "roles": ["analytics engineer", "qa analyst", "observability engineer", "live operations analyst"],
+    "tags": ["telemetry", "diagnostics", "analytics"],
+    "triggers": ["instrument the game", "telemetry", "diagnostics", "why are players leaving", "log gameplay metrics"],
+    "guidance": [
+      "Choose a question the data must answer, such as failed starts, round completion or repeated errors, and define event names, units, allowed values, source and revision.",
+      "Use current Studio diagnostics, run receipts, rooms counts or explicit sanctioned platform telemetry where available. Game scripts cannot make arbitrary network calls; do not invent an analytics SDK or send event logs through multiplayer replication.",
+      "Collect aggregates and bounded structured errors; exclude private chat, raw wallet details, credentials, full payloads and unnecessary player identifiers. Distinguish unique sessions from event counts.",
+      "Report observed sample size, timeframe and missing coverage; no unobserved player retention or conversion figures, and no automatic external telemetry collection without appropriate authorization."
+    ],
+    "checks": ["Event specification names purpose, fields, allowed values and measurement units.", "Example emitted signal is observed through an available tool without secrets or unnecessary personal data.", "Metrics without verified collection are identified as proposed, not measured."],
+    "sources": [{"title":"OpenTelemetry: Observability primer","url":"https://opentelemetry.io/docs/concepts/observability-primer/"},{"title":"OWASP Logging Cheat Sheet","url":"https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"}]
+  },
+  {
+    "id": "qa-player-safety",
+    "title": "Player safety and multiplayer social controls",
+    "roles": ["trust and safety designer", "community manager", "online qa", "game director"],
+    "tags": ["safety", "moderation", "community"],
+    "triggers": ["moderation", "player harassment", "add chat", "mute block report", "safe multiplayer"],
+    "guidance": [
+      "Identify how players can contact, exclude or target each other and which actions or content could cause harm; prefer bounded preset messages for games without a real moderation service.",
+      "Keep a safe exit from rooms and interactions, show who can see messages or invitations, and support effective mute, block or reporting only through implemented controls and an actual response path.",
+      "Validate player-generated strings, bound message length and frequency, avoid raw HTML and distinguish private versus public communications. Do not expose reporting players to the reported party.",
+      "Test abuse and ordinary play with synthetic accounts in an isolated fixture; flag unmoderated free chat, age-sensitive features and missing escalation/support as release risks, not silently as solved."
+    ],
+    "checks": ["Abusive input cannot render executable content, flood other players or reveal private reports in tested paths.", "Player can leave or avoid unwanted interaction using available controls.", "Every claimed moderation control has a real recipient, effect and tested scope, or is marked unavailable."],
+    "sources": [{"title":"Xbox Community Standards: Reporting, muting and blocking","url":"https://www.xbox.com/en-US/legal/community-standards?xr=footnav"}]
+  },
+  {
+    "id": "qa-data-privacy",
+    "title": "Player data minimization and access boundary",
+    "roles": ["privacy engineer", "security qa", "technical director", "data steward"],
+    "tags": ["privacy", "data", "security"],
+    "triggers": ["player privacy", "personal data", "saved game privacy", "credentials", "private room safety"],
+    "guidance": [
+      "Inventory data read, written or replicated by the gameplay code; distinguish personal save state, public player state, room state and high-sensitivity authentication or payment information.",
+      "Never put wallet credentials, session tokens, private conversation, personal contact details or secrets in world.shared, world.me.data, things, events, HUD, logs or custom handoff data.",
+      "Store only semantic progression in the documented bounded world.save API; never invent a deletion/export or account recovery system without a platform implementation. Explain browser or guest save limitations accurately.",
+      "Use synthetic values in QA and verify authorization plus private versus public boundaries. If a requested feature needs sensitive data or external collection, stop for platform review rather than adding it to game code."
+    ],
+    "checks": ["Data flow identifies who can read each category, including other room clients.", "No sensitive tokens or raw private information appear in fixture messages, handoff or logs.", "Privacy controls and retention behavior are stated only when implemented and observable."],
+    "sources": [{"title":"W3C: Privacy principles and data minimization","url":"https://www.w3.org/TR/privacy-principles/"},{"title":"OWASP: Authorization Cheat Sheet","url":"https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"}]
+  },
+  {
+    "id": "qa-economic-integrity",
+    "title": "Rewards, currency and transaction integrity",
+    "roles": ["economy designer", "backend security engineer", "financial qa", "technical director"],
+    "tags": ["economy", "integrity", "security"],
+    "triggers": ["currency exploit", "duplicate reward", "wallet integration", "purchase verification", "ranked rewards"],
+    "guidance": [
+      "Distinguish fictional client gameplay rewards from persistent competitive entitlements and any real-value transfer; a player host or local save is not trustworthy proof of a monetizable result.",
+      "Use the existing platform wallet and token APIs only for authorized flows, showing significant transaction details to the player and never simulating an approval, bypassing the wallet desk or exposing secrets.",
+      "Require server-verified authority and idempotent completion for a valuable action, with bounded amount, recipient, item identity and replay protection; if the platform cannot establish this, keep the mechanic non-financial or disabled.",
+      "Test duplicate claim, concurrent spend, stale revision, failure, insufficient resources and cancellation against a local mock with no live network, signing or side effects."
+    ],
+    "checks": ["Duplicate or simultaneous requests do not create extra persistent entitlements in tested authority fixture.", "Failed, rejected or cancelled transaction never grants entitlement.", "No real funds, tokens or provider credentials are used in QA, and no client-only implementation is called secure."],
+    "sources": [{"title":"OWASP: Transaction Authorization Cheat Sheet","url":"https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html"},{"title":"OWASP: Third Party Payment Gateway Integration Cheat Sheet","url":"https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html"}]
+  },
+  {
+    "id": "qa-release-gates",
+    "title": "Release readiness and evidence gate",
+    "roles": ["release engineer", "qa lead", "producer", "publisher"],
+    "tags": ["release", "validation", "milestone"],
+    "triggers": ["ready to publish", "release checklist", "ship the game", "production ready", "release candidate"],
+    "guidance": [
+      "Pin the exact candidate revision and verify the currently running preview, code digest and relevant test receipts; stale, failed or skipped checks are not approval.",
+      "Use Studio Playtest Lab, revision history and release controls where available; choose additional solo, duo or mobile coverage based on supported claims, rather than implying that the receipt gate proves every case.",
+      "Confirm the proposed release preserves critical gameplay, existing saves, accessible core controls, asset rights and declared supported devices. Keep incomplete features labeled.",
+      "Define explicit go, hold and rollback criteria and require authorized publication through the platform; never publish or advertise a release merely because a local draft passed a smoke test."
+    ],
+    "checks": ["Release candidate identifies exact revision and actual matching evidence.", "Unresolved critical defects or missing required verification are shown as blockers.", "Publication status is reported only after a successful authorized platform result."],
+    "sources": [{"title":"Steamworks: Release process and required review checklists","url":"https://partner.steamgames.com/doc/store/releasing"},{"title":"Google SRE: Canarying releases","url":"https://sre.google/workbook/canarying-releases/"}]
+  },
+  {
+    "id": "qa-rollback-save-migration",
+    "title": "Rollback, saved state and revision migration",
+    "roles": ["release engineer", "persistence programmer", "technical director", "regression qa"],
+    "tags": ["rollback", "migration", "persistence"],
+    "triggers": ["rollback", "save migration", "hot handoff", "update without losing progress", "restore old version"],
+    "guidance": [
+      "Identify the old and new state schemas, stable object IDs and compatibility assumptions; preserve working published revision separately from the mutable draft.",
+      "Validate older, absent and malformed save data before adopting it; keep world.save payload plain, bounded to its documented 16 KB, and never overwrite valid progress as a fallback for a failed migration.",
+      "For local draft hot handoff, pair synchronous captureHandoff and restoreHandoff hooks when needed, use versioned small JSON within the documented 8 KiB custom cap, and opt into continued clocks only when both versions are compatible.",
+      "Test fresh start, upgrade during play, incompatible candidate rejection and rollback with disposable saves. Studio preview handoff is not a public-match migration or guaranteed remote rollback, and active player-hosted rooms have separate limitations."
+    ],
+    "checks": ["Fresh, older and corrupt fixture saves have safe, explicitly tested outcomes.", "Failed update retains previously playable state and does not overwrite progression.", "Rollback and restoration evidence names the actual scope, revision and state preserved."],
+    "sources": [{"title":"Google SRE: Data integrity and recovery testing","url":"https://sre.google/sre-book/data-integrity/"},{"title":"Google SRE: Canarying releases and rollback","url":"https://sre.google/workbook/canarying-releases/"}]
+  },
+  {
+    "id": "qa-asset-rights",
+    "title": "Asset provenance, licensing and intellectual property",
+    "roles": ["producer", "licensing coordinator", "art director", "content qa"],
+    "tags": ["licensing", "assets", "provenance"],
+    "triggers": ["copyright", "asset license", "import asset pack", "third party art", "make a game like"],
+    "guidance": [
+      "Maintain a source inventory for models, images, fonts, music, sound, code and recognizable brands, including author, source, version, permissions and modifications when known.",
+      "Prefer original assets or appropriately licensed material in the owner's BUIDL library; confirm redistribution, modification and commercial-use conditions instead of assuming an online asset or generated approximation is cleared.",
+      "Preserve marketplace package attribution and applicable notices, and do not strip provenance when remixing or exporting. Use standard license identifiers where appropriate and include the actual license terms.",
+      "Keep unresolved rights, exact franchise replicas, voice likenesses and restricted material out of the publishable candidate pending human review. This is a provenance check, not a legal conclusion."
+    ],
+    "checks": ["Each shipped third-party asset has an identifiable source, license or documented permission.", "Required attribution and notices remain accessible in the resulting game or package.", "Unresolved licensing restrictions block the affected asset or are explicitly held for review."],
+    "sources": [{"title":"WIPO: Videogame development and intellectual property","url":"https://www.wipo.int/en/web/business/videogames"},{"title":"Creative Commons: Recommended attribution practices","url":"https://wiki.creativecommons.org/wiki/Recommended_practices_for_attribution"},{"title":"SPDX License List","url":"https://spdx.org/licenses/"}]
+  },
+  {
+    "id": "qa-maintainability",
+    "title": "Maintainable game revisions and handover",
+    "roles": ["lead programmer", "tools engineer", "technical writer", "engineering manager"],
+    "tags": ["maintainability", "documentation", "refactor"],
+    "triggers": ["clean up code", "refactor", "maintainability", "technical debt", "handover documentation"],
+    "guidance": [
+      "Separate cohesive game rules, rendering setup, input handling and state transformations with small named functions in the existing module; avoid duplicating framework systems or introducing unsupported imports.",
+      "Reset authored module-level variables in setup, bound collections and lifecycle effects, preserve the visual editor layout export and avoid changes to persistent keys unless migration is planned.",
+      "Explain non-obvious invariants, authority and design decisions near the relevant code; maintain a concise revision note for changed controls, parameters and user-visible behavior.",
+      "Make small reversible refactors backed by characterization tests; compare existing play behavior and do not bundle unrelated stylistic rewrites into a bug fix."
+    ],
+    "checks": ["Game boots and behaves consistently after the refactor and replay or restart.", "Code no longer introduces unnecessary duplication or hidden lifecycle side effects.", "Revision notes identify behavior, schema, controls and compatibility changes when present."],
+    "sources": [{"title":"Google Engineering Practices: Standard of code review","url":"https://google.github.io/eng-practices/review/reviewer/standard.html"}]
+  },
+  {
+    "id": "qa-live-operations",
+    "title": "Live operations, incident response and recovery",
+    "roles": ["live operations manager", "site reliability engineer", "support lead", "release engineer"],
+    "tags": ["liveops", "incident", "reliability"],
+    "triggers": ["live ops", "production incident", "game outage", "postmortem", "server health"],
+    "guidance": [
+      "Define a small operating checklist for availability, failed starts, room connectivity, revision changes and save integrity with an owner and escalation route.",
+      "When an incident occurs identify impacted revisions and affected players from actual evidence, prioritize stopping harm, and prefer known safe rollback or service mitigation through authorized controls.",
+      "Separate incident facts, suspected causes, attempted remediations and confirmed recovery; retain sanitized timestamps and observations without sharing private player information.",
+      "After recovery record contributing conditions, prevention tasks and a regression test. If dashboards, alerting, backups or production access are absent, propose a runbook and state that monitoring has not been activated."
+    ],
+    "checks": ["Runbook names observable health signals, escalation and mitigation ownership.", "Recovery is verified with the affected player path, not merely disappearance of an alert.", "Incident report contains action items with owners and no fictitious uptime or live operational claims."],
+    "sources": [{"title":"Google SRE: Monitoring distributed systems","url":"https://sre.google/sre-book/monitoring-distributed-systems/"},{"title":"Google SRE: Learning from failure and postmortems","url":"https://sre.google/sre-book/postmortem-culture/"}]
+  },
+  {
+    "id": "qa-postlaunch-iteration",
+    "title": "Post-launch feedback and iteration cadence",
+    "roles": ["live game producer", "community manager", "product analyst", "game director"],
+    "tags": ["liveops", "feedback", "product"],
+    "triggers": ["post launch roadmap", "player retention", "content update", "season update", "player feedback loop"],
+    "guidance": [
+      "Separate bug fixes and reliability work from new content and experiments; use actual player wishes or approved test feedback to choose a small next release goal.",
+      "Measure meaningful player behavior only when data actually exists, such as completion by revision or repeat sessions with a defined cohort and timeframe. Avoid optimizing for manipulative engagement at the expense of fairness or accessibility.",
+      "For proposed updates keep existing progression, distinguish balance changes from cosmetic content, define acceptance and rollback before release, and communicate only observed changes.",
+      "Prepare concise patch notes and a follow-up review window; no automatic publishing, mass messaging, external analytics or live events unless explicitly authorized and supported by the platform."
+    ],
+    "checks": ["Next release has a small hypothesis, audience, measurable acceptance and preservation boundary.", "Patch notes match an actual tested revision and clearly identify future work.", "Retention or engagement claims include cohort, observation period and source, or are marked unmeasured."],
+    "sources": [{"title":"Microsoft PlayFab: Thirty-day retention and cohort interpretation","url":"https://learn.microsoft.com/en-us/gaming/playfab/data-analytics/learn-data/reports/thirty-day-retention-report"},{"title":"Steamworks: Marketing tools and game updates","url":"https://partner.steamgames.com/doc/marketing/tools"}]
+  }
+]

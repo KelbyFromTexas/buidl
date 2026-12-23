@@ -6,15 +6,16 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path';
 import type { Addon } from '../engine/addons.js';
 import type { WishInput, WishResult } from './types.ts';
+import { loadSkillCatalog } from './professional-skills.ts';
 
 const MAX_ENTRIES = 300;
 const dir = () => path.join(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'), 'genie-cache');
 type Entry = { result: WishResult; games: string[] };
 
 export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<string> {
-  const engine = await readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8');
+  const [engine, { fingerprint }] = await Promise.all([readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8'), loadSkillCatalog()]);
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
-  const context = [2, engine, o.owner, addons, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  const context = [3, engine, fingerprint, o.owner, addons, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 

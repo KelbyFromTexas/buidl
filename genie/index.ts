@@ -8,6 +8,7 @@ import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
 import { meter } from './metrics.ts';
 import { planSteps } from './plan.ts';
+import { professionalContext } from './professional-skills.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
 import { writeTweaks } from '../engine/tweaks.js';
@@ -96,10 +97,12 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
       return { code: assemble(plan.code!), summary: plan.summary! };
     }
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
+    const craft = await professionalContext(o.wish);
+    o.onEvent({ type: 'status', text: craft.included.length ? `Applying professional playbooks: ${craft.included.map(s=>s.title).join('; ')}` : 'Applying professional game design and quality guidance…' });
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     function build(m?: string) {
       o.onEvent({ type: 'route', route: run.m.route, model: m ?? (process.env.GENIE_MODEL || DEFAULT_MODEL) });
-      const test: typeof testGame = (candidate, opts) => testGame(assemble(candidate), { ...opts, quick: !!model && m === model });
+      const test: typeof testGame = (candidate, opts) => testGame(assemble(candidate), { ...opts, quick: opts?.quick ?? (!!model && m === model) });
       if (client) return runApiWish(input, { client, test, model: m, meter: run });
       return runCliWish(input, {
         test, meter: run, model: m,

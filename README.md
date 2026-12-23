@@ -60,6 +60,7 @@ colossus boss fight), `server/`, `genie/`, `web/`. `CONTRACT.md` describes how t
 
 - Guest sign-in; new game from a template; live 3D draft in the studio.
 - Wishes streamed from the Genie, play-tested before they are saved; version history and undo.
+- [Professional game-development playbooks](docs/GENIE-PROFESSIONAL-SKILLS.md): built-in, task-aware design, engineering, art/audio, world, UX and QA guidance. The API provider can request compact and extended browser test profiles.
 - Publish, share link, remix, and a per-game wish board (pitch, vote, owner grants).
 - Multiplayer rooms (up to 24) with host-run shared state.
 - Keyboard, mouse and touch controls.

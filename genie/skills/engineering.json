@@ -1,0 +1,1187 @@
+[
+  {
+    "id": "engineering-runtime-architecture",
+    "title": "Runtime architecture and separation of concerns",
+    "roles": [
+      "lead gameplay programmer",
+      "engine programmer",
+      "technical director"
+    ],
+    "tags": [
+      "architecture",
+      "runtime",
+      "lifecycle",
+      "maintainability"
+    ],
+    "triggers": [
+      "refactor the game",
+      "engine architecture",
+      "clean up code",
+      "large game systems",
+      "modular mechanics",
+      "technical debt",
+      "reusable gameplay"
+    ],
+    "guidance": [
+      "Keep BUIDL's one-module game.js contract; split responsibilities into named local functions and factory objects rather than adding unsupported imports or rewriting platform infrastructure.",
+      "Make setup(world) construct reusable objects and register callbacks once; update(world, dt) advances gameplay, while draw and onFrame callbacks only project decided state.",
+      "Define ownership for local player, host shared state and per-thing state. Use stable semantic IDs across simulation and persistence boundaries.",
+      "Use documented world.entity, world.system, world.prefab and world.scenes where their lifecycles fit; scene exits must cancel timers and destroy resources. Preserve layout and tweaks unless expressly changing them."
+    ],
+    "checks": [
+      "Fresh start, restart and two scene transitions leave no duplicate controls, timers, entities or HUD items.",
+      "One representative existing mechanic retains its input, outcome and save behavior before and after refactor.",
+      "No unauthorized dependency, invented engine API or browser global is introduced."
+    ],
+    "sources": [
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-gameplay-state-machine",
+    "title": "Explicit gameplay states and transitions",
+    "roles": [
+      "gameplay programmer",
+      "systems programmer",
+      "combat programmer"
+    ],
+    "tags": [
+      "gameplay",
+      "state-machine",
+      "rules",
+      "cooldowns"
+    ],
+    "triggers": [
+      "gameplay logic",
+      "state machine",
+      "combo timing",
+      "cooldown logic",
+      "round flow",
+      "boss phases",
+      "character abilities",
+      "combat state"
+    ],
+    "guidance": [
+      "Represent mutually exclusive modes as named states with guarded transitions, such as Ready, Startup, Active, Recovery and Disabled, rather than overlapping booleans.",
+      "Use world.machine or local state. Decide game rules on crossing a simulation timer boundary; animation completion alone must not decide gameplay.",
+      "Use documented world.play helpers when they match the mechanic. Keep shared results host-owned; effects respond to results rather than determine them.",
+      "Validate costs, prerequisites, interruption and cancellation where the decision occurs; define behavior on death, restart, pause and repeated input."
+    ],
+    "checks": [
+      "An illegal transition, insufficient resource or interrupted action cannot grant its reward.",
+      "Held or repeated input does not execute a one-shot action twice.",
+      "Test a successful complete state cycle and failure/interruption branches."
+    ],
+    "sources": [
+      {
+        "title": "Unity: state machine transitions",
+        "url": "https://docs.unity3d.com/530/Documentation/Manual/class-Transition.html"
+      },
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-fixed-timestep",
+    "title": "Frame-rate independent timing and bounded fixed steps",
+    "roles": [
+      "engine programmer",
+      "gameplay programmer",
+      "physics programmer"
+    ],
+    "tags": [
+      "timing",
+      "simulation",
+      "fixed-step",
+      "performance"
+    ],
+    "triggers": [
+      "fixed timestep",
+      "frame rate dependent",
+      "60 fps physics",
+      "movement speed changes with fps",
+      "simulation ticks",
+      "lag spikes",
+      "timer drift"
+    ],
+    "guidance": [
+      "Use engine-provided dt in seconds, bounded to 0.05, for movement and rates. Do not equate simulation rate with display refresh.",
+      "For exact timing rules, use a local fixed-interval accumulator in update. Cap catch-up work, define excess debt handling and avoid unbounded loops.",
+      "Latch pressed/clicked input for the next tick and consume it once; held actions are distinct. Do not replay a single input edge in every substep.",
+      "Keep phase timers separate from presentation interpolation. Do not independently step world.physics or add a second requestAnimationFrame loop."
+    ],
+    "checks": [
+      "The same scripted movement/timer run at 30, 60 and 120Hz-equivalent updates agrees within a declared tolerance.",
+      "One long frame cannot trigger an unbounded catch-up loop or duplicate action.",
+      "Pause/resume does not advance gameplay timers by the paused duration."
+    ],
+    "sources": [
+      {
+        "title": "Glenn Fiedler: Fix Your Timestep",
+        "url": "https://gafferongames.com/post/fix_your_timestep/"
+      },
+      {
+        "title": "MDN: hidden-tab and visibility behavior",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API"
+      }
+    ]
+  },
+  {
+    "id": "engineering-character-movement",
+    "title": "Character locomotion and traversal",
+    "roles": [
+      "movement programmer",
+      "gameplay programmer",
+      "physics programmer"
+    ],
+    "tags": [
+      "locomotion",
+      "movement",
+      "traversal",
+      "controls"
+    ],
+    "triggers": [
+      "character movement",
+      "smooth movement",
+      "platformer movement",
+      "jump feels wrong",
+      "dash mechanics",
+      "slippery movement",
+      "parkour controls",
+      "movement acceleration"
+    ],
+    "guidance": [
+      "Select a documented controller mode before replacing movement, then tune speed, jump and gravity from a playable baseline.",
+      "Use world.me.pos at the feet, vel for impulses, Y up, and yaw zero toward negative Z. Normalize diagonal direction for equal travel speed.",
+      "Choose controller.mode none only for deliberately custom movement/camera; use dt-based acceleration and deceleration, ground checks and a safe fall/respawn rule.",
+      "Check groundAt and onGround or the documented collision API for ledges, slopes and narrow passages. Implement jump buffering as bounded gameplay time with explicit reset."
+    ],
+    "checks": [
+      "Diagonal and cardinal speed match within tolerance.",
+      "Player lands, traverses intended steps/slopes and cannot exploit repeated consumption of a single jump press.",
+      "Keyboard and touch controls work and falling restores safe spawn."
+    ],
+    "sources": [
+      {
+        "title": "Godot: movement patterns",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/2d/2d_movement.html"
+      },
+      {
+        "title": "Glenn Fiedler: Fix Your Timestep",
+        "url": "https://gafferongames.com/post/fix_your_timestep/"
+      }
+    ]
+  },
+  {
+    "id": "engineering-collision-and-triggers",
+    "title": "Collision geometry, ground support and triggers",
+    "roles": [
+      "physics programmer",
+      "level technical designer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "collision",
+      "triggers",
+      "collision-layers",
+      "terrain"
+    ],
+    "triggers": [
+      "collision detection",
+      "clipping through walls",
+      "falling through floor",
+      "invisible walls",
+      "hitboxes",
+      "trigger zones",
+      "ramps",
+      "solid objects"
+    ],
+    "guidance": [
+      "For simple movement use addSolid and ground(heightFunction); solids are axis-aligned and rotated meshes expand their bounds. Use appropriate ground functions or stepped geometry for intended slopes.",
+      "Keep simple colliders consistent with visible obstacles; decoration should not secretly block movement. Remove solid registrations when objects are removed.",
+      "Use documented physics body layer, collides and trigger options only with physics:true. Distinguish sensors from blocking solids and do not create duplicate physics worlds.",
+      "Validate shared interactions at the host and debounce entry/exit effects. Fast moving objects need supported swept or ray queries plus tests against thin obstacles."
+    ],
+    "checks": [
+      "Representative wall blocks, doorway permits passage and floor supports character.",
+      "A trigger entry fires once; re-entry follows its explicit rule.",
+      "Removing a solid removes collision and fast objects do not skip the tested thin barrier."
+    ],
+    "sources": [
+      {
+        "title": "Rapier: colliders",
+        "url": "https://rapier.rs/docs/user_guides/javascript/colliders/"
+      },
+      {
+        "title": "Rapier: collision groups",
+        "url": "https://www.rapier.rs/docs/user_guides/javascript/collider_collision_groups/"
+      },
+      {
+        "title": "Rapier: continuous collision detection",
+        "url": "https://www.rapier.rs/docs/user_guides/javascript/rigid_body_ccd/"
+      }
+    ]
+  },
+  {
+    "id": "engineering-rigid-body-physics",
+    "title": "Rigid bodies, kinematics, joints and vehicles",
+    "roles": [
+      "physics programmer",
+      "vehicle programmer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "physics",
+      "rigid-bodies",
+      "vehicles",
+      "rapier"
+    ],
+    "triggers": [
+      "realistic physics",
+      "rigid body",
+      "ragdoll",
+      "physics joints",
+      "vehicle physics",
+      "car handling",
+      "physics props",
+      "weight and friction"
+    ],
+    "guidance": [
+      "Opt into physics:true when rigid bodies are needed; use supported world.physics.body shapes and choose fixed, dynamic and kinematic types deliberately.",
+      "Use push/setVelocity for dynamic bodies and moveTo for kinematic bodies. Do not animate only a mesh while its collider remains elsewhere.",
+      "Give gameplay-shared bodies stable IDs and construct them on every client; the room host simulates. Keep non-authoritative cosmetic motion separate.",
+      "Tune reasonable mass, friction and bounce, use simple shapes and limited joints, remove body handles when done and call refreshGround when terrain changes.",
+      "For vehicles use bounded input through the documented vehicle or arcade ride system before adding another movement controller."
+    ],
+    "checks": [
+      "Dynamic props settle without persistent interpenetration or exploding forces.",
+      "Fixed/kinematic objects collide where visible, and removal updates both body and scene.",
+      "Two clients observe consistent shared body state, and reset creates no duplicate body."
+    ],
+    "sources": [
+      {
+        "title": "Rapier: rigid bodies",
+        "url": "https://rapier.rs/docs/user_guides/javascript/rigid_bodies/"
+      },
+      {
+        "title": "Rapier: colliders",
+        "url": "https://rapier.rs/docs/user_guides/javascript/colliders/"
+      }
+    ]
+  },
+  {
+    "id": "engineering-game-camera",
+    "title": "Camera, aiming and cinematic transitions",
+    "roles": [
+      "camera programmer",
+      "gameplay programmer",
+      "technical artist"
+    ],
+    "tags": [
+      "camera",
+      "aiming",
+      "cinematic",
+      "viewpoint"
+    ],
+    "triggers": [
+      "camera controls",
+      "third person camera",
+      "first person view",
+      "top down camera",
+      "camera clipping",
+      "cinematic camera",
+      "camera smoothing",
+      "aim direction",
+      "fov"
+    ],
+    "guidance": [
+      "Choose existing controller modes (first, third, top, side, fighting, iso, orbit, follow) and tune the documented distance, height, shoulder or sensitivity first.",
+      "Use world.cinematic or camera with controller.mode none for intentional scripted shots; explicitly restore control and keep simulation separate from camera presentation.",
+      "Use world.aimDir for supported first/third-person aim and world.cursor for ground targeting. Keep shake and decorative offsets from changing hit decisions.",
+      "Use bounded dt-aware camera smoothing; choose near/far and FOV for the world scale, update projection after changing parameters, and keep objectives visible in portrait."
+    ],
+    "checks": [
+      "Spawn and target are visible at desktop and portrait dimensions; camera does not pass through the tested nearby wall.",
+      "Scripted shot returns to normal controller after completion/interruption.",
+      "Cosmetic shake does not change the logical aim or selection."
+    ],
+    "sources": [
+      {
+        "title": "Three.js: cameras",
+        "url": "https://threejs.org/manual/pages/cameras.html"
+      },
+      {
+        "title": "Three.js: raycasting and picking",
+        "url": "https://threejs.org/manual/pages/picking.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-cross-device-input",
+    "title": "Unified keyboard, mouse, gamepad and touch input",
+    "roles": [
+      "input programmer",
+      "gameplay programmer",
+      "accessibility engineer"
+    ],
+    "tags": [
+      "input",
+      "controls",
+      "touch",
+      "gamepad"
+    ],
+    "triggers": [
+      "controller support",
+      "gamepad controls",
+      "key rebinding",
+      "mobile controls",
+      "touch buttons",
+      "stuck input",
+      "input buffering",
+      "keyboard controls"
+    ],
+    "guidance": [
+      "Use world.input rather than direct browser listeners. Bind named actions through input.bind where suitable; actionPressed is a one-shot and action is a hold.",
+      "Map essential actions to supported touch equivalents via hud.button, action button, stick and interact prompts; do not require a keyboard on touch devices.",
+      "Use normalized input.move and documented aim/click data. Respect reserved E and 1-4 and do not block the platform focus escape.",
+      "Define press, hold, release and cancel behavior; reset buffered actions on respawn and mode transitions. Do not consume one edge several times or duplicate gamepad polling/pointer lock."
+    ],
+    "checks": [
+      "Core actions work with keyboard and touch; supported gamepad actions are checked when a device is available.",
+      "Hold, tap, release, changing focus and cancelling touch do not leave actions stuck.",
+      "Simultaneous intended actions can be distinguished and one edge never fires twice."
+    ],
+    "sources": [
+      {
+        "title": "MDN: gamepad input",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API"
+      },
+      {
+        "title": "MDN: pointer cancellation",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event"
+      }
+    ]
+  },
+  {
+    "id": "engineering-multiplayer-authority",
+    "title": "Host-owned multiplayer rules and trust boundaries",
+    "roles": [
+      "network gameplay programmer",
+      "multiplayer engineer",
+      "security engineer"
+    ],
+    "tags": [
+      "multiplayer",
+      "authority",
+      "validation",
+      "co-op"
+    ],
+    "triggers": [
+      "multiplayer rules",
+      "co op gameplay",
+      "server authority",
+      "anti cheat",
+      "shared score",
+      "multiplayer inventory",
+      "fair online match",
+      "synchronized damage"
+    ],
+    "guidance": [
+      "BUIDL gameplay runs in player browsers: the room host owns common truth, not a dedicated trusted simulation server. Do not advertise cheat-proof ranked or valuable outcomes.",
+      "Initialize missing world.shared fields under world.isHost, keep common rules in shared or host-only thing.update/onAct, and treat non-host clients as readers of common outcomes.",
+      "Send intent, not score or reward. Validate sender, eligibility, types, finite ranges, distance, cooldown and round state at the host before applying an effect once.",
+      "Read world.me.id and world.hostId when used, not cached setup identities. Do not invent a server or WebSocket from game.js; valuable rewards require separately implemented trusted verification."
+    ],
+    "checks": [
+      "Simultaneous requests in two clients resolve once and clients agree on shared results.",
+      "Malformed, impossible-range and rapid duplicate requests cannot award score or items.",
+      "Host transfer remains coherent and browser-owned state is not presented as proof of a prize."
+    ],
+    "sources": [
+      {
+        "title": "Roblox: securing the client-server boundary",
+        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
+      },
+      {
+        "title": "Roblox: remote events and callbacks",
+        "url": "https://create.roblox.com/docs/scripting/events/remote"
+      }
+    ]
+  },
+  {
+    "id": "engineering-network-replication",
+    "title": "Bandwidth-conscious replication and smooth presentation",
+    "roles": [
+      "network programmer",
+      "engine programmer",
+      "network gameplay programmer"
+    ],
+    "tags": [
+      "replication",
+      "networking",
+      "snapshot",
+      "bandwidth"
+    ],
+    "triggers": [
+      "network synchronization",
+      "rubber banding",
+      "jittery multiplayer",
+      "replicate objects",
+      "players out of sync",
+      "network traffic",
+      "multiplayer smoothing"
+    ],
+    "guidance": [
+      "Use shared for small common rules, world.thing with stable IDs for moving common objects, and send/on for discrete events. Let engine replication schedule transmission.",
+      "Keep thing state much smaller than its 2 KB ceiling and shared below the roughly 8 KB message limit. Use small scalars/arrays, omit cosmetics, and never send scene graphs or every-frame event streams.",
+      "Change thing.state position/yaw/hidden on the host and use thing.draw for local presentation; avoid competing writes to remote transforms.",
+      "Handle absent snapshots at join and reread world.shared instead of retaining nested object references. Smooth extra presentation with dt, never authoritative score or collision."
+    ],
+    "checks": [
+      "Two clients show the same moving object and outcome after join or transient jitter.",
+      "Serialized state/events remain within quotas and send frequency is not render-frame dependent.",
+      "Non-host presentation smoothing never changes a gameplay decision."
+    ],
+    "sources": [
+      {
+        "title": "Glenn Fiedler: snapshot interpolation",
+        "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
+      },
+      {
+        "title": "Roblox: remote events and callbacks",
+        "url": "https://create.roblox.com/docs/scripting/events/remote"
+      }
+    ]
+  },
+  {
+    "id": "engineering-room-lifecycle",
+    "title": "Room lifecycle, reconnection, spectators and host migration",
+    "roles": [
+      "online systems programmer",
+      "multiplayer engineer",
+      "client programmer"
+    ],
+    "tags": [
+      "rooms",
+      "reconnection",
+      "spectators",
+      "host-migration"
+    ],
+    "triggers": [
+      "reconnect multiplayer",
+      "late join",
+      "host migration",
+      "spectator mode",
+      "room join",
+      "player disconnect",
+      "resync multiplayer",
+      "lobby recovery"
+    ],
+    "guidance": [
+      "Construct shared objects with the same IDs in setup and register documented welcome, join and leave handlers once; initialize host-only fields defensively.",
+      "Keep ongoing rules, countdowns and entity records in portable shared state so a successor can continue, not start a second match. Read actual player/host IDs after welcome.",
+      "Respect world.spectating by skipping participant input, spawning and rewards while drawing room state.",
+      "Treat reconnect grace as an opportunity, not a guarantee. Define disconnect/rejoin policy without duplicate seats or inventory; distinguish draft handoff from public release versioning."
+    ],
+    "checks": [
+      "Late joiner sees current round and things rather than a fresh reset.",
+      "Disconnect/rejoin and host exit follow rules without duplicate score, inventory or spawning.",
+      "Spectator can observe but cannot alter the common match."
+    ],
+    "sources": [
+      {
+        "title": "Glenn Fiedler: snapshot interpolation",
+        "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
+      },
+      {
+        "title": "Roblox: remote events and callbacks",
+        "url": "https://create.roblox.com/docs/scripting/events/remote"
+      },
+      {
+        "title": "MDN: hidden-tab and visibility behavior",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API"
+      }
+    ]
+  },
+  {
+    "id": "engineering-spatial-hit-validation",
+    "title": "Spatial queries and latency-aware game interactions",
+    "roles": [
+      "gameplay programmer",
+      "network gameplay programmer",
+      "physics programmer"
+    ],
+    "tags": [
+      "spatial-query",
+      "interactions",
+      "latency",
+      "raycast"
+    ],
+    "triggers": [
+      "hit detection",
+      "click to interact",
+      "target selection",
+      "line of sight",
+      "lag compensation",
+      "unfair hits",
+      "melee range",
+      "interaction validation"
+    ],
+    "guidance": [
+      "Use world.cursor for supported ground targeting, world.input.mouse with THREE.Raycaster for visual picking, or documented physics.raycast when physics is enabled.",
+      "Check target existence, eligibility, finite range, visibility when required, cooldown and current phase separately from render effects.",
+      "Use world.interact for proximity prompts and world.act for shared decisions. Never accept a client-supplied target list or claimed reward as conclusive.",
+      "For fictional game interactions use documented world.net.positionAt history, bounded to one second; limit rewind and handle missing history rather than trusting arbitrary client timestamps. Limit query frequency and candidate sets."
+    ],
+    "checks": [
+      "Valid nearby targets are selected; occluded, missing and out-of-range targets produce no unauthorized effect.",
+      "Host rejects invalid/excessive timestamp or range requests and handles missing history.",
+      "Keyboard or mouse and equivalent touch interaction select the intended target."
+    ],
+    "sources": [
+      {
+        "title": "Three.js: raycasting and picking",
+        "url": "https://threejs.org/manual/pages/picking.html"
+      },
+      {
+        "title": "Roblox: securing the client-server boundary",
+        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
+      },
+      {
+        "title": "Glenn Fiedler: snapshot interpolation",
+        "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
+      }
+    ]
+  },
+  {
+    "id": "engineering-save-data-migration",
+    "title": "Versioned saves and persistent world restoration",
+    "roles": [
+      "persistence engineer",
+      "online systems programmer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "persistence",
+      "save-data",
+      "migration",
+      "schema"
+    ],
+    "triggers": [
+      "save progress",
+      "persistent world",
+      "load game",
+      "save migration",
+      "inventory saves",
+      "resume campaign",
+      "checkpoint persistence",
+      "save data corrupted"
+    ],
+    "guidance": [
+      "Use world.save.get/set for player progress (16 KB plain data) and host world.keep/world.kept for room data (6 KB); never add game localStorage or filesystem access.",
+      "Store schema version, stable item/quest IDs and bounded primitives, not scene objects, closures, keys or a complete runtime graph.",
+      "Validate loaded fields, migrate known schemas and retain safe defaults for missing/damaged records without accidentally granting extra items.",
+      "Save at meaningful changes/checkpoints, not every update; restore kept data on welcome only as host. Browser progress is not evidence of payment or valuable reward eligibility."
+    ],
+    "checks": [
+      "Create progress, reload and recover exactly the intended state without duplicate reward.",
+      "Missing, malformed or older saved data follows a declared safe migration/default path.",
+      "Representatives stay within save limits and idle updates do not repeatedly create saves."
+    ],
+    "sources": [
+      {
+        "title": "Godot: saving and loading game data",
+        "url": "https://docs.godotengine.org/en/latest/tutorials/io/saving_games.html"
+      },
+      {
+        "title": "Roblox: securing the client-server boundary",
+        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
+      }
+    ]
+  },
+  {
+    "id": "engineering-draft-hot-handoff",
+    "title": "Safe draft hot updates between sandboxes",
+    "roles": [
+      "engine programmer",
+      "live tooling programmer",
+      "technical director"
+    ],
+    "tags": [
+      "handoff",
+      "hot-reload",
+      "migration",
+      "studio"
+    ],
+    "triggers": [
+      "hot reload",
+      "seamless updates",
+      "retain game state",
+      "hot handoff",
+      "live code changes",
+      "game resets when edited",
+      "preserve progress during development"
+    ],
+    "guidance": [
+      "Keep setup safe in independent sandboxes; reset local initial variables, use stable thing IDs and never trigger payments or irreversible actions merely because setup ran.",
+      "Use paired synchronous captureHandoff(world) and restoreHandoff(world,data) for private counters when needed; version and validate plain JSON at most 8 KiB, tolerate absent versions.",
+      "Transport semantic progress only, not render objects, physics handles, credentials, input edges or closures. Let incompatible geometry/controller defaults win safely.",
+      "Use handoffClock:true only when both revisions support continued world.time/frame. Draft preview handoff is not public match migration; validate fresh boot and update while progressing."
+    ],
+    "checks": [
+      "Compatible revision preserves tested local counter/position and compatible shared thing after healthy activation.",
+      "Bad data or restore failure cannot replace the prior running preview.",
+      "Staged setup emits no duplicate transaction or reward and explicit Restart starts fresh."
+    ],
+    "sources": [
+      {
+        "title": "Godot: saving and loading game data",
+        "url": "https://docs.godotengine.org/en/latest/tutorials/io/saving_games.html"
+      },
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      },
+      {
+        "title": "MDN: secure cross-window messaging",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
+      }
+    ]
+  },
+  {
+    "id": "engineering-procedural-worlds",
+    "title": "Repeatable procedural generation and playable topology",
+    "roles": [
+      "procedural generation programmer",
+      "level systems programmer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "procedural",
+      "terrain",
+      "generation",
+      "seeds"
+    ],
+    "triggers": [
+      "procedural generation",
+      "random levels",
+      "generate dungeons",
+      "seeded world",
+      "random map",
+      "terrain generation",
+      "roguelike map"
+    ],
+    "guidance": [
+      "Build static terrain and kit calls in setup with world.rand in the same order on every client; avoid player-specific branches changing procedural sequences.",
+      "Use kit.terrain or world.gen.dungeon plus fx.tilemap when fitting the task; keep compact stable room IDs and bounded generation attempts.",
+      "Reserve spawn/objective/exit first, then obstacles and decoration; verify actual traversability and use a safe fallback for impossible layouts.",
+      "Have the host pick gameplay-changing random outcomes after boot and replicate them. Bound generated object counts and avoid divergent collision caused by random cosmetic choices."
+    ],
+    "checks": [
+      "Identical generation inputs reproduce collision-relevant layout.",
+      "Multiple reproducible layouts have reachable spawn, objective and exit; bounded failure gives a safe fallback.",
+      "Clients agree on random decisions affecting shared gameplay."
+    ],
+    "sources": [
+      {
+        "title": "Godot: reproducible random number generation",
+        "url": "https://docs.godotengine.org/en/stable/classes/class_randomnumbergenerator.html"
+      },
+      {
+        "title": "Godot: grid and navigation approaches",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/navigation/navigation_introduction_2d.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-navigation-ai",
+    "title": "Navigation, pathfinding and bounded AI scheduling",
+    "roles": [
+      "ai programmer",
+      "gameplay programmer",
+      "systems programmer"
+    ],
+    "tags": [
+      "ai",
+      "navigation",
+      "pathfinding",
+      "npc"
+    ],
+    "triggers": [
+      "npc pathfinding",
+      "enemy movement",
+      "navigation mesh",
+      "enemy gets stuck",
+      "ai patrol",
+      "npc follow",
+      "behavior tree",
+      "pathfinding optimization"
+    ],
+    "guidance": [
+      "Use documented ai.agent and ai.path to navigate terrain/solids. Query paths after target changes, blockage or measured cadence rather than every render frame.",
+      "Separate perception, decisions and movement, with explicit idle/patrol/pursue/return/blocked transitions and bounded retries.",
+      "Host makes shared AI decisions and moves stable world.thing state; other clients render rather than independently choose shared targets.",
+      "Handle null/no path, removed targets and map changes. For many agents distribute updates over time and measure worst-case queries; invalidate cached routes when obstacle assumptions change."
+    ],
+    "checks": [
+      "NPC navigates around a wall, follows a moving target and falls back safely when no path exists.",
+      "Host and non-host agree on shared agent position and outcome.",
+      "Crowd workload has bounded path queries and measured representative update cost."
+    ],
+    "sources": [
+      {
+        "title": "Godot: grid and navigation approaches",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/navigation/navigation_introduction_2d.html"
+      },
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-deterministic-local-simulation",
+    "title": "Deterministic rule simulation and reproducible replay",
+    "roles": [
+      "simulation programmer",
+      "engine programmer",
+      "verification engineer"
+    ],
+    "tags": [
+      "determinism",
+      "replay",
+      "fixed-step",
+      "simulation"
+    ],
+    "triggers": [
+      "deterministic simulation",
+      "replay system",
+      "record inputs",
+      "reproducible bugs",
+      "rollback simulation",
+      "test combo sequence",
+      "seeded simulation"
+    ],
+    "guidance": [
+      "Extract deterministic rules into plain-data transitions consuming defined ticks and ordered input. Keep render objects, wall clock, particles and networking outside the rule function.",
+      "Control PRNG sequence or record authority-selected random outcomes; avoid unrecorded Math.random in replay-critical rules.",
+      "Use fixed tick windows, deterministic tie-breaks, bounded state and explicit schema/seed. Record compact input/events and semantic checkpoints, never sensitive data or closures.",
+      "BUIDL room replication and delegated Rapier physics are not guaranteed cross-machine deterministic lockstep; limit claims to verified rule-state behavior."
+    ],
+    "checks": [
+      "Identical seeded input traces yield equal canonical rule state in the supported test setup.",
+      "Changed input produces expected divergence and invalid replay data is rejected.",
+      "Different render schedules do not alter fixed-tick rule outcomes; excluded subsystems are documented."
+    ],
+    "sources": [
+      {
+        "title": "Glenn Fiedler: deterministic lockstep",
+        "url": "https://gafferongames.com/post/deterministic_lockstep/"
+      },
+      {
+        "title": "Glenn Fiedler: floating-point determinism",
+        "url": "https://new.gafferongames.com/post/floating_point_determinism/"
+      },
+      {
+        "title": "Glenn Fiedler: Fix Your Timestep",
+        "url": "https://gafferongames.com/post/fix_your_timestep/"
+      }
+    ]
+  },
+  {
+    "id": "engineering-object-lifecycle",
+    "title": "Resource lifetime, pooling and reusable objects",
+    "roles": [
+      "engine programmer",
+      "memory programmer",
+      "gameplay programmer"
+    ],
+    "tags": [
+      "memory",
+      "lifecycle",
+      "pooling",
+      "cleanup"
+    ],
+    "triggers": [
+      "memory leak",
+      "object pooling",
+      "many enemies",
+      "spawning too many objects",
+      "memory grows",
+      "cleanup on restart",
+      "resource reuse"
+    ],
+    "guidance": [
+      "Allocate geometry/material and frequently reused vectors once in setup or world.asset; avoid recurring allocation of expensive meshes, systems or listeners every frame.",
+      "Use bounded pools for repeated short-lived objects; reset logical and visual state completely and specify maximum lifetime/count.",
+      "Remove expired meshes with world.remove, entities with world.destroy and physics bodies through their handles. Cancel timers and avoid stale references.",
+      "Dispose owned Three.js geometry, material and textures only when no other object needs them; shared assets must not be disposed by one consumer. Reuse HUD keys and stop obsolete emitters."
+    ],
+    "checks": [
+      "After repeated spawn/despawn cycles live objects and colliders return near baseline.",
+      "Scene switch/restart creates no duplicate listeners or running stale timers.",
+      "Representative resource counts plateau instead of growing indefinitely."
+    ],
+    "sources": [
+      {
+        "title": "Three.js: resource disposal",
+        "url": "https://threejs.org/manual/pages/how-to-dispose-of-objects.html"
+      },
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-render-scale-lod",
+    "title": "Scalable rendering, instancing and level of detail",
+    "roles": [
+      "graphics programmer",
+      "technical artist",
+      "rendering engineer"
+    ],
+    "tags": [
+      "rendering",
+      "lod",
+      "instancing",
+      "draw-calls"
+    ],
+    "triggers": [
+      "optimize graphics",
+      "lots of trees",
+      "reduce draw calls",
+      "level of detail",
+      "big map performance",
+      "low end graphics",
+      "too many meshes"
+    ],
+    "guidance": [
+      "Prefer shared materials/geometry, kit scatter where appropriate, world.fx.instances or Three.js InstancedMesh for many repeated decorative props.",
+      "Use world.fx.lod for visual detail by distance; keep collision and gameplay representations independent from cosmetic LOD.",
+      "Budget representative scenes against engine guidance of roughly 1500 meshes and eight lights; reduce excessive shadows, transparency and optional bloom on constrained devices.",
+      "Use bounded visible groups and sensible culling bounds without another render loop; essential interactable objects must remain recognizable at every quality level."
+    ],
+    "checks": [
+      "Crowded scene shows fewer draw calls or lower measured frame time than baseline.",
+      "LOD swaps do not alter collision, shared rules or objective availability.",
+      "Near/far images show coherent placement and essential objects."
+    ],
+    "sources": [
+      {
+        "title": "Three.js: instanced meshes",
+        "url": "https://threejs.org/docs/pages/InstancedMesh.html"
+      },
+      {
+        "title": "Godot: visibility ranges and hierarchical LOD",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/3d/visibility_ranges.html"
+      },
+      {
+        "title": "Three.js: renderer statistics",
+        "url": "https://threejs.org/docs/pages/WebGLRenderer"
+      }
+    ]
+  },
+  {
+    "id": "engineering-profiling-debugging",
+    "title": "Runtime profiling and evidence-led optimization",
+    "roles": [
+      "performance engineer",
+      "graphics programmer",
+      "engine programmer"
+    ],
+    "tags": [
+      "profiling",
+      "performance",
+      "debugging",
+      "frame-time"
+    ],
+    "triggers": [
+      "why is it slow",
+      "fps drops",
+      "performance profiling",
+      "frame time",
+      "stuttering game",
+      "console errors",
+      "gpu bottleneck",
+      "cpu optimization"
+    ],
+    "guidance": [
+      "Choose reproducible heavy workload and baseline Studio Inspector frame time, FPS, draw calls, triangles and errors; do not infer performance from an empty scene.",
+      "When actual browser profiling is available separate scripting, rendering, allocation and GPU-related costs. Renderer can be null in headless testing.",
+      "Optimize the observed cause, not every subsystem at once; compare same route, counts, quality and resolution across representative sustained frame times.",
+      "Use bounded diagnostics and concise errors, remove frame-spam, and do not add browser-global instrumentation to game.js."
+    ],
+    "checks": [
+      "Report before/after comparable measured metrics for the chosen workload.",
+      "A measured bottleneck improves without unintended gameplay or major visual regression.",
+      "No new runtime error; unavailable GPU/browser evidence is explicitly marked."
+    ],
+    "sources": [
+      {
+        "title": "Chrome DevTools: runtime performance reference",
+        "url": "https://developer.chrome.com/docs/devtools/performance/reference"
+      },
+      {
+        "title": "Three.js: renderer statistics",
+        "url": "https://threejs.org/docs/pages/WebGLRenderer"
+      }
+    ]
+  },
+  {
+    "id": "engineering-device-compatibility",
+    "title": "Browser and hardware compatibility engineering",
+    "roles": [
+      "client programmer",
+      "platform engineer",
+      "accessibility engineer"
+    ],
+    "tags": [
+      "compatibility",
+      "mobile",
+      "browser",
+      "fallback"
+    ],
+    "triggers": [
+      "mobile compatibility",
+      "works on phone",
+      "browser support",
+      "touch screen",
+      "low end laptop",
+      "webgl compatibility",
+      "different screen sizes",
+      "tablet support"
+    ],
+    "guidance": [
+      "Use documented THREE/world APIs and supported imports; no direct DOM UI, fetch, browser storage, external URLs or native APIs are available in game.js.",
+      "Use built-in HUD and controls, keep important content near camera focus and verify narrow portrait as well as landscape framing.",
+      "Guard renderer-dependent work when renderer is null. Do not claim a non-WebGL fallback the platform has not implemented; optional visual assets/effects must fail without blocking core play.",
+      "Keep scalable light/particle/geometry budgets. Test device and input variants separately; browser emulation does not prove native hardware/OS support."
+    ],
+    "checks": [
+      "Representative portrait and landscape sessions provide all core controls.",
+      "Headless-supporting rules/setup run without a renderer; optional visual failures don't block core mechanics.",
+      "Compatibility evidence distinguishes real device, emulation and untested platforms."
+    ],
+    "sources": [
+      {
+        "title": "Playwright: device emulation",
+        "url": "https://playwright.dev/docs/emulation"
+      },
+      {
+        "title": "MDN: gamepad input",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API"
+      },
+      {
+        "title": "MDN: same-origin policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy"
+      }
+    ]
+  },
+  {
+    "id": "engineering-editor-authoring-tools",
+    "title": "Safe editor authoring and stable scene identity",
+    "roles": [
+      "tools programmer",
+      "technical designer",
+      "engine programmer"
+    ],
+    "tags": [
+      "editor",
+      "prefab",
+      "tooling",
+      "scene"
+    ],
+    "triggers": [
+      "level editor",
+      "visual editor",
+      "prefab tools",
+      "scene objects",
+      "move objects in editor",
+      "editing workflow",
+      "object hierarchy",
+      "authoring tools"
+    ],
+    "guidance": [
+      "Leave export const layout to the visual editor; do not overwrite hand-authored layout or existing tweaks when changing game code.",
+      "Register reusable editor prefabs with world.prefab in setup using supported props, stable names and repeatable construction; give shared objects world.thing IDs.",
+      "Where a code root needs durable editor identity choose a unique short object.userData.editorId; never assign the same ID to different objects.",
+      "Distinguish authored placement from gameplay state; the editor applies a validated layout through the draft revision workflow. Design edits as bounded semantic transactions with undo."
+    ],
+    "checks": [
+      "Unrelated code edit preserves hand-arranged content and ambiguous IDs do not target arbitrary objects.",
+      "Prefab can be inserted, transformed, persisted and reopened with consistent placement/collision.",
+      "Editing does not mutate a running multiplayer state outside acknowledged draft application."
+    ],
+    "sources": [
+      {
+        "title": "Godot: 3D viewport and editing workflow",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/3d/introduction_to_3d.html"
+      },
+      {
+        "title": "Three.js: scene graph objects and transforms",
+        "url": "https://threejs.org/docs/pages/Object3D.html"
+      },
+      {
+        "title": "Godot: scene organization",
+        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+      }
+    ]
+  },
+  {
+    "id": "engineering-sandbox-security",
+    "title": "Sandbox isolation and defensive validation",
+    "roles": [
+      "security engineer",
+      "client engineer",
+      "backend engineer"
+    ],
+    "tags": [
+      "security",
+      "sandbox",
+      "validation",
+      "trust-boundary"
+    ],
+    "triggers": [
+      "sandbox security",
+      "exploit prevention",
+      "validate user inputs",
+      "secure game",
+      "malicious client",
+      "wallet security",
+      "xss",
+      "security review"
+    ],
+    "guidance": [
+      "Keep game scripts in the isolated frame and world API: no direct document/window, networking, injected HTML, secrets, credential-bearing URLs or attempts to weaken CSP.",
+      "Treat event payloads, player data, shared snapshots and saves as untrusted. Validate types, finite ranges, allowed keys, length/depth and stable referenced IDs.",
+      "Use whitelisted actions and explicit handlers; never evaluate player text or load arbitrary user-controlled URLs/code.",
+      "Wallet features require requested scope and the platform bridge. Handle !ok, never invent addresses/mints or retry an already approved payment based on stale balance, and never trust browser-owned score/save for money.",
+      "For platform changes preserve exact source checks, origin boundaries, authorization and rate/size limits."
+    ],
+    "checks": [
+      "Malformed payloads, unknown IDs, nonfinite data and repeated requests fail without unintended mutation.",
+      "Game code has no direct credential/network access; no unapproved wallet operation during setup, replay or authoring.",
+      "Legitimate actions still succeed and rejected actions fail clearly."
+    ],
+    "sources": [
+      {
+        "title": "MDN: secure cross-window messaging",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
+      },
+      {
+        "title": "MDN: same-origin policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy"
+      },
+      {
+        "title": "Roblox: securing the client-server boundary",
+        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
+      }
+    ]
+  },
+  {
+    "id": "engineering-test-harness",
+    "title": "Engineering verification and regression instrumentation",
+    "roles": [
+      "gameplay programmer",
+      "test automation engineer",
+      "build engineer"
+    ],
+    "tags": [
+      "testing",
+      "regression",
+      "verification",
+      "instrumentation"
+    ],
+    "triggers": [
+      "unit tests",
+      "regression tests",
+      "test the game",
+      "automate playtest",
+      "reproduce bug",
+      "headless testing",
+      "verify gameplay",
+      "test multiplayer"
+    ],
+    "guidance": [
+      "Define reproducible acceptance scenarios for the requested mechanic; assert actual timer, score, movement or inventory outcomes rather than page presence.",
+      "For trusted engine fixtures use createWorld({THREE,headless:true}) and step with scripted inputs; never import arbitrary generated game.js into Node. Use the existing sandboxed browser tester for generated games.",
+      "Exercise normal, boundary and invalid paths, restart/reload/handoff where relevant, and two independent browser clients for multiplayer behavior.",
+      "Block outside network, use temporary data and no paid model/wallet operations. Label unavailable browser/GPU verification separately from logic tests."
+    ],
+    "checks": [
+      "A regression scenario distinguishes broken from corrected behavior.",
+      "Rule assertions pass; actual browser tests report observed render/errors and multiplayer outcome when available.",
+      "Logs distinguish run/skipped checks and use no live funds or external services."
+    ],
+    "sources": [
+      {
+        "title": "Playwright: device emulation",
+        "url": "https://playwright.dev/docs/emulation"
+      },
+      {
+        "title": "Playwright: browser network testing",
+        "url": "https://playwright.dev/docs/network"
+      },
+      {
+        "title": "Playwright: test trace viewer",
+        "url": "https://playwright.dev/docs/trace-viewer?plain=1"
+      }
+    ]
+  },
+  {
+    "id": "engineering-platform-server-client",
+    "title": "Platform client/server engineering and release isolation",
+    "roles": [
+      "backend engineer",
+      "client infrastructure engineer",
+      "online services programmer"
+    ],
+    "tags": [
+      "server",
+      "client",
+      "release",
+      "api"
+    ],
+    "triggers": [
+      "backend integration",
+      "game server architecture",
+      "client server architecture",
+      "api security",
+      "room version pin",
+      "server errors",
+      "published version",
+      "websocket issue"
+    ],
+    "guidance": [
+      "Separate game mechanics from platform features. Maintained server/web code owns authenticated APIs, storage and sockets; game.js uses the documented relay and world APIs.",
+      "For authorized platform patches follow repository boundaries, Node 24 ESM with extensions and no new dependencies. Validate IDs/version before filesystem operations and protected API actions.",
+      "Keep app and game origins distinct, enforce source/type/size checks and owner/builder permissions. Do not give credentials to game scripts or transport them in gameplay state.",
+      "Keep draft and published releases separate. Reconnect the intended room/version rather than silently switching; use bounded queues, timeouts and recoverable errors."
+    ],
+    "checks": [
+      "Unauthorized/malformed calls cannot read private drafts or edit protected content.",
+      "Draft/published routes select the intended version and failed activation retains the valid build.",
+      "Reconnect/error paths do not accumulate duplicate sockets, saves or timers."
+    ],
+    "sources": [
+      {
+        "title": "MDN: same-origin policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy"
+      },
+      {
+        "title": "MDN: secure cross-window messaging",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
+      },
+      {
+        "title": "Roblox: remote events and callbacks",
+        "url": "https://create.roblox.com/docs/scripting/events/remote"
+      }
+    ]
+  }
+]

@@ -1,0 +1,332 @@
+[
+  {
+    "id": "art-direction-style-bible",
+    "title": "Art direction and visual identity",
+    "roles": ["art director", "visual development artist", "creative director"],
+    "tags": ["art direction", "style", "palette", "composition"],
+    "triggers": ["art direction", "art style", "visual identity", "make it look better", "more polished", "visual overhaul", "cohesive art"],
+    "guidance": [
+      "Define an original visual target with three style pillars, a restricted base palette, one accent family, consistent shape language, material finish and lighting mood before touching individual props.",
+      "Retain the existing game rules and readable collision geometry; focus the pass on silhouette, value grouping, contrast hierarchy and repeatable design motifs rather than indiscriminate detail.",
+      "Use world.kit.toon for coherent stylized additions or shared Three.js materials for a distinct style; keep a restrained set of reusable geometry and materials through world.asset.",
+      "Prioritize the gameplay camera and narrow phone framing over an attractive but unplayable screenshot; keep critical targets and interactables stronger than scenery."
+    ],
+    "checks": ["Capture before/after at the actual starting camera and at a second gameplay location.", "The player, objective and hazards remain distinguishable without relying solely on color.", "Palette and material family are visibly consistent across at least three asset types; no gameplay regression."],
+    "sources": [{"title":"Valve character art guide (shape, value, palette and context)","url":"https://help.steampowered.com/en/faqs/view/0688-7692-4D5A-1935"},{"title":"Riot Games: Clarity in League","url":"https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"}]
+  },
+  {
+    "id": "art-concept-visual-development",
+    "title": "Concept art and visual development",
+    "roles": ["concept artist", "visual development artist", "illustrator"],
+    "tags": ["concept art", "design brief", "silhouette", "illustration"],
+    "triggers": ["concept art", "character concept", "environment concept", "visual development", "design a creature", "style exploration", "mood board"],
+    "guidance": [
+      "Start from the player's perspective, role, movement and storytelling intent; sketch three distinct big-shape/value directions as simple geometry studies before selecting a direction.",
+      "Use a dominant mass, supporting forms and sparse tertiary detail; preserve negative space and distinguish gameplay-relevant silhouettes from decoration.",
+      "Translate a chosen concept into buildable proportions, palette and modular component notes; an illustration is not automatically a usable rig or 3D mesh.",
+      "Use only authorized library pictures via world.picture or world.texture, or original procedural visuals. If a new generated image is necessary, ask the creator to use the available Asset Make workflow rather than invent a file ID or claim an image-generation tool ran."
+    ],
+    "checks": ["Three directions communicate distinct forms or mood, not just hue swaps.", "The chosen concept is legible from the normal playing camera and can be produced using documented engine primitives or known library assets.", "Third-party designs and textures are not copied without authorization."],
+    "sources": [{"title":"Valve Dota 2 workshop character art guide","url":"https://help.steampowered.com/en/faqs/view/0688-7692-4D5A-1935"},{"title":"Riot Games art, animation, effect and sound modernization case study","url":"https://www.leagueoflegends.com/en-sg/news/dev/dev-scouting-out-teemo/"}]
+  },
+  {
+    "id": "art-environment-modular-kit",
+    "title": "Modular environment and set dressing",
+    "roles": ["environment artist", "set dresser", "level artist"],
+    "tags": ["environment", "modular kit", "architecture", "scenery"],
+    "triggers": ["environment art", "level art", "set dressing", "modular architecture", "buildings and scenery", "detailed map", "environment polish"],
+    "guidance": [
+      "Keep the existing traversable blockout and player-scale clearances; create a small modular kit of walls, corners, floor sections and prop variants with consistent grid dimensions.",
+      "Build terrain and paths before props using kit.terrain and kit.path where appropriate. Use kit objects or shared Three.js geometry for prop families; use addSolid only where a deliberate collision is needed.",
+      "Dress major sightlines and storytelling locations first, then use restrained repetition and scale/rotation variation. Preserve readable entrances, exits, landmarks and interaction silhouettes.",
+      "For rotated decorative forms do not pretend their axis-aligned addSolid box is a precise collider; use ground(fn) for playable slopes and verify nearby traversal. Preserve owner-authored layout metadata."
+    ],
+    "checks": ["Walk the original intended route and confirm no decorative prop blocks it.", "Repeated modules share scale, grid and material conventions without obvious gaps or intersections.", "Show screenshot from the spawn and intended traversal path, not merely a fly-through."],
+    "sources": [{"title":"Epic Games: Project setup and level blockout","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"},{"title":"Epic Games: Completing and iterating a level","url":"https://dev.epicgames.com/documentation/unreal-engine/designer-10-complete-the-level-in-unreal-engine"}]
+  },
+  {
+    "id": "art-environment-landmarks",
+    "title": "Spatial composition and environmental storytelling",
+    "roles": ["world artist", "environment artist", "level artist"],
+    "tags": ["landmark", "composition", "visual storytelling", "wayfinding"],
+    "triggers": ["landmarks", "environmental storytelling", "visual guidance", "point of interest", "make the world immersive", "composition", "world atmosphere"],
+    "guidance": [
+      "Compose the player route as a sequence of readable wide shapes, intermediate landmarks and a few hero moments. Use one focal point per decision area and quieter value/detail in surrounding scenery.",
+      "Use foreground framing, warm/cool contrast, light pools, height, road shape and silhouettes to guide attention without forcing an arrow trail everywhere.",
+      "Check camera-relative placement: the normal third-person spawn faces toward negative z, so important distant features must be visible on approach, not directly overhead or behind the spawn.",
+      "Place narrative props in plausible clusters that imply history or purpose; do not scatter random clutter into player routes or critical interaction areas."
+    ],
+    "checks": ["From spawn and each junction, the next intended destination or a purposeful landmark is visible.", "A first-time player can identify the intended route without reading a paragraph of HUD instruction.", "Props do not obscure hazards, landmarks or navigation collision."],
+    "sources": [{"title":"Epic Games: Level blockout and standardizing scale","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"},{"title":"Epic Games: Lighting and effects in scene composition","url":"https://dev.epicgames.com/documentation/unreal-engine/how-to-add-lighting-and-effects-to-a-scene"}]
+  },
+  {
+    "id": "art-character-readability",
+    "title": "Character and creature art",
+    "roles": ["character artist", "creature artist", "costume artist"],
+    "tags": ["character", "creature", "silhouette", "identity"],
+    "triggers": ["character design", "character models", "creature design", "fighter appearance", "hero model", "distinct characters", "costumes", "npc appearance"],
+    "guidance": [
+      "Give each character an identifiable outline, proportions, one signature shape and a small accent color, with visual weight where the player's eye should focus. Different colors alone are not sufficient identity.",
+      "For procedural characters build root, torso, head and named limb groups with coherent proportions and pivots. For avatars use the engine avatarFactory convention: standing at y=0, facing negative z, approximately 1.8 metres tall.",
+      "When compatible library models exist, use world.model with correct height and add/solid options. Preserve authoritative position and hit volumes independently of decorative clothes, hair or horns.",
+      "Use world.avatarFactory only for intentional replacement, preserve default rig behavior when possible and attach compatible accessories through world.bone. Never animate the engine's default body manually."
+    ],
+    "checks": ["Characters are distinguishable by outline at gameplay distance even in grayscale.", "Walk, turn and representative interactions show no major floating feet or detached accessories.", "Two clients see the same character identity and animation intent; cosmetic changes do not alter gameplay hit volume."],
+    "sources": [{"title":"Valve Dota 2 character art guide","url":"https://help.steampowered.com/en/faqs/view/0688-7692-4D5A-1935"},{"title":"Riot Games: Clarity in League","url":"https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"}]
+  },
+  {
+    "id": "art-prop-modeling",
+    "title": "Game-ready hard-surface props and modeling",
+    "roles": ["3d modeler", "prop artist", "hard surface artist"],
+    "tags": ["modeling", "props", "geometry", "scale"],
+    "triggers": ["3d model", "hard surface", "make props", "detailed prop", "model geometry", "game ready mesh", "low poly model"],
+    "guidance": [
+      "Model a prop from simple major volumes with readable proportions, intentional edge treatment and a restrained secondary-detail pass. Use reusable primitive geometry or Three.Shape for original custom outlines before generating excessive mesh pieces.",
+      "Set a meaningful local origin and ground contact; align orientation to engine y-up, negative-z-forward convention where applicable. Use groups to preserve reusable subcomponents.",
+      "Reuse materials and geometry, merge or instance compatible repetitions, and budget detail by normal screen size. Separate decorative small forms from an intentional simple collision shape.",
+      "When an authored mesh is needed, specify a standalone GLB import from the library; use world.model for known assets. Do not claim Blender manipulation, texture baking or an external generation service without its actual configured workflow."
+    ],
+    "checks": ["Prop reads from side, front and expected gameplay distance and sits at the intended ground height.", "Collision bounds are tested against the player; no snagging on decorative geometry.", "Repeat a prop across the scene and measure render cost; do not allocate fresh geometry/materials every frame."],
+    "sources": [{"title":"Epic Games: Performance guidelines for artists and designers","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/performance-guidelines-for-artists-and-designers?application_version=4.27"},{"title":"Blender glTF 2.0 import/export manual","url":"https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html"}]
+  },
+  {
+    "id": "art-topology-deformation",
+    "title": "Topology, retopology and deformation quality",
+    "roles": ["character modeler", "technical artist", "retopology artist"],
+    "tags": ["topology", "retopology", "mesh", "deformation"],
+    "triggers": ["retopology", "mesh topology", "reduce polygons", "polycount", "deformation problems", "bad elbows", "geometry optimization"],
+    "guidance": [
+      "Concentrate mesh edges in silhouette breaks and bending regions; remove invisible or flat detail that can be represented by shading, while preserving joint loops and UV seams.",
+      "For a skinned character judge simplification with representative extreme poses, not only the rest mesh. Avoid zero-area faces, inverted normals, broken UV borders and disconnected visual seams.",
+      "Treat BUIDL's 500,000 triangle per asset maximum as an admission ceiling, not an art target; set smaller role- and distance-specific budgets and compare actual scene totals.",
+      "Only asset files present in the owner's library can be loaded. If true mesh retopology or baked detail is required, provide an export acceptance brief for the configured offline 3D/asset workflow; never pretend decimation happened by shrinking a mesh."
+    ],
+    "checks": ["Imported asset metadata reports triangle count within the selected budget and platform cap.", "A joint bend or pose sweep has no major collapse, holes, severe volume loss or reversed normals.", "Near and far views preserve the important silhouette while the lighter version reduces measured geometry cost."],
+    "sources": [{"title":"Blender manual: Remeshing and retopology","url":"https://docs.blender.org/manual/en/dev/modeling/meshes/retopology.html"},{"title":"Blender manual: Armature modifier","url":"https://docs.blender.org/manual/en/5.0/modeling/modifiers/deform/armature.html"}]
+  },
+  {
+    "id": "art-asset-ingestion-gltf",
+    "title": "glTF/GLB asset pipeline and import QA",
+    "roles": ["technical artist", "asset pipeline engineer", "3d artist"],
+    "tags": ["gltf", "glb", "asset import", "asset validation"],
+    "triggers": ["import glb", "gltf", "blender export", "asset pipeline", "model missing", "broken texture", "asset import failed", "model export"],
+    "guidance": [
+      "Prefer a self-contained glTF 2.0 binary GLB with embedded buffers and images. Current asset validation rejects URI-dependent files and required Draco, meshopt or BasisU compression; use supported PNG/JPEG/WebP images.",
+      "Observe current per-file limits of 20 MiB, 4096 pixels per image side and 500,000 triangles per model. Use smaller assets where screen size and measured performance permit.",
+      "Load only exact IDs from the authorized library. world.model returns a group immediately and fills asynchronously; use onLoad when dependent on real clips or dimensions, and provide a placeholder or clear unavailable state.",
+      "Use world.model with add:false, solid:false inside world.thing make, and confirm existing clips match the skeleton. Keep original asset provenance and do not request external URLs or new paid generation implicitly."
+    ],
+    "checks": ["The actual library import succeeds under server validation, not just in the offline model viewer.", "Model fills in at the intended orientation, height, materials and ground position in the real game frame.", "Missing or incompatible asset and animation IDs are detected and gracefully handled rather than silently reported as complete."],
+    "sources": [{"title":"Khronos glTF 2.0 specification","url":"https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"},{"title":"Blender glTF 2.0 import/export manual","url":"https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html"}]
+  },
+  {
+    "id": "art-materials-pbr-textures",
+    "title": "Materials, texture design and PBR",
+    "roles": ["material artist", "texture artist", "technical artist", "look development artist"],
+    "tags": ["materials", "pbr", "texture", "roughness"],
+    "triggers": ["pbr", "materials", "texture quality", "realistic metal", "roughness", "albedo", "normal map", "surface detail"],
+    "guidance": [
+      "Choose a small physical or stylized material set rather than one unique material for every prop. For physical shading use THREE.MeshStandardMaterial color, roughness and metalness; reserve metalness for conductive surfaces and tune roughness to surface finish.",
+      "Keep diffuse/base color separate from light and shadow; use authorized textures via world.texture for color maps or authored GLB materials. Do not assert that a normal, metallic, or roughness texture exists unless the asset supplies it.",
+      "Check texture scale, UV seams and consistent texel density at camera distance. Favor tiling or reuse for repeated surfaces and limit high-resolution maps to hero assets.",
+      "Do not assume custom render pipelines, advanced glTF extensions, reflections or texture compression are available. Select believable surface response supported by the actual light and runtime."
+    ],
+    "checks": ["Metal, stone and painted surfaces read as distinct materials in the same light.", "No unexpected stretching, flipped normal appearance or glaring repeated seams in gameplay view.", "Asset metadata and scene profiling show textures and materials stay within selected limits."],
+    "sources": [{"title":"Khronos: Physically based rendering in glTF","url":"https://www.khronos.org/gltf/pbr"},{"title":"Khronos glTF materials tutorial","url":"https://github.khronos.org/glTF-Tutorials/gltfTutorial/gltfTutorial_010_Materials.html"}]
+  },
+  {
+    "id": "art-lighting-mood",
+    "title": "Lighting, shadows and atmosphere",
+    "roles": ["lighting artist", "environment artist", "look development artist"],
+    "tags": ["lighting", "shadows", "atmosphere", "fog"],
+    "triggers": ["cinematic lighting", "lighting quality", "realistic shadows", "night lighting", "atmosphere", "moody scene", "fog lighting"],
+    "guidance": [
+      "Start with a coherent key/fill contrast and chosen sky/fog colors. Use kit.sky once for the kit lighting and fog, or world.sky with deliberate Three.js lights; do not unknowingly stack both lighting rigs.",
+      "Use one purposeful shadow-casting DirectionalLight with a suitable shadow camera, setting castShadow and receiveShadow selectively. Add a small number of local accents through fx.light and keep total active lights under roughly eight.",
+      "Shape mood with contrast and color temperature, but preserve visibility of routes, threats and interactive objects at all gameplay distances. Fog should separate depth planes without swallowing objectives.",
+      "Use fx.post bloom only where justified, guarding expensive looks for mobile. Do not promise global illumination, ray tracing, baked lightmaps or volumetric scattering that the engine does not expose."
+    ],
+    "checks": ["Spawn, path, player and interaction points are readable in the chosen lighting; no overexposed hero object or crushed obstacle silhouette.", "Shadows are stable and cover the intended area without an unnecessary shadow light on each prop.", "Measure fps/calls/triangles before and after in the desktop and mobile-sized playtest, noting actual browser limits."],
+    "sources": [{"title":"Epic Games: Light a scene","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/artist-02-light-a-scene?lang=en-US"},{"title":"Godot: Optimizing 3D performance","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"}]
+  },
+  {
+    "id": "art-technical-render-budget",
+    "title": "Technical art: instancing, LOD and budgets",
+    "roles": ["technical artist", "performance artist", "rendering artist"],
+    "tags": ["performance", "lod", "instancing", "draw calls"],
+    "triggers": ["technical art", "draw calls", "lod", "level of detail", "mobile graphics performance", "render budget", "too many meshes", "optimize graphics"],
+    "guidance": [
+      "Measure the busiest camera angle before optimizing; record fps, draw calls and visible triangles from an actual playtest, and separate a CPU update bottleneck from expensive rendering where possible.",
+      "Share geometry/materials through world.asset; use fx.instances or Three.InstancedMesh for repeated decorative props, fx.lod for distance-dependent art, and a few coherent material groups. Existing fx.instances caps at 4000 per call; split spatially only when needed.",
+      "Prefer opaque materials for large surfaces, minimize stacked transparency, unnecessary shadows and post-processing. Keep meshes around the engine's guidance of 1500 and lights around eight or lower, adjusting based on measurements.",
+      "Clear timed emitters, transient meshes and per-asset resources when no longer used. world.remove does not dispose GPU geometry/materials; dispose only exclusively owned resources and preserve shared cached resources."
+    ],
+    "checks": ["Record before/after fps, calls and triangles in the same scene and camera; state when hardware/browser data is unavailable.", "Far LOD looks coherent without distracting pops; close interactables keep the same usable collision.", "After repeated spawn/despawn or scene entry/exit, scene objects and transient effect counts do not grow without bound."],
+    "sources": [{"title":"Godot: Optimizing 3D performance","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"},{"title":"Epic Games: Performance guidelines for artists and designers","url":"https://dev.epicgames.com/documentation/en-us/unreal-engine/performance-guidelines-for-artists-and-designers?application_version=4.27"}]
+  },
+  {
+    "id": "art-procedural-biomes",
+    "title": "Procedural terrain, vegetation and biome art",
+    "roles": ["world artist", "procedural artist", "environment artist"],
+    "tags": ["terrain", "biome", "vegetation", "procedural art"],
+    "triggers": ["procedural terrain", "biomes", "foliage", "forests", "landscape", "natural terrain", "vegetation", "scatter props"],
+    "guidance": [
+      "Design clear biome bands and transition zones using terrain elevation, palette, density and distinct local landmark families rather than random uniform clutter.",
+      "Build ground first using kit.terrain with appropriate hills/flat/paths, then kit.path, kit.pond and kit.scatter or instanced grass/flowers, using avoid/gap around play routes and interactables.",
+      "Keep seeded world.rand calls in the same setup order on every client for shared scenery. Visual-only particles may vary locally, but scenery collision and gameplay locations must agree across clients.",
+      "Use instancing and distant simplified silhouettes rather than hundreds of individually moving trees; keep authored colliders selective and ensure terrain generation agrees with world.groundAt."
+    ],
+    "checks": ["Two clients with the same world seed produce the same navigable terrain and obstacle placements.", "Routes remain clear and water/terrain seams do not drop the player through the floor unexpectedly.", "Biome is identifiable in a normal gameplay screenshot and scenery cost is recorded at a dense location."],
+    "sources": [{"title":"Godot: Optimizing 3D performance and vegetation","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"},{"title":"Godot: Visibility ranges and distant impostors","url":"https://docs.godotengine.org/en/stable/tutorials/3d/visibility_ranges.html"}]
+  },
+  {
+    "id": "art-rigging-skinning",
+    "title": "Rigging, skin weighting and socket attachments",
+    "roles": ["rigger", "technical animator", "character technical artist"],
+    "tags": ["rigging", "skinning", "skeleton", "attachments"],
+    "triggers": ["rigging", "skin weights", "armature", "skeleton", "bone attachments", "rigged character", "incorrect joints", "retarget rig"],
+    "guidance": [
+      "Establish a consistent rest pose, joint hierarchy, local pivots and bone naming; for hand-built creatures use named child transforms and sensible joint axes as the simplest supported rig.",
+      "Use the default player body's existing world.bone sockets and world.action animation rather than replacing its skeleton inadvertently. For a custom avatar obey the documented orientation/height and limb contract.",
+      "Use world.model with matching authored skeleton and clip assets; inspect userData.clips only after loading. Borrow external animation clips only for the same compatible skeleton, and use anim.retarget only for named clip-track mapping.",
+      "For true skinned meshes, specify normalized weights, joint deformation and rest-pose checks for the configured rigging or user-supplied Blender workflow. The game runtime is not a weight-painting application."
+    ],
+    "checks": ["Inspect rest and bent poses for joint collapse, severe clipping and dislocated pivots.", "An accessory attached to a valid hand/head socket follows idle and movement; a missing socket is handled safely.", "Loaded animation clip names match the asset metadata and no incompatible skeleton is claimed to work."],
+    "sources": [{"title":"Blender manual: Armatures","url":"https://docs.blender.org/manual/en/5.0/animation/armatures/introduction.html"},{"title":"Blender manual: Weight paint and vertex-group adjustment","url":"https://docs.blender.org/manual/en/5.0/sculpt_paint/weight_paint/usage.html"}]
+  },
+  {
+    "id": "art-animation-state-transitions",
+    "title": "Animation state design and blending",
+    "roles": ["gameplay animator", "technical animator", "character animator"],
+    "tags": ["animation", "state machine", "blending", "locomotion"],
+    "triggers": ["animation state", "animation blending", "locomotion animation", "walk run idle", "animation transitions", "character animations", "animation feels stiff"],
+    "guidance": [
+      "Define a bounded motion-state map such as idle, locomotion, airborne, landing, interaction and recovery, driven by actual gameplay state rather than independent looping timers.",
+      "Use the default avatar's existing movement animations when suitable; call world.action for supported short actions. For a custom named hierarchy use anim.clip and anim.mixer, crossfade only when states actually change.",
+      "For imported GLB characters inspect loaded clip names and switch via model.userData.play(name, fade); choose fallback poses if required clips are absent rather than inventing clip names.",
+      "Keep player motion and collision authoritative; use animation for presentation, not hidden health or position rules. Do not restart a track each frame; use dt/time and ensure animation is compatible across draft handoff."
+    ],
+    "checks": ["Repeated starts, stops, turnarounds and jumps do not snap through a wrong rest pose or reset clips every frame.", "Two players see motion appropriate to the same semantic state; state changes cannot be bypassed by cosmetic animation.", "Test transitions at varying frame rates and after a draft update; no accumulating mixers or detached child nodes."],
+    "sources": [{"title":"Unity Manual: Blend trees","url":"https://docs.unity3d.com/cn/2018.3/Manual/class-BlendTree.html"},{"title":"Blender manual: Keyframe interpolation","url":"https://docs.blender.org/manual/en/4.2/animation/keyframes/introduction.html"}]
+  },
+  {
+    "id": "art-motion-acting-polish",
+    "title": "Animation timing, posing and readable game feel",
+    "roles": ["character animator", "gameplay animator", "motion designer"],
+    "tags": ["animation polish", "posing", "timing", "game feel"],
+    "triggers": ["animation polish", "squash and stretch", "anticipation", "follow through", "weighty animations", "smooth motion", "impact animation"],
+    "guidance": [
+      "Author clear anticipation, committed action, contact and recovery poses; emphasize timing and spacing rather than constant smooth movement. Preserve existing gameplay window lengths unless the user requests balance changes.",
+      "Use named-object rotations and anim.clip for a pose sequence, or bounded anim.tween for UI/prop transitions with supported easing. Do not tween the same transform continuously from update.",
+      "Make secondary motion smaller and later than the main action; keep feet grounded and use anim.ik only on compatible named limbs needing a reachable endpoint.",
+      "Distinguish decorative squash/stretch or hit reaction from the actual collision volume. Avoid abrupt camera motion, uncontrolled looping tweens or dramatic effects that mask an important event."
+    ],
+    "checks": ["The key action pose and contact moment are readable in a step-through capture at the gameplay camera.", "Transitions complete in seconds consistently across frame rates and cancel or reset cleanly on interruption.", "Motion improvements leave authoritative timing, damage and collision unchanged unless separately authorized."],
+    "sources": [{"title":"Blender manual: F-curve interpolation and easing","url":"https://docs.blender.org/manual/en/2.92/editors/graph_editor/fcurves/introduction.html"},{"title":"Riot Games animation modernization case study","url":"https://www.leagueoflegends.com/en-sg/news/dev/dev-scouting-out-teemo/"}]
+  },
+  {
+    "id": "art-vfx-telegraphs",
+    "title": "Gameplay VFX and readable telegraphs",
+    "roles": ["visual effects artist", "combat effects artist", "technical artist"],
+    "tags": ["vfx", "telegraph", "particles", "readability"],
+    "triggers": ["vfx", "visual effects", "attack telegraph", "magic effects", "impact particles", "ability effects", "readable effects"],
+    "guidance": [
+      "Give each effect a clear gameplay purpose, anticipation, peak and decay. Use shape and scale to distinguish warnings, confirmed impacts, harmless ambience and recovery; brighter effects should communicate greater significance.",
+      "Match persistent warning geometry to the actual simulated area and timing, using Three.js meshes or sprites for the cue, world.burst for short confirmed hits and fx.emitter for bounded ambience.",
+      "Emit feedback on the authoritative event or local intended action as appropriate; don't add independent gameplay damage based on decorative particle collisions. Distinguish shared warning state from local render variation.",
+      "Maintain contrast against both bright and dark scenes; ensure VFX do not hide enemies, puzzle clues or other active indicators. Avoid high-frequency flashes or visual cues that rely exclusively on hue."
+    ],
+    "checks": ["Warning begins and ends with the intended mechanic; rendered boundary matches the true area from two player perspectives.", "Repeated concurrent effects preserve target and hazard legibility.", "Reduced visual-intensity mode or equivalent manual option preserves the essential cue while limiting decoration."],
+    "sources": [{"title":"Riot Games: Clarity in League","url":"https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"},{"title":"Riot Games: Modernizing gameplay VFX for clarity","url":"https://www.leagueoflegends.com/en-sg/news/dev/dev-modernizing-the-monk/"}]
+  },
+  {
+    "id": "art-vfx-performance-lifecycle",
+    "title": "Scalable particles, weather and post effects",
+    "roles": ["vfx artist", "technical effects artist", "performance artist"],
+    "tags": ["particle budget", "vfx scalability", "weather", "post processing"],
+    "triggers": ["particle performance", "particle system", "weather effects", "smoke", "bloom", "vfx optimization", "too many effects"],
+    "guidance": [
+      "Favor world.burst on one-shot events and a small number of fx.emitter handles for continuous effects; keep counts, rates, lifetime and transparent screen coverage modest. Call emitter.stop and water/sprite stop methods when leaving the relevant scene.",
+      "Create an optional visual quality setting that reduces cosmetic emission, shadows and selective bloom without removing important telegraphs; use supported controls or custom local settings, not a fabricated engine quality subsystem.",
+      "Pool or reuse procedural transient objects and cancel recurring world.every timers. Do not create emitters or new material/geometry each update; dispose once-owned resources after removal.",
+      "Choose a simple visual fallback on weak devices; the supplied fx.post bloom can be expensive, so verify the actual renderer rather than promising advanced effects like volumetric fog or GPU simulation."
+    ],
+    "checks": ["Repeated scene transitions or 100 triggering events do not create an ever-growing emitter, timer or mesh count.", "Compare actual fps and draws in a busy effects scene at normal and reduced quality.", "Gameplay cues remain in both quality modes and effects stop when the owning scene ends."],
+    "sources": [{"title":"Epic Games: Scalability and best practices for Niagara","url":"https://dev.epicgames.com/documentation/unreal-engine/scalability-and-best-practices-for-niagara"},{"title":"Godot: Optimizing 3D performance and transparency","url":"https://docs.godotengine.org/en/stable/tutorials/performance/optimizing_3d_performance.html"}]
+  },
+  {
+    "id": "art-sound-design-spatial",
+    "title": "Game sound design and spatial feedback",
+    "roles": ["sound designer", "audio implementer", "foley artist"],
+    "tags": ["sound", "sfx", "spatial audio", "feedback"],
+    "triggers": ["sound design", "sound effects", "sfx", "footsteps", "positional sound", "audio feedback", "impact sounds", "ambient audio"],
+    "guidance": [
+      "Give input acknowledgement, success, danger and ambient sound distinct short rhythmic or tonal signatures. Place important local sounds above decorative loops rather than stacking every layer at full amplitude.",
+      "Use world.sound with built-in hit/jump/coin/boom/win/lose or exact authorized audio asset IDs. Supply an at position for the engine's existing distance/pan calculation; do not claim full HRTF, room acoustics or occlusion simulation.",
+      "Trigger one-shots on transitions, validated gameplay events or distance-based footstep cadence, never unconditionally every update; debounce repeated notifications and keep network events sparse.",
+      "Respect browser audio activation and provide visual equivalents of critical cues. Use world.audio.volume for master/music/sfx controls and keep the game playable while muted or an asset is unavailable."
+    ],
+    "checks": ["First interaction unlocks available audio on the actual browser; no auto-play requirement to progress.", "Near/far or left/right events have the expected audible distinction, without triggering duplicate sounds each frame.", "With audio muted, critical feedback is still visible; simultaneous events do not overwhelm speech or essential cues."],
+    "sources": [{"title":"W3C Web Audio API recommendation","url":"https://www.w3.org/TR/webaudio-1.0/"},{"title":"MDN: Audio for web games","url":"https://developer.mozilla.org/en-US/docs/Games/Techniques/Audio_for_Web_Games"}]
+  },
+  {
+    "id": "art-music-composition-adaptive",
+    "title": "Interactive music, composition and audio mix",
+    "roles": ["game composer", "music designer", "audio director"],
+    "tags": ["music", "composition", "adaptive score", "audio mix"],
+    "triggers": ["game music", "soundtrack", "battle music", "background music", "adaptive music", "compose music", "music transitions", "audio mix"],
+    "guidance": [
+      "Identify music states such as welcome, exploration, tension, encounter and resolution. Compose a short original motif with consistent tempo/pulse and use repetition/variation to establish identity rather than replacing it with unrelated tracks.",
+      "Use documented world.audio.music presets (happy, calm, battle, mystery), an original {bpm,lead,bass} sequence of MIDI numbers/nulls, or an authorized audio asset ID. The built-in sequencer uses eighth-note steps and one active music choice.",
+      "Set music only when entering a new semantic state because calling music repeatedly restarts the tune; use volume controls, controlled scene transitions and stop with null. Do not promise simultaneous multitrack stems or beat-perfect crossfades without an implemented API.",
+      "Balance score with important sound effects, provide mute/volume choices and test without audio. Route unavailable new music generation to the explicit configured Asset Make workflow with its actual provider and price."
+    ],
+    "checks": ["Exploration-to-encounter and back transitions happen once per real state change, no restart stutter.", "Listen to an entire loop and check for unintended discontinuity or excessive repetition; no unlicensed external tracks are fetched.", "Music and sfx controls remain independent; muted gameplay preserves essential information."],
+    "sources": [{"title":"Godot: Interactive audio streams and transition tables","url":"https://docs.godotengine.org/en/4.4/classes/class_audiostreaminteractive.html"},{"title":"W3C Web Audio API recommendation (looping and gain)","url":"https://www.w3.org/TR/webaudio-1.0/"}]
+  },
+  {
+    "id": "art-cinematic-camera",
+    "title": "Cinematic camera, staging and transitions",
+    "roles": ["cinematic designer", "camera designer", "director", "presentation artist"],
+    "tags": ["camera", "cinematics", "framing", "presentation"],
+    "triggers": ["cinematic camera", "cutscene", "opening cinematic", "intro scene", "camera work", "dramatic reveal", "camera transition", "boss entrance"],
+    "guidance": [
+      "Create an original short shot list with establishing, focal and resolving compositions; pick clear world-space camera and look targets, readable actor staging and durations that do not overstay the reveal.",
+      "Use world.cinematic([{at,look,seconds}],done) for supported sequences or the documented controller modes. Restore prior playable controller and camera behavior when finished or on a supported skip; do not permanently leave controller.mode none or hide input controls.",
+      "Frame for both landscape and narrow portrait viewport, preserve verified geometry clearance and keep camera motion gentle. Avoid sudden zoom, forced shake or disorienting repeated rotation.",
+      "Keep cinematics local presentation unless the scene event must be shared; synchronized progression should be an authoritative state, not a local world.time assumption. Provide readable HUD captions for any essential narrative information."
+    ],
+    "checks": ["Opening/ending shot compositions are readable in desktop and phone framing.", "End/skip returns full player control with no camera lock, missing HUD or trapped input; repeated entry does not replay unintended story effects.", "Skip or reduced-motion path retains the narrative/gameplay state and works in multiplayer."],
+    "sources": [{"title":"Epic Games: Using cameras","url":"https://dev.epicgames.com/documentation/unreal-engine/using-cameras-in-unreal-engine"},{"title":"Xbox Accessibility Guideline 117: Motion settings","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"}]
+  },
+  {
+    "id": "art-feedback-juice",
+    "title": "Responsive feedback and presentation polish",
+    "roles": ["motion designer", "game feel designer", "presentation artist", "ui artist"],
+    "tags": ["juice", "feedback", "game feel", "presentation"],
+    "triggers": ["game juice", "juicy", "game feel", "make impacts satisfying", "presentation polish", "better feedback", "responsive effects"],
+    "guidance": [
+      "Map feedback to real events in a clear sequence: immediate acknowledgement, confirmed outcome, and concise recovery. Add a small number of coordinated pose, sound, particle and HUD signals instead of excessive simultaneous effects.",
+      "Use world.burst, world.sound, restrained world.shake and bounded anim.tween for local presentation when appropriate; reserve stronger effects for meaningful outcomes and avoid showing a success cue before the result is actually confirmed.",
+      "Keep world.hud.text and bar keyed so values update rather than duplicate. Clear expired labels, prioritize the new action and avoid covering the player or touch controls.",
+      "Provide an option to reduce decorative shake, flashes or animation; supported gameplay timing should remain unchanged, and shared outcomes should still come from host/thing state."
+    ],
+    "checks": ["One confirmed event produces one coordinated feedback package with no per-frame audio/particle duplicates.", "Blocked/failed action looks and sounds distinct from a successful action.", "Turn cosmetic feedback down and confirm controls, outcomes and timing are unchanged."],
+    "sources": [{"title":"Riot Games: Clarity in League and feedback hierarchy","url":"https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"},{"title":"Xbox Accessibility Guideline 117: Motion settings","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"}]
+  },
+  {
+    "id": "art-accessible-visual-audio",
+    "title": "Accessible art, captions and sensory readability",
+    "roles": ["accessibility designer", "ui artist", "audio designer", "art director"],
+    "tags": ["accessibility", "visual contrast", "captions", "reduced motion"],
+    "triggers": ["visual accessibility", "colorblind", "high contrast", "subtitles", "captions", "reduced motion", "motion sickness", "readable hud"],
+    "guidance": [
+      "For objective, threat and status, combine color with a label, icon shape, positional marker or distinct sound. Never rely only on red versus green for a critical task; aim for at least 4.5:1 standard informational text contrast when measurable.",
+      "Use documented world.hud text, bars, toasts or menus, semantic names and short captions. Put essential dialogue and directional warning text in a stable readable position with minimal overlap; do not inject DOM/CSS or claim unavailable screen reader APIs.",
+      "Offer discoverable local reduced-effects and audio volume controls using documented engine methods and game settings. On reduced intensity, preserve the cue itself while lowering shake, flicker and unnecessary motion.",
+      "Test with touch controls and muted audio, bright/dark backgrounds and grayscale color differentiation. Report specific tested accommodations, not an unsupported accessibility certification."
+    ],
+    "checks": ["Critical player states are distinguishable without color and with audio muted.", "Captioned lines identify speakers when needed and do not collide with touch controls or the required HUD in a narrow viewport.", "Reduced-motion option stops optional strong shake/flashes without changing gameplay or progression."],
+    "sources": [{"title":"Xbox Accessibility Guideline 102: Contrast","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/102"},{"title":"Xbox Accessibility Guideline 104: Subtitles and captions","url":"https://learn.microsoft.com/en-gb/gaming/accessibility/xbox-accessibility-guidelines/104"},{"title":"Xbox Accessibility Guideline 117: Motion settings","url":"https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117"}]
+  }
+]
