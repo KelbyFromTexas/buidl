@@ -1,4 +1,6 @@
 // The JSON API and the built web app, on the app origin.
+import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
+import { checkSyntax } from './syntax.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
@@ -33,14 +35,14 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
   const tooLarge = new HttpError(413, 'Request body is too large');
-  if (Number(req.headers['content-length']) > MAX_BODY) throw tooLarge;
+  if (Number(req.headers['content-length']) > max) throw tooLarge;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw tooLarge;
+    if (size > max) throw tooLarge;
     chunks.push(chunk as Buffer);
   }
   if (!size) return {};
@@ -193,6 +195,35 @@ export function createApi(o: ApiOptions) {
       }
       const gid = arg ?? '';
       if (is('GET', 'games/:')) return sendJson(res, 200, await visible(gid, viewer(req)));
+      if (is('GET', 'games/:/code')) {
+        const { game } = await owned(req, gid);
+        return sendJson(res, 200, { version: game.draft, code: await store.readCode(game.id, game.draft) });
+      }
+      if (is('PUT', 'games/:/code')) {
+        const { game } = await owned(req, gid);
+        const { code, base } = await readBody(req, store.MAX_CODE_BYTES * 2 + 1024); // JSON escapes make it longer
+        if (typeof code !== 'string' || !Number.isSafeInteger(base)) throw new HttpError(400, 'code and base are required');
+        if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        if (Buffer.byteLength(code) > store.MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
+        checkSyntax(code);
+        return sendJson(res, 200, { version: await store.saveVersion(game.id, code, 'Edited by hand', undefined, base as number) });
+      }
+      if (is('PUT', 'games/:/settings')) {
+        const { game } = await owned(req, gid);
+        const { tweaks } = await readBody(req);
+        if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        const code = await store.readCode(game.id, game.draft);
+        const next = cleanTweaks({ ...readTweaks(code), ...cleanTweaks(tweaks) });
+        const version = await store.saveVersion(game.id, writeTweaks(code, next), 'Settings changed', undefined, game.draft);
+        return sendJson(res, 200, { version, tweaks: next });
+      }
+      if (is('DELETE', 'games/:')) {
+        const { game } = await owned(req, gid);
+        if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        await store.deleteGame(game.id);
+        return sendJson(res, 200, {});
+      }
+      if (is('POST', 'games/:/restore')) return sendJson(res, 200, await store.restoreGame(gid, signedIn(req).id));
       if (is('PATCH', 'games/:')) {
         const { game } = await owned(req, gid);
         await store.setDetails(game.id, await readBody(req));

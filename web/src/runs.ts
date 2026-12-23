@@ -23,6 +23,8 @@ function update(gameId: string, patch: (r: Run) => Partial<Run>) {
   const run = runs.get()[gameId] ?? idle;
   runs.set({ [gameId]: { ...run, ...patch(run) } });
 }
+/** Settings changed by hand take the same live path as the genie's. */
+export const applyLive = (gameId: string, version: number, tweaks: Record<string, unknown>) => update(gameId, () => ({ live: { version, tweaks } }));
 const add = (gameId: string, kind: ChatItem['kind'], text: string, ok?: boolean) =>
   update(gameId, (r) => ({ items: [...r.items, { key: ++key, kind, text, ok }].slice(-100) }));
 

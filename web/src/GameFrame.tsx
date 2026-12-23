@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
 import { keeper } from './keeper.ts';
-import { parseFrameMessage, type Place } from './protocol.ts';
+import { parseFrameMessage, type Inspection, type Place } from './protocol.ts';
 
 // where you stood in each draft, so an edit does not send you back to the start
 const places = new Map<string, Place>();
@@ -25,6 +25,8 @@ type Props = {
   onPlayers?: (count: number) => void;
   /** What the genie in the world is saying and doing. */
   genie?: { text: string; mood: 'idle' | 'work' | 'happy' | 'sad' };
+  /** Set while the inspector is open; the game reports only then. */
+  onInspect?: (data: Inspection) => void;
   /** The player pressed Enter in the game. */
   onSummon?: () => void;
 };
@@ -133,8 +135,11 @@ export function GameFrame(props: Props) {
         void init();
         if (latest.current.paused) post({ type: 'pause', paused: true });
         if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
+        if (latest.current.onInspect) post({ type: 'inspect', on: true });
       } else if (message.type === 'where') {
         if (version === 'draft') places.set(gameId, message.at);
+      } else if (message.type === 'inspect') {
+        latest.current.onInspect?.(message.data);
       } else if (message.type === 'save') {
         kept.save(message.data);
       } else if (message.type === 'award') {
@@ -174,6 +179,11 @@ export function GameFrame(props: Props) {
   useEffect(() => {
     if (props.tweaks) post({ type: 'tweaks', tweaks: props.tweaks });
   }, [props.tweaks]);
+
+  const inspecting = !!props.onInspect;
+  useEffect(() => {
+    post({ type: 'inspect', on: inspecting });
+  }, [inspecting]);
 
   useEffect(() => {
     post({ type: 'pause', paused: !!props.paused });

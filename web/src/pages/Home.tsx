@@ -11,6 +11,9 @@ function art(id: string) {
   return { background: `radial-gradient(circle at 30% 80%, hsl(${h} 70% 48%), transparent 60%), radial-gradient(circle at 80% 20%, hsl(${(h + 90) % 360} 60% 38%), #17122a 70%)` };
 }
 
+/** The game deleted a moment ago, so the home page can offer it back. */
+export const justDeleted: { current: { id: string; title: string } | null } = { current: null };
+
 const count = (n = 0, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function Games({ games, mine }: { games: Game[]; mine?: boolean }) {
@@ -40,6 +43,7 @@ export function Home() {
   const [published, setPublished] = useState<Game[] | null>(null);
   const [mine, setMine] = useState<Game[]>([]);
   const [title, setTitle] = useState('');
+  const [deleted, setDeleted] = useState(justDeleted.current);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('new');
   const [busy, setBusy] = useState(false);
@@ -85,6 +89,16 @@ export function Home() {
         <p>Tell the genie what your 3D game should become. Send friends the link and play it together.</p>
       </section>
       {error && <Notice bad>{error}</Notice>}
+      {deleted && (
+        <Notice>
+          Deleted {deleted.title}.{' '}
+          <button onClick={() => api.restore(deleted.id).then((g) => {
+            justDeleted.current = null;
+            setDeleted(null);
+            setMine((m) => [g, ...m]);
+          }, fail)}>Undo</button>
+        </Notice>
+      )}
       <section>
         <h2>Start a new game</h2>
         <input className="title-input" value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} placeholder="Name it (optional)" onKeyDown={(e) => { if (e.key === 'Enter' && !busy && templates[0]) void create(templates[0]); }} />

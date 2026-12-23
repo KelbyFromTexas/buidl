@@ -1,6 +1,6 @@
 // Games and their versions, as plain files:
 //   <data>/games/<id>/game.json, versions.json, v/<n>.js
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
 import { findSecret } from './secrets.ts';
@@ -169,9 +169,10 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
   return readFile(codeFile(id, n), 'utf8');
 }
 
-export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }): Promise<number> {
+export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number): Promise<number> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
+    if (base !== undefined && base !== game.draft) throw new HttpError(409, 'The game changed while you were editing');
     if (typeof code !== 'string' || Buffer.byteLength(code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
     const versions = await readVersions(id);
     const n = versions.reduce((m, v) => Math.max(m, v.n), 0) + 1;
@@ -308,6 +309,28 @@ export function countPlay(id: string): Promise<void> {
     game.plays = (game.plays ?? 0) + 1;
     await saveGame(game);
   });
+}
+
+const trashDir = (id: string) => path.join(dataDir(), 'trash', id);
+/** Moved aside, not erased, so it can be brought back. */
+export function deleteGame(id: string): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    await mustGet(id);
+    await mkdir(path.dirname(trashDir(id)), { recursive: true });
+    await rename(gameDir(id), trashDir(id));
+    (await gameIndex()).delete(id);
+  });
+}
+export function restoreGame(id: string, ownerId: string): Promise<Game> {
+  return withLock(`game:${id}`, () => withLock('slugs', async () => {
+    const dir = gameDir(id); // checks the id before it is used in a path
+    const game = await readJson<Game | null>(path.join(trashDir(id), 'game.json'), null);
+    if (!game || game.ownerId !== ownerId) throw new HttpError(404, 'No such game');
+    await rename(trashDir(id), dir);
+    if (game.slug && await findSlug(game.slug)) delete game.slug; // taken meanwhile
+    await saveGame(game);
+    return game;
+  }));
 }
 
 export const coverFile = (id: string) => path.join(gameDir(id), 'cover.png');

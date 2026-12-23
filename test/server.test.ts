@@ -905,3 +905,50 @@ describe('publishing over the API', () => {
     assert.deepEqual([(await api(`${url}/cover`)).status, (await api('/api/play/linked-world')).status], [404, 404]);
   });
 });
+
+describe('studio', () => {
+  test('hand edits are checked, versioned and never overwrite newer work', async () => {
+    const owner = await guest('o');
+    const { token } = await guest('x');
+    const { id } = await newGame(owner.token);
+    const url = `/api/games/${id}`;
+    await api(`${url}/publish`, { token: owner.token, body: {} });
+    const put = (p: string, body: unknown, t = owner.token) => api(`${url}/${p}`, { method: 'PUT', token: t, body });
+    const good = "export default { title: 'é', setup() {}, update() {} };\n";
+    assert.equal((await api(`${url}/code`, { token })).status, 403);
+    assert.equal((await put('code', { code: good, base: 1 }, token)).status, 403);
+    assert.equal((await put('settings', { tweaks: { speed: 9 } }, token)).status, 403);
+    const broken = await put('code', { code: `${good}let a = 1 2`, base: 1 });
+    assert.equal(broken.status, 400);
+    assert.match(broken.json.error, /line 2/);
+    assert.match((await put('code', { code: 'export default { a: 1 as number };', base: 1 })).json.error, /TypeScript/);
+    assert.match((await put('code', { code: 'let a = 1;', base: 1 })).json.error, /export default/);
+    assert.equal((await put('code', { code: good, base: 1 })).json.version, 2);
+    assert.equal((await put('code', { code: good, base: 1 })).status, 409, 'someone saved in between');
+    assert.deepEqual((await api(`${url}/code`, { token: owner.token })).json, { version: 2, code: good });
+    const big = `${good}//${'x'.repeat(200_000)}`;
+    assert.equal((await put('code', { code: big, base: 2 })).status, 200, 'bigger than an ordinary request');
+
+    const set = (await put('settings', { tweaks: { speed: 9, evil: 'x', sky: 'nope' } })).json;
+    assert.deepEqual(set, { version: 4, tweaks: { speed: 9 } });
+    assert.deepEqual((await put('settings', { tweaks: { sky: 'night' } })).json.tweaks, { speed: 9, sky: 'night' });
+    assert.match(await store.readCode(id, 'draft'), /export const tweaks = \{"speed":9,"sky":"night"\};/);
+  });
+
+  test('a deleted game is gone for everyone and only its owner can bring it back', async () => {
+    const owner = await guest('o');
+    const { token } = await guest('x');
+    const { id } = await newGame(owner.token, 'Doomed');
+    const url = `/api/games/${id}`;
+    await api(`${url}/publish`, { token: owner.token, body: {} });
+    assert.equal((await api(url, { method: 'DELETE', token })).status, 403);
+    assert.equal((await api(url, { method: 'DELETE', token: owner.token })).status, 200);
+    assert.equal((await api(url)).status, 404);
+    assert.equal((await api('/api/games?mine=1', { token: owner.token })).json.length, 0);
+    assert.equal((await api(`${url}/restore`, { token, body: {} })).status, 404);
+    const back = await api(`${url}/restore`, { token: owner.token, body: {} });
+    assert.deepEqual([back.status, back.json.live, back.json.slug], [200, 1, 'doomed']);
+    assert.equal((await api(url)).status, 200);
+    assert.equal((await api('/api/games/..%2f..%2fx/restore', { token: owner.token, body: {} })).status, 404);
+  });
+});

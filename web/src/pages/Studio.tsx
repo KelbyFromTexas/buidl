@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, playPath, type Game, type Playtest, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
 import { forgetPlace, GameFrame, type FrameError } from '../GameFrame.tsx';
-import { errorWish } from '../protocol.ts';
+import { CodeEditor } from '../CodeEditor.tsx';
+import { Inspector, type Line } from '../Inspector.tsx';
+import { errorWish, type Inspection } from '../protocol.ts';
 import { idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
 import { Lamp, Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
+import { justDeleted } from './Home.tsx';
 
 const IDEAS = [
   'Turn the ground into floating islands with bouncy pads',
@@ -16,7 +19,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -36,6 +39,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [plan, setPlan] = usePlan(id);
   const [planning, setPlanning] = useState(false);
   const [report, setReport] = useState<Playtest | 'playing' | null>(null);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [lines, setLines] = useState<Line[]>([]);
+  const lineKey = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
 
@@ -83,6 +89,13 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     setFrameErrors((list) =>
       list.length >= 3 || list.some((x) => x.message === e.message) ? list : [...list, e],
     );
+  }, []);
+
+  const onInspect = useCallback((d: Inspection) => {
+    setInspection(d);
+    const fresh = d.lines.map((l) => ({ ...l, key: ++lineKey.current }));
+    if (d.dropped) fresh.unshift({ key: ++lineKey.current, level: 'warn', text: `(${d.dropped} lines skipped)` });
+    if (fresh.length) setLines((old) => [...old, ...fresh].slice(-200));
   }, []);
 
   const wish = (value: string, wishId?: string) => {
@@ -168,6 +181,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
         <span className="spacer" />
+        <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
+        <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
@@ -196,6 +211,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           paused={paused}
           onError={onError}
           onPlayers={setPlayers}
+          onInspect={drawer === 'inspect' ? onInspect : undefined}
           genie={genie}
           tweaks={run.live?.version === game.draft ? run.live.tweaks : undefined}
           onSummon={() => input.current?.focus()}
@@ -212,9 +228,19 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             </div>
           )}
         {drawer && (
-          <aside className="drawer">
-            {drawer === 'details' ? (
-              <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))} />
+          <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
+            {drawer === 'code' ? (
+              <CodeEditor gameId={id} draft={game.draft} locked={run.running} onSaved={() => void refresh()} />
+            ) : drawer === 'inspect' ? (
+              <Inspector gameId={id} draft={game.draft} locked={run.running} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={() => void refresh()} />
+            ) : drawer === 'details' ? (
+              <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))}
+                onCopy={() => change(async () => navigate(`/g/${(await api.remix(id)).id}`))}
+                onDelete={() => change(async () => {
+                  await api.remove(id);
+                  justDeleted.current = { id, title: game.title };
+                  navigate('/');
+                })} />
             ) : drawer === 'test' ? (
               <TestReport report={report} onFix={(errors) => { setText(errorWish(errors.map((message) => ({ message, stack: '' })))); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'history' ? (
@@ -314,7 +340,7 @@ function TestReport({ report, onFix }: { report: Playtest | 'playing' | null; on
   );
 }
 
-function Details({ game, busy, onSave, onUnpublish }: { game: Game; busy: boolean; onSave(d: Partial<Game>): void; onUnpublish(): void }) {
+function Details({ game, busy, onSave, onUnpublish, onCopy, onDelete }: { game: Game; busy: boolean; onSave(d: Partial<Game>): void; onUnpublish(): void; onCopy(): void; onDelete(): void }) {
   const [title, setTitle] = useState(game.title);
   const [blurb, setBlurb] = useState(game.blurb ?? '');
   const [slug, setSlug] = useState(game.slug ?? '');
@@ -328,6 +354,8 @@ function Details({ game, busy, onSave, onUnpublish }: { game: Game; busy: boolea
       <label className="check"><input type="checkbox" checked={unlisted} onChange={(e) => setUnlisted(e.target.checked)} /> Unlisted: only people with the link find it</label>
       <button className="primary" disabled={busy}>Save</button>
       {game.live !== null && <button type="button" disabled={busy} onClick={onUnpublish}>Take it offline</button>}
+      <button type="button" disabled={busy} onClick={onCopy}>Make a copy</button>
+      <button type="button" className="quiet bad" disabled={busy} onClick={onDelete}>Delete this game</button>
     </form>
   );
 }

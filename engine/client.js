@@ -6,6 +6,7 @@ import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
+import { createInspector } from './inspect.js';
 
 const MAX_DT = 0.05;
 
@@ -32,6 +33,8 @@ export async function boot({ appOrigin, gameUrl }) {
   };
   status.report = report;
   for (const early of status.early.splice(0)) report(early);
+
+  const inspector = createInspector(post);
 
   // ---- app messages ----
   let world = null;
@@ -67,6 +70,8 @@ export async function boot({ appOrigin, gameUrl }) {
       if (started) {
         try { applied = applyTweaks(world, m.tweaks, applied); } catch (e) { report(e); }
       }
+    } else if (m.type === 'inspect') {
+      inspector.set(m.on === true);
     } else if (m.type === 'pause') {
       paused = !!m.paused;
       if (paused) world?.input.releaseAll();
@@ -130,6 +135,8 @@ export async function boot({ appOrigin, gameUrl }) {
     document.exitPointerLock?.();
     post('summon');
   });
+
+  if (framed) setInterval(() => inspector.tick(world, renderer, status), 500);
 
   // ---- game ----
   let game;
@@ -222,12 +229,14 @@ export async function boot({ appOrigin, gameUrl }) {
     requestAnimationFrame(frame);
     const dt = Math.min(MAX_DT, Math.max(0, (t - last) / 1000));
     last = Math.max(last, t);
+    const began = performance.now();
     if (!paused) {
       advance(dt);
       try { genie.update(dt); } catch (e) { report(e); }
     }
     draw();
     ui.render();
+    inspector.frame(performance.now() - began);
     status.frames++;
     if (!status.ready) {
       status.ready = true;

@@ -4,7 +4,16 @@ export const MAX_NET_BYTES = 8 * 1024;
 
 export type Place = { x: number; y: number; z: number; yaw: number };
 
+export type Inspection = {
+  lines: { level: string; text: string }[];
+  dropped: number;
+  count: number;
+  things: { id: string; x: number; y: number; z: number; state: string }[];
+  stats: Record<'fps' | 'ms' | 'calls' | 'triangles' | 'objects' | 'geometries' | 'textures', number>;
+};
+
 export type FrameMessage =
+  | { type: 'inspect'; data: Inspection }
   | { type: 'ready' }
   | { type: 'summon' }
   | { type: 'where'; at: Place }
@@ -25,6 +34,27 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
     const at = data.at;
     if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
     return { type: 'where', at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw } as Place };
+  }
+  if (data.type === 'inspect') {
+    const { stats } = data;
+    if (!Array.isArray(data.lines) || !Array.isArray(data.things) || !isObject(stats)) return null;
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+    return {
+      type: 'inspect',
+      data: {
+        lines: data.lines.slice(0, 30).filter(isObject).map((l) => ({
+          level: ['info', 'warn', 'error'].includes(l.level as string) ? (l.level as string) : 'log', text: text(l.text, 500),
+        })),
+        dropped: num(data.dropped),
+        count: num(data.count),
+        things: data.things.slice(0, 100).filter(isObject).map((t) => ({ id: text(t.id, 60), x: num(t.x), y: num(t.y), z: num(t.z), state: text(t.state, 300) })),
+        stats: {
+          fps: num(stats.fps), ms: num(stats.ms), calls: num(stats.calls), triangles: num(stats.triangles),
+          objects: num(stats.objects), geometries: num(stats.geometries), textures: num(stats.textures),
+        },
+      },
+    };
   }
   if (data.type === 'save') {
     try {

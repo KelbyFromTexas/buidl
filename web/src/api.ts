@@ -94,6 +94,12 @@ export const api = {
   game: (id: string) => get<Game>(g(id)),
   create: (title: string, template: string) => post<Game>('/api/games', { title, template }),
   remix: (id: string) => post<Game>(`${g(id)}/remix`),
+  code: (id: string) => get<{ version: number; code: string }>(`${g(id)}/code`),
+  putCode: async (id: string, code: string, base: number) => (await send(`${g(id)}/code`, { code, base }, 'PUT')).json() as Promise<{ version: number }>,
+  settings: async (id: string, tweaks: Record<string, unknown>) =>
+    (await send(`${g(id)}/settings`, { tweaks }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,
+  remove: (id: string) => send(g(id), undefined, 'DELETE'),
+  restore: (id: string) => post<Game>(`${g(id)}/restore`),
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
