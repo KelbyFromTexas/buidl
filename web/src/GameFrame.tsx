@@ -1,12 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
 import { keeper } from './keeper.ts';
-import { parseFrameMessage, type Inspection, type Place } from './protocol.ts';
+import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
 
 // where you stood in each draft, so an edit does not send you back to the start
 const places = new Map<string, Place>();
 export const forgetPlace = (gameId: string) => places.delete(gameId);
 
+/** The visual editor's line into the game: `send` is there while a game is running. */
+export type EditLink = {
+  send?: (command: Record<string, unknown>) => void;
+  onScene(data: SceneInfo): void;
+  onLayout(layout: Record<string, unknown>): void;
+  onUndo(redo: boolean): void;
+};
 export type FrameError = { message: string; stack: string };
 type Props = {
   /** Settings to apply to the running game. */
@@ -25,6 +32,8 @@ type Props = {
   onPlayers?: (count: number) => void;
   /** What the genie in the world is saying and doing. */
   genie?: { text: string; mood: 'idle' | 'work' | 'happy' | 'sad' };
+  /** Set while the visual editor is open. Must stay the same object. */
+  edit?: EditLink;
   /** Set while the inspector is open; the game reports only then. */
   onInspect?: (data: Inspection) => void;
   /** The player pressed Enter in the game. */
@@ -135,9 +144,16 @@ export function GameFrame(props: Props) {
         void init();
         if (latest.current.paused) post({ type: 'pause', paused: true });
         if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
+        if (latest.current.edit) post({ type: 'edit', do: 'open' });
         if (latest.current.onInspect) post({ type: 'inspect', on: true });
       } else if (message.type === 'where') {
         if (version === 'draft') places.set(gameId, message.at);
+      } else if (message.type === 'scene') {
+        latest.current.edit?.onScene(message.data);
+      } else if (message.type === 'layout') {
+        latest.current.edit?.onLayout(message.layout);
+      } else if (message.type === 'undo') {
+        latest.current.edit?.onUndo(message.redo);
       } else if (message.type === 'inspect') {
         latest.current.onInspect?.(message.data);
       } else if (message.type === 'save') {
@@ -179,6 +195,17 @@ export function GameFrame(props: Props) {
   useEffect(() => {
     if (props.tweaks) post({ type: 'tweaks', tweaks: props.tweaks });
   }, [props.tweaks]);
+
+  useEffect(() => {
+    const link = props.edit;
+    if (!link) return;
+    link.send = (command) => post({ type: 'edit', ...command });
+    link.send({ do: 'open' });
+    return () => {
+      link.send?.({ do: 'close' });
+      link.send = undefined;
+    };
+  }, [props.edit]);
 
   const inspecting = !!props.onInspect;
   useEffect(() => {

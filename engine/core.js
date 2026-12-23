@@ -75,6 +75,7 @@ export function installCore(world, report) {
 
   // ---- prefabs ----
   world.prefab = (name, factory) => { prefabs.set(String(name), factory); };
+  world.prefabs = () => [...prefabs.keys()];
   world.spawn = (name, props = {}) => {
     const factory = prefabs.get(String(name));
     if (!factory) throw new Error(`No prefab "${name}"`);

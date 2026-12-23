@@ -62,6 +62,7 @@
     [data-pos=top-left], [data-pos=top-right] { top: 64px; }
     body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { top: auto; bottom: 196px; }
   }
+  .editing :is(#hud, #genie, #prompt, #touch, #crosshair, #markers) { display: none !important; }
   #errors { position: fixed; left: 8px; right: 8px; bottom: 8px; background: #5c0f1fee; border-radius: 8px; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; pointer-events: none; }
 </style>
 <script src="/engine/early.js"></script>

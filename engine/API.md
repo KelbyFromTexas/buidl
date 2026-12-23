@@ -362,6 +362,12 @@ on the host or only after a local input).
 - No `document`, `window`, `fetch`, images or fonts. WebRTC is removed, and parsing HTML or SVG from a string
   (`innerHTML`, `DOMParser`, `SVGLoader.parse`) is blocked: build shapes with `THREE.Shape` and geometry.
 
+## Arranged by hand
+The owner can move, add and delete things in a visual editor. That is kept in one `export const layout = {...};` line, applied
+after `setup`; never write it yourself. Round spots they mark are in `world.zones`: `world.zones.get('goal')?.inside` is true
+while the local player stands in it. `world.spawnPoint` is `{x, z, r}` or null. Prefabs registered in `setup` with
+`world.prefab(name, ({ at, rot, scale }) => ({ object }))` show up in the editor's list.
+
 ## Add-ons
 A block between \`//#addon name: Title\` and \`//#end name\` that exports \`addon_name\` with
 \`{ options, setup(world, options), update(world, dt, options) }\` runs beside the game. It must use only THREE and world.

@@ -8,6 +8,7 @@ import { meter, spentToday } from './metrics.ts';
 import { planSteps } from './plan.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
+import { describeLayout, readLayout, writeLayout } from '../engine/layout.js';
 import { readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
 import { testGame, warmBrowser } from './test-game.ts';
@@ -45,6 +46,14 @@ export function genieMode(): 'api' | 'claude-cli' | 'off' {
 
 /** Turns a wish into a tested game.js. Throws an Error with a player-readable message on failure. */
 export async function grantWish(o: WishInput): Promise<WishResult> {
+  // What was arranged by hand is not the genie's to rewrite, and can be long: it reads a summary, and the line is put back.
+  const layout = readLayout(o.code);
+  if (!Object.keys(layout).length) return grant(o);
+  const result = await grant({ ...o, code: writeLayout(o.code, {}), memory: [...(o.memory ?? []), describeLayout(layout)] });
+  return { ...result, code: writeLayout(result.code, layout) };
+}
+
+async function grant(o: WishInput): Promise<WishResult> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
   const deadline = AbortSignal.timeout(WISH_TIMEOUT_MS);

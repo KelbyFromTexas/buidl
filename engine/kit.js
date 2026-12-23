@@ -311,6 +311,7 @@ export function createKit(world) {
     return boxes;
   }
 
+  const settlers = new WeakMap(); // object -> fits its footprint and collision to where it now stands
   /** Puts a finished object into the world: position, ground, footprint, collision. */
   function place(obj, o, spec = {}) {
     const rand = spec.rand ?? Math.random;
@@ -328,13 +329,21 @@ export function createKit(world) {
     world.add(obj);
 
     const print = { x: at[0], z: at[1], r: radius, kind: spec.kind };
-    const boxes = o.solid === false || !spec.solids ? [] : solid(obj, spec.solids);
+    let boxes = o.solid === false || !spec.solids ? [] : solid(obj, spec.solids);
+    let cut = obj.rotation.y;
     const enter = () => {
+      Object.assign(print, { x: obj.position.x, z: obj.position.z, r: (radius / scale) * obj.scale.x });
+      if (boxes.length && spec.kind !== 'fence' && cut !== obj.rotation.y) { // boxes are cut to fit how it is turned
+        for (const b of boxes) { world.removeSolid(b); obj.remove(b); }
+        boxes = solid(obj, spec.solids);
+        cut = obj.rotation.y;
+      }
       if (spec.footprint !== false) footprints.add(print);
       obj.updateWorldMatrix(true, true);
       for (const b of boxes) world.addSolid(b);
     };
     enter();
+    settlers.set(obj, enter);
     obj.addEventListener('added', enter);
     obj.addEventListener('removed', () => {
       footprints.delete(print);
@@ -430,6 +439,7 @@ export function createKit(world) {
     const land = new THREE.Mesh(geo, toon(0xffffff, { vertexColors: true }));
     land.receiveShadow = true;
     land.name = 'terrain';
+    land.userData.scenery = true;
     terrain = { mesh: land, size, span, n, cell, heights, height, paint: colors };
     shape();
     scene.add(land);
@@ -474,6 +484,31 @@ export function createKit(world) {
     for (const p of pathList) drape(p);
     reseatPlants();
     return y;
+  }
+
+  /** Shapes the land by strokes of [x, z, radius, rise]; a rise of 0 flattens. False when there is no land. */
+  function sculpt(strokes) {
+    if (!terrain) return false;
+    const { n, cell, span, heights } = terrain;
+    for (const [x, z, r, d] of strokes) {
+      const y = groundY(x, z);
+      const range = (v) => [Math.max(0, Math.floor((v - r + span / 2) / cell)), Math.min(n, Math.ceil((v + r + span / 2) / cell))];
+      const [i0, i1] = range(x), [j0, j1] = range(z);
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const w = 1 - smooth(d ? 0 : r * 0.7, r, Math.hypot(-span / 2 + i * cell - x, -span / 2 + j * cell - z));
+          const k = j * (n + 1) + i;
+          heights[k] += d ? d * w : (y - heights[k]) * w;
+        }
+      }
+    }
+    relay();
+    return true;
+  }
+  function relay() {
+    shape();
+    for (const p of pathList) drape(p);
+    reseatPlants();
   }
 
   /** A far ring of trees on the outer hills, instanced so it costs two draw calls. */
@@ -550,6 +585,7 @@ export function createKit(world) {
     const entry = { mesh: ribbon, lift };
     pathList.push(entry);
     drape(entry);
+    ribbon.userData.scenery = true;
     scene.add(ribbon);
     for (const f of prints) {
       footprints.add(f);
@@ -647,6 +683,7 @@ export function createKit(world) {
       sun.target.updateMatrixWorld();
     };
     skyParts = [hemi, sun, sun.target, heaven];
+    for (const part of skyParts) part.userData.scenery = true;
     scene.add(...skyParts);
     return heaven;
   }
@@ -807,6 +844,7 @@ export function createKit(world) {
     g.addEventListener('removed', () => {
       for (const e of [...plants]) if (e.mesh.parent === g) plants.delete(e);
     });
+    g.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
     world.add(g);
     return g;
   }
@@ -840,6 +878,7 @@ export function createKit(world) {
       compile(shader);
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);');
     };
+    m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
     world.add(m);
     return m;
   }
@@ -1487,6 +1526,7 @@ export function createKit(world) {
     };
     fly();
     wings.onBeforeRender = fly;
+    wings.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
     world.add(wings);
     return wings;
   }
@@ -1625,6 +1665,15 @@ export function createKit(world) {
     scatter,
     herd,
     waterAt,
+    sculpt,
+    saveLand: () => terrain?.heights.slice() ?? null,
+    restoreLand(heights) {
+      if (terrain?.heights.length !== heights.length) return;
+      terrain.heights.set(heights);
+      relay();
+    },
+    /** Call after moving, turning or resizing something the kit placed. */
+    settle: (obj) => settlers.get(obj)?.(),
     /** True when nothing the kit placed is within `radius` of the spot. */
     isFree: (x, z, radius = 1) => free(x, z, radius),
   };

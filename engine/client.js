@@ -7,6 +7,7 @@ import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
 import { createInspector } from './inspect.js';
+import { createStage } from './layout.js';
 
 const MAX_DT = 0.05;
 
@@ -47,6 +48,16 @@ export async function boot({ appOrigin, gameUrl }) {
   const backlog = [];
   let genie = null;
   let applied = {}; // live settings in force
+  let stage = null;
+  let editor = null;
+  let editing = false; // the studio wants the visual editor open
+  const openEditor = async () => {
+    try {
+      editor ??= (await import('./editor.js')).createEditor({ world, stage, post });
+      if (editing) editor.open();
+      else editor.close();
+    } catch (e) { report(e); }
+  };
   let words = null; // what the app last asked him to say
 
   window.addEventListener('message', (ev) => {
@@ -69,6 +80,13 @@ export async function boot({ appOrigin, gameUrl }) {
       // live: nothing restarts, so positions, scores and the room stay as they are
       if (started) {
         try { applied = applyTweaks(world, m.tweaks, applied); } catch (e) { report(e); }
+      }
+    } else if (m.type === 'edit') {
+      if (m.do === 'open' || m.do === 'close') {
+        editing = m.do === 'open';
+        if (started && (editing || editor)) void openEditor();
+      } else {
+        try { editor?.run(m); } catch (e) { report(e); }
       }
     } else if (m.type === 'inspect') {
       inspector.set(m.on === true);
@@ -152,6 +170,11 @@ export async function boot({ appOrigin, gameUrl }) {
     }
     await game.setup?.(world);
     applied = applyTweaks(world, mod.tweaks);
+    stage = createStage(world);
+    stage.load(mod.layout);
+    stage.finish();
+    world.onFrame(stage.step);
+    if (world.spawnPoint) stage.toSpawn(online ? 1.5 : 0);
     // after an edit reloads the game, carry on from where you stood
     const at = player?.at;
     if (at && [at.x, at.y, at.z, at.yaw].every(Number.isFinite)) {
@@ -172,6 +195,7 @@ export async function boot({ appOrigin, gameUrl }) {
   genie = createGenie(world, document.getElementById('genie'));
   if (words) genie.say(...words);
   started = true;
+  if (editing) void openEditor();
   if (online) {
     hello();
     for (const msg of backlog.splice(0)) world.receive(msg);
@@ -218,6 +242,7 @@ export async function boot({ appOrigin, gameUrl }) {
       // count every pass of the game, and not the genie drawn after it
       renderer.info.autoReset = false;
       renderer.info.reset();
+      if (editor?.on) return editor.render(renderer);
       if (composer) composer.render();
       else renderer.render(world.scene, world.camera);
       status.calls = renderer.info.render.calls;
@@ -230,7 +255,7 @@ export async function boot({ appOrigin, gameUrl }) {
     const dt = Math.min(MAX_DT, Math.max(0, (t - last) / 1000));
     last = Math.max(last, t);
     const began = performance.now();
-    if (!paused) {
+    if (!paused && !editor?.on) {
       advance(dt);
       try { genie.update(dt); } catch (e) { report(e); }
     }
@@ -247,7 +272,7 @@ export async function boot({ appOrigin, gameUrl }) {
 
   // Browsers stop animation frames in hidden tabs; a hidden host must keep the room running.
   setInterval(() => {
-    if (!document.hidden || paused) return;
+    if (!document.hidden || paused || editor?.on) return;
     const now = performance.now();
     let behind = Math.min(1, (now - last) / 1000);
     last = now;

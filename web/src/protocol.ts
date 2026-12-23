@@ -12,7 +12,24 @@ export type Inspection = {
   stats: Record<'fps' | 'ms' | 'calls' | 'triangles' | 'objects' | 'geometries' | 'textures', number>;
 };
 
+export type SceneInfo = {
+  items: { key: string; label: string; group: string }[];
+  selected: Selected | null;
+  tool: string;
+  snap: boolean;
+  land: boolean;
+  lost: number;
+  prefabs: string[];
+};
+export type Selected = {
+  key: string; x: number; z: number; r: number; s: number; h: number; radius: number; color: number;
+  what: string; name: string; text: string; does: string;
+};
+
 export type FrameMessage =
+  | { type: 'scene'; data: SceneInfo }
+  | { type: 'layout'; layout: Record<string, unknown> }
+  | { type: 'undo'; redo: boolean }
   | { type: 'inspect'; data: Inspection }
   | { type: 'ready' }
   | { type: 'summon' }
@@ -21,6 +38,8 @@ export type FrameMessage =
   | { type: 'award'; id: string; title: string }
   | { type: 'net'; wire: string; t: string }
   | { type: 'error'; message: string; stack: string };
+
+import { cleanLayout } from '../../engine/layout.js';
 
 const encoder = new TextEncoder();
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -34,6 +53,25 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
     const at = data.at;
     if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
     return { type: 'where', at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw } as Place };
+  }
+  if (data.type === 'layout') return { type: 'layout', layout: cleanLayout(data.layout) };
+  if (data.type === 'undo') return { type: 'undo', redo: data.redo === true };
+  if (data.type === 'scene') {
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const text = (v: unknown, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
+    const s = data.selected;
+    return {
+      type: 'scene',
+      data: {
+        items: (Array.isArray(data.items) ? data.items : []).slice(0, 450).filter(isObject).map((i) => ({ key: text(i.key), label: text(i.label), group: text(i.group) })),
+        selected: isObject(s) ? {
+          key: text(s.key), x: num(s.x), z: num(s.z), r: num(s.r), s: num(s.s) || 1, h: num(s.h), radius: num(s.radius), color: num(s.color),
+          what: text(s.what), name: text(s.name), text: text(s.text, 100), does: text(s.does),
+        } : null,
+        tool: text(data.tool), snap: data.snap === true, land: data.land === true, lost: num(data.lost),
+        prefabs: (Array.isArray(data.prefabs) ? data.prefabs : []).slice(0, 40).map((v) => text(v, 40)).filter(Boolean),
+      },
+    };
   }
   if (data.type === 'inspect') {
     const { stats } = data;

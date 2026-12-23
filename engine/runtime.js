@@ -318,6 +318,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     skyMesh: null,
     things: new Map(), // id -> { id, object, state }
     solids, // mesh -> Box3, read only
+    zones: new Map(), // name -> { x, z, radius, inside }, from the visual editor
+    spawnPoint: null, // { x, z, r }, from the visual editor
     prompt: null, // { label, code } while something is in reach
     markers: [], // [{ id, kind, label, x, y }] friends and balls that are far off screen
     holding: null, // id of the thing you carry
@@ -390,9 +392,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (!thing) return;
       world.things.delete(thing.id);
       net.pending.delete(thing.id);
-      for (const [key] of uses) if (key === thing.id || key === thing.object) uses.delete(key);
+      const used = [...uses].filter(([key]) => key === thing.id || key === thing.object);
+      for (const [key] of used) uses.delete(key);
       if (thing.object) world.remove(thing.object);
       if (world.holding === thing.id) world.holding = null;
+      return () => { // the editor's undo
+        world.things.set(thing.id, thing);
+        for (const [key, use] of used) uses.set(key, use);
+        if (thing.object) world.add(thing.object);
+      };
     },
     act(id, action, data) {
       id = String(id);
@@ -1227,7 +1235,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
     me.onGround = grounded;
     if (me.pos.y < -40) { // fell off the world
-      me.pos.set(0, Math.max(0, world.groundAt(0, 0)) + 2, 0);
+      const { x, z } = world.spawnPoint ?? { x: 0, z: 0 };
+      me.pos.set(x, Math.max(world.spawnPoint ? -30 : 0, world.groundAt(x, z)) + 2, z);
       me.vel.set(0, 0, 0);
     }
   }
