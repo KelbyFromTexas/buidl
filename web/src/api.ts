@@ -26,7 +26,7 @@ export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`)
 export type Hosting = NonNullable<Game['hosting']>;
 export type Multiplayer = {
   manifest: Hosting & Record<string, unknown>;
-  rooms: { seat: number; players: number }[];
+  rooms: { seat: number; players: number; reserved?: number }[];
   online: number;
   owner: null | { watching: number; privateRooms: number; privatePlayers: number; messages: number; bytes: number; peak: number; since: number };
 };
@@ -70,6 +70,7 @@ export type Metrics = {
 export type Playtest = {
   ok: boolean; errors: string[]; screenshot?: string;
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
+  gameplay?: { contract: boolean; samples: number; checks: {name: string; status: 'passed'|'failed'|'unverified'; detail: string}[] };
 };
 
 export type Network = { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean };
@@ -127,7 +128,7 @@ export class ApiError extends Error {
   }
 }
 
-async function send(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<Response> {
+async function send(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', keepalive = false): Promise<Response> {
   const headers: Record<string, string> = {};
   const session = auth.get().session;
   const token = await getToken();
@@ -135,7 +136,7 @@ async function send(path: string, body?: unknown, method = body === undefined ? 
   if (token) headers.authorization = `Bearer ${token}`;
   const file = body instanceof Blob;
   if (body !== undefined) headers['content-type'] = file ? 'application/octet-stream' : 'application/json';
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : file ? body : JSON.stringify(body) });
+  const res = await fetch(path, { method, headers, ...(keepalive ? { keepalive: true } : {}), body: body === undefined ? undefined : file ? body : JSON.stringify(body) });
   if (res.ok) return res;
   const problem = await res.json().catch(() => null);
   const message = typeof problem?.error === 'string' ? problem.error : `Request failed (${res.status})`;
@@ -158,7 +159,7 @@ export const api = {
   setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
   friend: (id: string, remove = false) => post<Me>('/api/me/friends', { id, remove }),
   save: (id: string) => get<{ data: unknown }>(`${g(id)}/save`),
-  putSave: (id: string, data: unknown) => send(`${g(id)}/save`, { data }, 'PUT'),
+  putSave: (id: string, data: unknown, keepalive = false) => send(`${g(id)}/save`, { data }, 'PUT', keepalive),
   award: (game: string, id: string, title: string) => post(`${g(game)}/achievements`, { id, title }),
   templates: () => get<Template[]>('/api/templates'),
   games: (mine = false) => get<Game[]>(`/api/games${mine ? '?mine=1' : ''}`),

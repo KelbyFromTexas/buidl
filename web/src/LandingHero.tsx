@@ -27,7 +27,7 @@ export function LandingHero() {
               <Link className="button primary landing-hero-primary" href="/create">Start building <span aria-hidden="true">↗</span></Link>
               <a className="button landing-hero-secondary" href="#worlds">Explore worlds <span aria-hidden="true">↓</span></a>
             </div>
-            <p className="landing-hero-note">Create manually or with Genie assistance.</p>
+            <p className="landing-hero-note"><Link className="landing-hero-starter" href="/create?mode=template">Start from a playable template ↗</Link><span aria-hidden="true"> · </span>No AI request required.</p>
           </div>
           <figure className="landing-hero-visual">
             <div className="landing-hero-image-wrap">

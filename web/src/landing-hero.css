@@ -165,3 +165,5 @@
 @media (prefers-reduced-motion: reduce) {
   .landing-hero *, .landing-hero *::before, .landing-hero *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.landing-hero-note .landing-hero-starter{color:var(--brand-primary);text-decoration:underline;text-underline-offset:3px;font-weight:600}
+.landing-hero-note .landing-hero-starter:hover{color:var(--text-primary)}

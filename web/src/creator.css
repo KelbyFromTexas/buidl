@@ -56,3 +56,5 @@
   .onboarding-steps { grid-template-columns:1fr; max-height:34dvh; overflow:auto; }
 }
 @media(prefers-reduced-motion:reduce) { .creator-launchpad .orb, .creator-launchpad .art img { transform:none!important; transition:none!important; animation:none!important; } }
+.onboarding-next{color:var(--text-secondary,var(--muted));font-size:.75rem;margin-left:10px}
+@media(max-width:540px){.onboarding-next{display:none}}

@@ -277,3 +277,13 @@
   .sitewide-play button, .sitewide-play .button, .play-opening button, .play-opening .button { transition: none; }
   .sitewide-play button:active:not(:disabled), .sitewide-play .button:active { transform: none; }
 }
+.play-release-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 16px; background: var(--background-elevated); border-bottom: 1px solid var(--border-subtle);
+  font-size: .85rem; color: var(--text-secondary);
+}
+.play-release-notice strong { color: var(--text-primary); }
+.play-release-notice button { flex: 0 0 auto; }
+@media (max-width: 600px) {
+  .play-release-notice { flex-wrap: wrap; padding: 8px; }
+}

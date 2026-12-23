@@ -10,3 +10,9 @@
 .quality-diff pre{margin:0;padding:8px;white-space:pre-wrap;overflow:auto;max-height:14rem;border:1px solid var(--line,#303747);border-radius:4px;font-size:12px}
 .quality-meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:0}
 .quality-meta dd{margin:0;overflow-wrap:anywhere}
+.quality-gameplay{display:grid;gap:8px;border-top:1px solid var(--line,#303747);padding-top:10px}
+.quality-gameplay h5,.quality-gameplay p{margin:0}
+.quality-checks{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.quality-checks li{display:grid;gap:4px;padding:8px;border:1px solid var(--line,#303747);border-radius:6px}
+.quality-checks li>div{display:flex;gap:6px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+.quality-pass{color:var(--accent,#59e2cf)}

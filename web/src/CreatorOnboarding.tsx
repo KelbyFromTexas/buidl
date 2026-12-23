@@ -17,11 +17,11 @@ export function CreatorOnboarding({ gameId, previewReady, draft, initialDraft = 
   const completed = Number(state.played)+Number(state.edited)+Number(state.tested);
   const expanded = state.started && !state.dismissed && completed<3;
   return <section className="creator-onboarding" aria-label="Studio quick start">
-    <div className="onboarding-heading"><span><b>{completed===3?'Quick start complete':'Studio quick start'}</b> <small>{completed}/3 complete</small></span>{expanded?<button className="quiet" onClick={()=>setState(s=>({...s,dismissed:true}))}>Hide guide</button>: completed<3?<button className="quiet" onClick={()=>setState(s=>({...s,started:true,dismissed:false}))}>{state.started?'Reopen guide':'Show guide'}</button>:<button className="quiet" onClick={()=>setState({started:true,dismissed:false,edited:false,played:previewReady,tested:false,initialDraft:draft})}>Restart guide</button>}</div>
+    <div className="onboarding-heading"><span><b>{completed===3?'Quick start complete':'Studio quick start'}</b> <small>{completed}/3 complete</small><span className="onboarding-next">{completed===3?'':!state.played?'Next: open preview':!state.edited?'Next: make one change':'Next: test your draft'}</span></span>{expanded?<button className="quiet" onClick={()=>setState(s=>({...s,dismissed:true}))}>Hide guide</button>: completed<3?<button className="quiet" onClick={()=>setState(s=>({...s,started:true,dismissed:false}))}>{state.started?'Reopen guide':'Show guide'}</button>:<button className="quiet" onClick={()=>setState({started:true,dismissed:false,edited:false,played:previewReady,tested:false,initialDraft:draft})}>Restart guide</button>}</div>
     {expanded && <ol className="onboarding-steps">
-      <li><strong>{state.played?'✓ ':''}1. Open the playable preview</strong><small>{previewReady?'Preview is ready. Try moving in the world.':'Wait until Studio loads the current revision.'}</small></li>
-      <li><strong>{state.edited?'✓ ':''}2. Save one change</strong><small>Move an object or build a change, then save.</small><button disabled={!previewReady||locked} onClick={onEdit}>Open world editor</button></li>
-      <li><strong>{state.tested?'✓ ':''}3. Run a playtest</strong><small>Review test results before sharing. Nothing is published automatically.</small><button disabled={!previewReady||locked} onClick={onTest}>Run bot playtest</button></li>
+      <li><strong>{state.played?'✓ ':''}1. Open the playable preview</strong><small>{previewReady?'Preview is ready. Click inside and try the controls.':'Wait until Studio loads the current revision.'}</small></li>
+      <li><strong>{state.edited?'✓ ':''}2. Save one change</strong><small>Try moving an object in the editor. Save the draft to keep your change.</small><button disabled={!previewReady||locked} onClick={onEdit}>Open world editor</button></li>
+      <li><strong>{state.tested?'✓ ':''}3. Run a playtest</strong><small>Open the playtest lab and run a check. Review its results; nothing is published automatically.</small><button disabled={!previewReady||locked} onClick={onTest}>Open playtest lab</button></li>
     </ol>}
   </section>;
 }

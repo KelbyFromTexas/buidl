@@ -43,7 +43,7 @@ export function keeper(gameId: string, playerId: string) {
     }
   };
 
-  const flush = () => {
+  const flush = (keepalive = false) => {
     clearTimeout(timer);
     timer = undefined;
     if (!waiting || !latest || !signedIn()) return;
@@ -51,7 +51,7 @@ export function keeper(gameId: string, playerId: string) {
     const snapshot = latest;
     const write = (writes.get(writeKey) ?? Promise.resolve()).then(async () => {
       if (!signedIn()) return;
-      try { await api.putSave(gameId, snapshot.data); }
+      try { await api.putSave(gameId, snapshot.data, keepalive); }
       catch { if (latest === snapshot) waiting = true; }
     });
     writes.set(writeKey, write);
