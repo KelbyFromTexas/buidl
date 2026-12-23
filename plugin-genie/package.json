@@ -1,6 +1,7 @@
 {
   "name": "plugin-genie",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "description": "Lets an elizaOS agent make games on Genie: start one, change it by wishing, test it and publish it.",
   "type": "module",
