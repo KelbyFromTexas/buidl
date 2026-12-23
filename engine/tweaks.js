@@ -1,5 +1,6 @@
 // Live settings the genie can change without writing code. Shared by the server (to validate) and the game
 // frame (to apply). They travel with the game as one line: `export const tweaks = {...};`
+import { MetadataError, readMetadata, writeMetadata } from './metadata.js';
 
 export const SKIES = {
   day: {},
@@ -21,12 +22,12 @@ export const SCHEMA = {
 /** Things that can be added by name, with no code. */
 export const ADD = { sheep: 'animal', cow: 'animal', chicken: 'animal', pig: 'animal', duck: 'animal', tree: 'plant', bush: 'plant', rock: 'plant', house: 'building' };
 const MOST = { animal: 20, plant: 30, building: 4 };
-const MAX_ADDS = 12;
+export const MAX_ADDS = 12;
 
 function cleanAdds(raw) {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((a) => (a && Object.hasOwn(ADD, a.what) && Number.isFinite(a.n) && a.n >= 1
-    ? [{ what: a.what, n: Math.min(MOST[ADD[a.what]], Math.floor(a.n)) }] : [])).slice(-MAX_ADDS);
+    ? [{ what: a.what, n: Math.min(MOST[ADD[a.what]], Math.floor(a.n)) }] : [])).slice(0, MAX_ADDS);
 }
 
 /** Only known settings with sane values get through, whoever wrote them. */
@@ -70,16 +71,10 @@ export function applyTweaks(world, raw, before = {}) {
   return t;
 }
 
-const LINE = /^export const tweaks = (\{.*\});[ \t]*\r?$/m;
-
 export function readTweaks(code) {
-  try {
-    return cleanTweaks(JSON.parse(LINE.exec(code)?.[1] ?? '{}'));
-  } catch {
-    return {};
-  }
+  return cleanTweaks(readMetadata(code, 'tweaks'));
 }
 export function writeTweaks(code, tweaks) {
-  const line = `export const tweaks = ${JSON.stringify(cleanTweaks(tweaks))};`;
-  return LINE.test(code) ? code.replace(LINE, () => line) : `${code.replace(/\s*$/, '')}\n\n${line}\n`;
+  if (Array.isArray(tweaks?.add) && tweaks.add.length > MAX_ADDS) throw new MetadataError(`At most ${MAX_ADDS} groups can be added.`);
+  return writeMetadata(code, 'tweaks', cleanTweaks(tweaks));
 }

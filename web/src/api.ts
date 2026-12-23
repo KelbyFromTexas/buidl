@@ -1,4 +1,4 @@
-import { getToken, signOut, type Config, type User } from './auth.ts';
+import { auth, getToken, signOut, type Config, type User } from './auth.ts';
 import { sseParser, type GenieEvent } from './protocol.ts';
 
 export type Game = {
@@ -106,7 +106,9 @@ export class ApiError extends Error {
 
 async function send(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<Response> {
   const headers: Record<string, string> = {};
+  const session = auth.get().session;
   const token = await getToken();
+  if (auth.get().session !== session) throw new ApiError(401, 'Your session changed.');
   if (token) headers.authorization = `Bearer ${token}`;
   const file = body instanceof Blob;
   if (body !== undefined) headers['content-type'] = file ? 'application/octet-stream' : 'application/json';
@@ -114,7 +116,7 @@ async function send(path: string, body?: unknown, method = body === undefined ? 
   if (res.ok) return res;
   const problem = await res.json().catch(() => null);
   const message = typeof problem?.error === 'string' ? problem.error : `Request failed (${res.status})`;
-  if (res.status === 401 && token) {
+  if (res.status === 401 && token && session === auth.get().session) {
     await signOut();
     throw new ApiError(401, 'Your session expired. Sign in again.');
   }

@@ -19,6 +19,9 @@ export type WishInput = {
   history: { wish: string; summary: string }[];
   /** Lasting facts noted on earlier wishes. */
   memory?: string[];
+  /** Structured owner settings and an editor summary. Neither is a short model-authored memory. */
+  tokenSettings?: string;
+  layoutDescription?: string;
   /** Files in the owner's library that a game may use. */
   assets?: { id: string; name: string; kind: string; clips?: string[] }[];
   /** Who is wishing: their add-on library is theirs alone. */
@@ -35,3 +38,5 @@ export type Tester = typeof testGame;
 
 /** An error whose message is safe and useful to show to the player. */
 export class GenieError extends Error {}
+
+export class BudgetError extends GenieError {}

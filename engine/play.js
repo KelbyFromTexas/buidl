@@ -306,7 +306,19 @@ export function createPlay(world) {
       standings: () => Object.entries(r.racers).sort(([, a], [, b]) =>
         (a.time ?? Infinity) - (b.time ?? Infinity) || b.lap - a.lap || b.next - a.next).map(([id]) => id),
     };
-    return saver(r, ['racers']);
+    // A new host can have a completely different game clock. Carry the time of the
+    // snapshot so unfinished racers keep their elapsed time across the handoff.
+    const { save, load } = saver(r, ['racers']);
+    r.save = () => ({ ...save(), at: now() });
+    r.load = (data) => {
+      load(data);
+      if (Number.isFinite(data?.at) && data.racers) {
+        const offset = now() - data.at;
+        for (const s of Object.values(r.racers)) if (s.time === null) s.start += offset;
+      }
+      return r;
+    };
+    return r;
   }
 
   // ---- cards ----

@@ -56,7 +56,7 @@ const NAV = [['/', 'Discover'], ['/create', 'Create'], ['/games', 'My Games'], [
 
 export function App() {
   const path = usePath();
-  const { user, asking, privyWanted, restoring } = auth.use();
+  const { user, session, asking, privyWanted, restoring } = auth.use();
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
   const [palette, setPalette] = useState(false);
@@ -109,23 +109,24 @@ export function App() {
           {error ? <Notice bad>BUIDL is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Loading BUIDL…</p>}
         </main>
       ) : path === '/' ? (
-        <Home />
+        <Home key={session} />
       ) : path === '/create' ? (
-        <Create config={config} />
+        <Create key={session} config={config} />
       ) : path === '/games' ? (
-        <Games />
+        <Games key={session} />
       ) : path === '/dev' ? (
         <Dev />
       ) : path === '/packs' ? (
-        <Packs gameOrigin={config.gameOrigin} />
+        <Packs key={session} gameOrigin={config.gameOrigin} />
       ) : path === '/tools' ? (
-        <Tools />
+        // Discard the one-time key, including any late response, as soon as its owner leaves.
+        <Tools key={session} />
       ) : path === '/me' ? (
-        <Profile />
+        <Profile key={session} />
       ) : named ? (
         <PlayNamed key={named[1]} config={config} slug={named[1]!} />
       ) : game?.[1] === 'g' ? (
-        <Studio key={game[2]} config={config} id={game[2]} />
+        <Studio key={`${session}:${game[2]}`} config={config} id={game[2]} />
       ) : game ? (
         <Play key={game[2]} config={config} id={game[2]} />
       ) : (

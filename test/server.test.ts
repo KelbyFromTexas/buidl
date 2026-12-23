@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { closeGameData } from '../server/game-data.ts';
 import { request } from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -239,19 +240,19 @@ describe('games and ownership', () => {
     const other = await guest('x');
     const { id } = await newGame(owner.token);
     await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
-    await store.saveVersion(id, 'unpublished draft', 'edit');
+    await store.saveVersion(id, 'export default {}; // unpublished draft', 'edit');
     const theirs = (await api(`/api/games/${id}/remix`, { token: other.token, body: {} })).json;
     assert.deepEqual([theirs.ownerId, theirs.remixOf, theirs.live], [other.user.id, id, null]);
     assert.doesNotMatch(await store.readCode(theirs.id, 'draft'), /unpublished/);
     const mine = (await api(`/api/games/${id}/remix`, { token: owner.token, body: {} })).json;
-    assert.equal(await store.readCode(mine.id, 'draft'), 'unpublished draft');
+    assert.equal(await store.readCode(mine.id, 'draft'), 'export default {}; // unpublished draft');
   });
 
   test('versions, undo and publish', async () => {
     const owner = await guest('o');
     const { id } = await newGame(owner.token);
     const token = owner.token;
-    const n = await Promise.all([1, 2, 3].map((i) => store.saveVersion(id, `v${i}`, `note ${i}`)));
+    const n = await Promise.all([1, 2, 3].map((i) => store.saveVersion(id, `export default {v:${i}}`, `note ${i}`)));
     assert.deepEqual(n.sort(), [2, 3, 4]);
     assert.equal((await api(`/api/games/${id}/versions`, { token })).json.length, 4);
     assert.equal((await api(`/api/games/${id}/undo`, { token, body: { version: 2 } })).json.draft, 2);
@@ -313,7 +314,7 @@ describe('game origin', () => {
       }
     }
     await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
-    await store.saveVersion(id, 'secret next version', 'edit');
+    await store.saveVersion(id, 'export default {}; // secret next version', 'edit');
     assert.equal((await api(`/api/games/${id}/key`, { token: stranger.token })).status, 403);
     assert.equal((await api(`/game/${id}/live/game.js`, { base })).status, 200);
     assert.equal((await api(`/game/${id}/1/game.js`, { base })).status, 200);
@@ -446,7 +447,8 @@ describe('wishes', () => {
     assert.equal(events(granted.text).at(-1).version, 2);
     const list = (await api(`/api/games/${id}/wishes`, { token: fan.token })).json;
     assert.deepEqual([list[0].grantedVersion, list[0].voted], [2, true]);
-    assert.ok((await readdir(path.join(tmp, 'data', 'wishes'))).includes(`${id}.json`));
+    closeGameData();
+    assert.deepEqual((await api(`/api/games/${id}/wishes`, { token: fan.token })).json, list, 'votes and grant survive reopening');
   });
 });
 

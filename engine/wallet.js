@@ -36,7 +36,7 @@ export function createWallet(ask, changed = () => {}) {
       Object.assign(wallet, { address: address ?? null, network: network ?? null, sol: Number(sol ?? 0), tokens: Array.isArray(tokens) ? tokens : [], session: session ?? null, shop: shop ?? null });
       changed(wallet);
     }
-    return { ok: r?.ok === true, ...(r?.error ? { error: String(r.error) } : {}), ...(r?.signature ? { signature: r.signature } : {}) };
+    return { ok: r?.ok === true, ...(r?.error ? { error: String(r.error) } : {}), ...(r?.warning ? { warning: String(r.warning) } : {}), ...(r?.signature ? { signature: r.signature } : {}) };
   }
   return wallet;
 }

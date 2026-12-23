@@ -2,7 +2,8 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { price } from './cost.ts';
-import { GenieError, SPENT } from './types.ts';
+import { dailySpend, legacySpend, reserve } from './budget.ts';
+import { BudgetError, SPENT } from './types.ts';
 import type { Purse } from './types.ts';
 
 export type Usage = { input: number; output: number; cacheRead: number };
@@ -21,16 +22,7 @@ export const rollback = () => note({ at: Date.now(), route: 'undo', ok: true, to
 
 /** Dollars spent since midnight UTC. */
 export async function spentToday(from = file()): Promise<number> {
-  const since = Date.parse(new Date().toISOString().slice(0, 10));
-  const text = await readFile(from, 'utf8').catch(() => '');
-  return text.split('\n').reduce((sum, l) => {
-    try {
-      const r = JSON.parse(l) as Metric;
-      return r.at >= since ? sum + (r.cost ?? 0) : sum;
-    } catch {
-      return sum;
-    }
-  }, 0);
+  return from === file() ? dailySpend(from) : legacySpend(from);
 }
 
 /** P50 / P95 / P99 and the rest, per route. */
@@ -65,18 +57,26 @@ export async function summary(from = file()) {
   };
 }
 
-export function meter(purse?: Purse) {
+export function meter(purse?: Purse, onFirstModel?: () => void) {
   const t0 = performance.now();
   const m: Metric = { at: Date.now(), route: 'deep', ok: false, total: 0, classify: 0, context: 0, model: 0, test: 0, usage: { input: 0, output: 0, cacheRead: 0 } };
   return {
     m,
-    async time<T>(key: 'classify' | 'context' | 'model' | 'test', work: () => Promise<T>): Promise<T> {
-      if ((key === 'model' || key === 'classify') && purse?.empty()) throw new GenieError(SPENT);
+    async time<T>(key: 'classify' | 'context' | 'model' | 'test', work: () => Promise<T>, estimate = Infinity): Promise<T> {
+      const paid = key === 'model' || key === 'classify';
+      if (paid && purse?.empty()) throw new BudgetError(SPENT);
+      const settle = paid ? await reserve(file(), estimate) : undefined;
+      const before = m.cost ?? 0;
       const from = performance.now();
       try {
+        if (key === 'model' && onFirstModel) {
+          onFirstModel();
+          onFirstModel = undefined;
+        }
         return await work();
       } finally {
         m[key] += Math.round(performance.now() - from);
+        settle?.((m.cost ?? 0) - before);
       }
     },
     use(u: Partial<Usage>, model = ''): void {

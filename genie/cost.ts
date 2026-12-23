@@ -8,7 +8,7 @@ const PRICES: [RegExp, number, number, number][] = [
   [/haiku/, 0.1, 0.5, 0.01],
   [/sonnet/, 2, 10, 0.1],
   [/opus/, 4, 20, 0.2],
-  [/./, 8, 40, 0.4], // unknown: assume dear, so the cap errs on the safe side
+  [/.*/, 8, 40, 0.4], // unknown: assume dear, so the cap errs on the safe side
 ];
 
 export function price(model: string, u: Usage): number {
@@ -17,7 +17,12 @@ export function price(model: string, u: Usage): number {
 }
 
 export const FALLBACK_MODEL = () => process.env.GENIE_FALLBACK_MODEL || 'claude-sonnet-5-6';
-export const dailyBudget = () => Number(process.env.GENIE_DAILY_BUDGET_USD) || Infinity;
+export function dailyBudget(): number {
+  const raw = process.env.GENIE_DAILY_BUDGET_USD?.trim();
+  if (!raw) return Infinity;
+  const limit = Number(raw);
+  return Number.isFinite(limit) && limit >= 0 ? limit : 0;
+}
 
 /** The model or the road to it failed, as opposed to the model saying no. */
 export function isDown(err: unknown): boolean {

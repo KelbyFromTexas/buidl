@@ -9,7 +9,7 @@ import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
-import { idle, runs, runWish } from '../runs.ts';
+import { consumeLive, idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
@@ -51,30 +51,61 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [link] = useState<EditLink>(() => ({ onScene() {}, onLayout() {}, onUndo() {} }));
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
+  const request = useRef(0);
 
   const restart = () => {
     setFrameErrors([]);
     setReload((r) => r + 1);
   };
   const refresh = useCallback(async () => {
+    const seq = ++request.current;
     try {
       const g = await api.game(id);
+      if (seq !== request.current) return;
       setError('');
       setGame(g);
       document.title = `${g.title} · BUIDL Studio`;
-      if (g.ownerId === auth.get().user?.id) {
-        const { key } = await api.draftKey(id);
-        setDraftKey((old) => old || key); // changing it would reload the game
-        setVersions(await api.versions(id));
-      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === request.current) setError(e instanceof Error ? e.message : String(e));
     }
   }, [id]);
 
   useEffect(() => {
     if (!restoring) void refresh();
+    return () => { request.current++; };
   }, [refresh, restoring, user?.id]);
+
+  // A draft key is valid across edits. Renew just before expiry because changing it restarts the frame.
+  useEffect(() => {
+    if (!owner) return;
+    let gone = false;
+    let timer = 0;
+    const renew = async () => {
+      try {
+        const { key } = await api.draftKey(id);
+        if (gone) return;
+        setDraftKey(key);
+        const expiry = Number(key.split('.')[0]) * 1000;
+        const delay = Number.isFinite(expiry) ? Math.max(30_000, expiry - Date.now() - 60_000) : 3_600_000;
+        timer = window.setTimeout(renew, delay);
+      } catch (e) {
+        if (gone) return;
+        setError(e instanceof Error ? e.message : String(e));
+        timer = window.setTimeout(renew, 30_000);
+      }
+    };
+    void renew();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [id, owner]);
+  useEffect(() => {
+    if (!owner || drawer !== 'history') return;
+    let gone = false;
+    api.versions(id).then(
+      (list) => { if (!gone) setVersions(list); },
+      (e) => { if (!gone) setError(e.message); },
+    );
+    return () => { gone = true; };
+  }, [id, owner, drawer, game?.draft]);
 
   // Reload the game when a run changes the draft (only for runs that finish while this page is open).
   const seen = useRef(run.finished);
@@ -87,7 +118,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   useEffect(() => {
     if (!game) return;
     // a settings-only version is applied to the running game instead (the `tweaks` prop below)
-    if (draft.current !== undefined && draft.current !== game.draft && run.live?.version !== game.draft) restart();
+    if (run.live?.version === game.draft) consumeLive(id, run.live);
+    else if (draft.current !== undefined && draft.current !== game.draft) restart();
     draft.current = game.draft;
   }, [game]);
 
@@ -221,7 +253,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       )}
       <div className="stage">
         {draftKey && <GameFrame
-          key={reload}
+          key={`${reload}:${draftKey}`}
           gameOrigin={config.gameOrigin}
           gameId={id}
           version="draft"
