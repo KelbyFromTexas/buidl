@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Network } from './api.ts';
 import { answerDesk, desk, pick, proveWallet, short, type Signer } from './wallet.ts';
+import { Modal } from './modal.tsx';
 
 /** 37638468.7331 as 37,638,468.7331: every digit stays. */
 const spaced = (n = '') => n.replace(/^\d+/, (w) => w.replace(/\B(?=(\d{3})+$)/g, ','));
@@ -31,7 +32,7 @@ export function ProveWallet({ onDone }: { onDone?: () => void }) {
     setError('');
     proveWallet(s).then(onDone, (e) => setError(e instanceof Error ? e.message : 'The wallet said no')).finally(() => setBusy(false));
   };
-  return <>{error && <p className="bad">{error}</p>}<WalletButtons onPick={go} busy={busy} /></>;
+  return <>{error && <p className="bad" role="alert">{error}</p>}<WalletButtons onPick={go} busy={busy} /></>;
 }
 
 const REMEMBER = 'genie.network';
@@ -55,8 +56,8 @@ export function WalletDesk() {
     prove: 'Show that this wallet is yours?', claim: 'Show that this wallet is yours?', create: 'Make this token?', allow: 'Fill the reward pot?', launch: 'Launch this token?', fund: 'Pay for this game’s genie?', trade: ask.do === 'trade' && ask.side === 'sell' ? 'Sell these?' : 'Buy these?' }[ask.do as string];
   const busy = step === 'signing' || step === 'waiting';
   return (
-    <div className="veil" onKeyDown={(e) => e.key === 'Escape' && !busy && answerDesk(false)}>
-      <div className="dialog desk" role="dialog" aria-modal="true" aria-label="Wallet">
+    <Modal label="Wallet" onDismiss={busy ? undefined : () => answerDesk(false)}>
+      <div className="dialog desk">
         {step === 'choose' ? (
           <>
             <h2>{own ? 'Which wallet?' : 'Connect a wallet?'}</h2>
@@ -69,7 +70,7 @@ export function WalletDesk() {
             </label>
             {open.error && <p className="bad" role="alert">{open.error}</p>}
             {chosen && <WalletButtons busy={!ready} onPick={(s) => void pick(s, chosen)} />}
-            <button className="quiet" autoFocus onClick={() => answerDesk(false)}>Not now</button>
+            <button className="quiet" data-initial-focus onClick={() => answerDesk(false)}>Not now</button>
           </>
         ) : (
           <>
@@ -100,10 +101,10 @@ export function WalletDesk() {
             {step === 'waiting' && <p role="status">Sent. Waiting for the network…</p>}
             {step === 'signing' && <p role="status">Approve it in your wallet…</p>}
             {!busy && <button className="primary" disabled={!ready} onClick={() => answerDesk(true)}>Approve</button>}
-            {!busy && <button className="quiet" autoFocus onClick={() => answerDesk(false)}>No</button>}
+            {!busy && <button className="quiet" data-initial-focus onClick={() => answerDesk(false)}>No</button>}
           </>
         )}
       </div>
-    </div>
+    </Modal>
   );
 }

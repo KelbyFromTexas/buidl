@@ -10,16 +10,18 @@ const subscribe = (l: () => void) => {
   };
 };
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname);
+export const useSearch = () => useSyncExternalStore(subscribe, () => location.search);
 
-export function navigate(to: string, replace = false) {
+export function navigate(to: string, replace = false, scroll = true) {
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
-  window.scrollTo(0, 0);
+  if (scroll) window.scrollTo(0, 0);
   for (const l of listeners) l();
 }
 
-export function Link({ href, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+export function Link({ href, onClick: click, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   const onClick = (e: MouseEvent) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    click?.(e as MouseEvent<HTMLAnchorElement>);
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (props.target && props.target !== '_self') || props.download || !href.startsWith('/') || href.startsWith('//')) return;
     e.preventDefault();
     navigate(href);
   };

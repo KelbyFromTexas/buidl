@@ -5,6 +5,7 @@ import { auth } from './auth.ts';
 import { Link } from './router.tsx';
 import { MAX_SAY, type Here, type Together } from './team.ts';
 import { ShareLink } from './ui.tsx';
+import './studio-quality.css';
 
 const DOING = { play: 'playing', world: 'editing the world', code: 'in the code' };
 
@@ -23,7 +24,7 @@ export function HereNow({ here, onOpen }: { here: Here[]; onOpen(): void }) {
   );
 }
 
-export function Builders({ gameId, team, t, onChanged }: { gameId: string; team: Team; t: Together; onChanged(): Promise<void> }) {
+export function Builders({ gameId, team, t, onChanged, revision, players }: { gameId: string; team: Team; t: Together; onChanged(): Promise<void>; revision?:number; players?:number }) {
   const [link, setLink] = useState('');
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -51,7 +52,9 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
   };
   return (
     <section className="team-panel">
-      <h3>Builders</h3>
+      <h3>Team & test sessions</h3>
+      <dl className="quality-meta"><dt>Draft revision</dt><dd>{revision===undefined?'Unavailable':'v'+revision}</dd><dt>Live presence</dt><dd>{t.on?'Connected':t.room?'Disconnected / unknown':'Unavailable'}</dd><dt>Draft frame players</dt><dd>{players&&players>0?players:'Not measured / none confirmed'}</dd></dl>
+      <p className="muted">Builder invitations grant editing rights. Play-only draft invitations are not available; share the published player link for play without edit access.</p>
       {error && <p className="bad" role="alert">{error}</p>}
       {team.people.length > 1 ? (
         <ul>
@@ -60,7 +63,7 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
             const me = p.id === team.me;
             return (
               <li key={p.id}>
-                <span>{p.name}{me && ' (you)'}<small>{p.id === 'owner' ? 'Owner' : 'Builder'}{now ? `, ${DOING[now.at]}` : ''}{w?.limit && w.on && w.used?.[p.id] !== undefined ? `, $${w.used[p.id]} of $${w.limit} used today` : ''}</small></span>
+                <span>{p.name}{me && ' (you)'}<small>{p.id === 'owner' ? 'Owner' : 'Builder'}{t.on && now ? `, ${DOING[now.at]}` : t.on ? ', presence not confirmed' : ', presence unavailable'}{w?.limit && w.on && w.used?.[p.id] !== undefined ? `, $${w.used[p.id]} of $${w.limit} used today` : ''}</small></span>
                 {p.id !== 'owner' && (owner || me) && (
                   <button className="quiet bad" disabled={busy}
                     onClick={() => confirm(me ? 'Stop building this game? You need a new invite to come back.' : `Remove ${p.name}? They lose access right away.`) && void act(() => api.removeBuilder(gameId, p.id))}>
@@ -83,7 +86,7 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
           </form>
           {w?.limit && !w.on && <p className="bad">Builders cannot wish yet: turn on "This game pays for its genie" under Budget.</p>}
           {link && team.inviteEnds && <ShareLink path={link} />}
-          {team.inviteEnds && <small>Anyone with the link can join until {new Date(team.inviteEnds).toLocaleDateString()}.</small>}
+          {team.inviteEnds && <small>Anyone with this link can become a builder until {new Date(team.inviteEnds).toLocaleString()}.</small>}
           <div className="row wrap">
             <button className={team.inviteEnds ? '' : 'primary'} disabled={busy} onClick={() => act(async () => setLink(`/join/${gameId}#${(await api.inviteBuilders(gameId)).invite}`))}>
               {team.inviteEnds ? 'Replace the link' : 'Make an invite link'}

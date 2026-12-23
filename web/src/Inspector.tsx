@@ -2,46 +2,68 @@ import { useEffect, useRef, useState } from 'react';
 import { readTweaks, SCHEMA, SKIES } from '../../engine/tweaks.js';
 import { api } from './api.ts';
 import type { Inspection } from './protocol.ts';
+import type { HandoffState } from './GameFrame.tsx';
+import { writeDiagnostic } from './quality-report.ts';
+import './studio-quality.css';
 import { applyLive } from './runs.ts';
 
-export type Line = { key: number; level: string; text: string };
+export type Line = { key: number; level: string; text: string; at?: number };
 const NAMES = { speed: 'Walking speed', jump: 'Jump', gravity: 'Gravity', distance: 'Camera distance' } as const;
 const WEATHER = ['clear', 'rain', 'snow', 'fog', 'storm'];
 
 /** What the running game reports about itself. All of it comes from game code, so it is only ever shown as text. */
-export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved }: {
+export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved, playing, handoff }: {
   gameId: string; draft: number; locked: boolean; data: Inspection | null; lines: Line[]; onClear(): void; onSaved(): void;
+  playing?:number; handoff?:HandoffState|null;
 }) {
+  const [tab, setTab] = useState<'performance'|'console'|'things'|'settings'>('settings');
   const [filter, setFilter] = useState('');
+  const [level,setLevel]=useState('all'),[selection,setSelection]=useState(''),[copied,setCopied]=useState('');
+  const [events,setEvents]=useState<{at:number;status:string;revision:number;requested:number}[]>([]);
+  const eventKey=useRef('');
   const s = data?.stats;
   const things = data?.things.filter((t) => t.id.toLowerCase().includes(filter.toLowerCase())) ?? [];
+  const selected=data?.things.find(t=>t.id===selection);
+  const logs=lines.filter(l=>(level==='all'||l.level===level)&&l.text.toLowerCase().includes(filter.toLowerCase()));
+  useEffect(()=>{eventKey.current='';setEvents([]);},[gameId]);
+  useEffect(()=>{
+    if(!handoff)return;
+    const key=JSON.stringify([handoff.status,handoff.revision,handoff.requested,handoff.error]);
+    if(key===eventKey.current)return;
+    eventKey.current=key;setEvents(old=>[...old,{at:Date.now(),status:handoff.status,revision:handoff.revision,requested:handoff.requested}].slice(-40));
+  },[handoff,gameId]);
+  async function copyReport(){
+    // Copy bounded structural evidence, not raw game log messages, IDs, state, credentials or URLs.
+    const evidence={draft,playing:playing??null,candidate:handoff?.requested??null,handoff:handoff?.status??'unavailable',
+      stats:s??null,consoleCounts:Object.fromEntries(['error','warn','log','info','debug'].map(k=>[k,lines.filter(l=>l.level===k).length])),events};
+    try{await navigator.clipboard.writeText(JSON.stringify(evidence,null,2));setCopied('Redacted structural report copied.');}
+    catch{setCopied('Could not copy report in this browser.');}
+  }
   return (
-    <div className="inspect">
-      <h3>Speed</h3>
-      {s ? (
-        <p>
-          <b className={s.fps < 40 ? 'bad' : ''}>{s.fps} fps</b> · {s.ms} ms a frame · {s.calls} draw calls · {s.triangles.toLocaleString()} triangles
-          <br /><small>{s.objects} objects · {s.geometries} shapes · {s.textures} textures in memory</small>
-        </p>
-      ) : <p className="muted">Waiting for the game…</p>}
-      <h3>Settings</h3>
-      <Settings gameId={gameId} draft={draft} locked={locked} onSaved={onSaved} />
-      <h3>Console {lines.length > 0 && <button className="quiet" onClick={onClear}>Clear</button>}</h3>
-      {lines.length === 0 && <p className="muted">Nothing logged.</p>}
-      <ol className="console">
-        {lines.map((l) => <li key={l.key} className={l.level}>{l.text}</li>)}
-      </ol>
-      <h3>Things ({data?.count ?? 0})</h3>
-      {!!data?.count && <input type="search" value={filter} placeholder="Filter" aria-label="Filter things" onChange={(e) => setFilter(e.target.value)} />}
-      {data && data.count > data.things.length && <small>Showing the first {data.things.length}.</small>}
-      <ul className="things">
-        {things.map((t) => (
-          <li key={t.id}>
-            <b>{t.id}</b> <small>{t.x.toFixed(1)}, {t.y.toFixed(1)}, {t.z.toFixed(1)}</small>
-            <code>{t.state}</code>
-          </li>
-        ))}
-      </ul>
+    <div className="inspect quality-panel">
+      <header><h3>Diagnostics</h3><span>Draft v{draft}</span></header>
+      <dl className="quality-meta"><dt>On screen</dt><dd>{playing===undefined?'Unavailable':'v'+playing}</dd><dt>Candidate</dt><dd>{handoff?'v'+handoff.requested:'Unavailable'}</dd><dt>Handoff</dt><dd>{handoff?.status??'Unavailable'}</dd></dl>
+      {handoff?.status==='failed'&&<p className="bad" role="alert">{writeDiagnostic(handoff.error??'Candidate failed')} · previous playable revision v{handoff.revision}</p>}
+      <div className="row wrap" aria-label="Diagnostics views">{(['performance','console','things','settings'] as const).map(t=><button key={t} onClick={()=>{setTab(t);setFilter('');}} aria-pressed={tab===t}>{t==='performance'?'Performance':t==='console'?'Console':t==='things'?'Things':'Settings'}</button>)}</div>
+      {tab==='performance'&&<><h3>Measured frame stats</h3>{s?<article className="quality-card">
+        <p><b className={s.fps<40?'bad':''}>{s.fps} fps</b> · {s.ms} ms/frame</p>
+        <p>{s.calls} draw calls · {s.triangles.toLocaleString()} triangles</p>
+        <small>{s.objects} objects · {s.geometries} shapes · {s.textures} textures</small>
+        <small>{s.fps<40?'Below 40 FPS guideline.':'At or above 40 FPS guideline.'} {s.calls>500||s.triangles>500000?'Heavy scene for phones.':'Within basic draw-call/triangle guideline.'}</small>
+      </article>:<p className="muted">Frame measurements unavailable.</p>}
+      <p className="muted">Client/server latency unavailable; no transport timing is inferred from rendering.</p>
+      <h4>Handoff timeline</h4>{events.length===0&&<p className="muted">No observed handoff events.</p>}<ol className="lines">{events.map((e,i)=><li key={i}><small>{new Date(e.at).toLocaleTimeString()}</small><span>{e.status} · v{e.revision} → v{e.requested}</span></li>)}</ol></>}
+      {tab==='console'&&<><h3>Console <small>client frame</small>{lines.length>0&&<button className="quiet" onClick={onClear}>Clear</button>}</h3>
+        <label>Filter log<input type="search" value={filter} onChange={e=>setFilter(e.target.value)} /></label><label>Severity<select value={level} onChange={e=>setLevel(e.target.value)}>{['all','error','warn','log','info','debug'].map(l=><option key={l}>{l}</option>)}</select></label>
+        {!logs.length&&<p className="muted">No matching messages.</p>}
+        <ol className="console">{logs.slice(-200).map(l=><li key={l.key} className={l.level}>{l.at&&<small>{new Date(l.at).toLocaleTimeString()} · </small>}{writeDiagnostic(l.text)}</li>)}</ol>
+      </>}
+      {tab==='settings'&&<Settings gameId={gameId} draft={draft} locked={locked} onSaved={onSaved}/>}
+      {tab==='things'&&<><h3>Things ({data?.count??0})</h3><label>Filter things<input type="search" value={filter} onChange={e=>setFilter(e.target.value)} /></label>
+      {data&&data.count>data.things.length&&<small>Showing first {data.things.length}.</small>}
+      <ul className="things">{things.map(t=><li key={t.id}><button className="quiet" aria-pressed={selection===t.id} onClick={()=>setSelection(t.id)}>{writeDiagnostic(t.id)}</button><small>{t.x.toFixed(1)}, {t.y.toFixed(1)}, {t.z.toFixed(1)}</small></li>)}</ul>
+      {selected&&<article className="quality-card"><b>{writeDiagnostic(selected.id)}</b><code>{writeDiagnostic(selected.state)}</code></article>}</>}
+      <button onClick={()=>void copyReport()}>Copy redacted report</button>{copied&&<p role="status">{copied}</p>}
     </div>
   );
 }

@@ -162,10 +162,11 @@ export async function boot({ appOrigin, gameUrl }) {
   const test = new URLSearchParams(location.search).get('test') === '1';
   const framed = window.parent !== window && !test;
 
-  let handoff;
+  let handoff, editorOnly = false;
+  const editorMessage = new Set(['ready', 'prepared', 'error', 'scene', 'layout', 'undo']);
   const post = (type, extra) => {
     if (!framed) return;
-    if (handoff && !handoff.allows(type)) return;
+    if (editorOnly ? !editorMessage.has(type) : handoff && !handoff.allows(type)) return;
     window.parent.postMessage({ genie: 1, type, ...extra }, appOrigin === 'null' ? '*' : appOrigin);
   };
 
@@ -203,8 +204,8 @@ export async function boot({ appOrigin, gameUrl }) {
   let editing = false; // the studio wants the visual editor open
   const openEditor = async () => {
     try {
-      editor ??= (await import('./editor.js')).createEditor({ world, stage, post });
-      if (editing && handoff.active) editor.open();
+      editor ??= (await import('./editor.js')).createEditor({ world, stage, post, isolated: editorOnly });
+      if (editing && (editorOnly || handoff.active)) editor.open();
       else editor.close();
     } catch (e) { report(e); }
   };
@@ -266,10 +267,13 @@ export async function boot({ appOrigin, gameUrl }) {
     if (m.type === 'init' && m.player) {
       const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24), avatar: m.player.avatar, save: m.save, at: m.at };
       if (!player) {
-        handoff.begin(m.staged === true);
+        editorOnly = m.editorOnly === true;
+        if (editorOnly) editing = true;
+        handoff.begin(editorOnly || m.staged === true);
         onInit((player = p));
       } else if (started && handoff.active) hello(); // the app reconnected its socket
     } else if (m.type === 'net' && m.msg) {
+      if (editorOnly) return;
       if (started) handoff.receive(m.msg);
       // Before setup, the live frame still needs the initial welcome.
       else if (backlog.length < MAX_HANDOFF_BACKLOG) backlog.push(m.msg);
@@ -296,24 +300,30 @@ export async function boot({ appOrigin, gameUrl }) {
     } else if (m.type === 'edit') {
       if (m.do === 'open' || m.do === 'close') {
         editing = m.do === 'open';
-        if (started && handoff.active && (editing || editor)) void openEditor();
+        if (started && (editorOnly || handoff.active) && (editing || editor)) void openEditor();
       } else {
-        if (handoff.active) try { editor?.run(m); } catch (e) { report(e); }
+        if (editorOnly || handoff.active) try { editor?.run(m); } catch (e) { report(e); }
       }
     } else if (m.type === 'wallet') {
       asks.get(m.id)?.(m.answer);
       asks.delete(m.id);
     } else if (m.type === 'inspect') {
       inspector.set(m.on === true);
+    } else if (m.type === 'release-input') {
+      releaseInput();
     } else if (m.type === 'pause') {
       handoff.pause(m.paused);
     } else if (m.type === 'handoff-capture') {
+      if (editorOnly) return;
       handoff.capture(m.id);
     } else if (m.type === 'handoff-resume') {
+      if (editorOnly) return;
       if (handoff.resume(m.id, m.paused) && (editing || editor)) void openEditor();
     } else if (m.type === 'handoff-restore') {
+      if (editorOnly) return;
       handoff.restore(m.id, m.state);
     } else if (m.type === 'handoff-activate') {
+      if (editorOnly) return;
       if (handoff.activate(m.id, m.paused) && editing) void openEditor();
     }
   });
@@ -324,7 +334,7 @@ export async function boot({ appOrigin, gameUrl }) {
     // The parent owns retries. Starting without its reply would lose both the save and the room.
     await inited;
   }
-  const online = framed && !!player;
+  const online = framed && !!player && !editorOnly;
 
   // ---- renderer ----
   const canvas = document.getElementById('view');
@@ -348,6 +358,7 @@ export async function boot({ appOrigin, gameUrl }) {
     renderer,
     player: player ?? { id: 'test', name: test ? 'Tester' : 'Player' },
     transport: online ? (msg) => post('net', { msg }) : undefined,
+    ...(editorOnly ? { isHost: false } : {}),
     now: () => performance.now() / 1000,
     onError: report,
     onSave: (data) => post('save', { data }),
@@ -375,6 +386,12 @@ export async function boot({ appOrigin, gameUrl }) {
   resize();
 
   ui = createUi(world, () => handoff.active);
+  // Tab can remain a gameplay input; Shift+Tab always returns keyboard focus
+  // to the owning app, including in games with no wish line.
+  window.addEventListener('keydown', e => {
+    if (!handoff.active || e.code !== 'Tab' || !e.shiftKey) return;
+    e.preventDefault(); e.stopImmediatePropagation(); releaseInput(); post('summon');
+  }, true);
   // Enter calls the genie: the app moves typing to its wish line, outside the game.
   window.addEventListener('keydown', (e) => {
     if (!handoff.active || e.code !== 'Enter' || e.repeat) return;
@@ -399,7 +416,7 @@ export async function boot({ appOrigin, gameUrl }) {
     applied = applyTweaks(world, mod.tweaks);
     stage = createStage(world);
     stage.load(mod.layout);
-    stage.finish();
+    if (!editorOnly) stage.finish();
     world.onFrame(stage.step);
     if (world.spawnPoint) stage.toSpawn(online ? 1.5 : 0);
     // after an edit reloads the game, carry on from where you stood
@@ -430,7 +447,7 @@ export async function boot({ appOrigin, gameUrl }) {
   genie = createGenie(world, document.getElementById('genie'));
   if (words) genie.say(...words);
   started = true;
-  if (editing && handoff.active) void openEditor();
+  if (editing && (editorOnly || handoff.active)) void openEditor();
   if (online) {
     if (handoff.active) hello();
     for (const msg of backlog.splice(0)) handoff.receive(msg);

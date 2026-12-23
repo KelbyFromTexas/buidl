@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
+import { api } from './api.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
@@ -29,6 +30,8 @@ export type GameFrameProps = {
   gameOrigin: string;
   gameId: string;
   version: 'draft' | 'live';
+  /** Exact public release chosen by the player page; never jump versions on reconnect. */
+  publicRevision?: number;
   /** The owner's key for an unpublished version. */
   draftKey?: string;
   /** Immutable code version for a draft; the multiplayer room still uses v=draft. */
@@ -71,12 +74,14 @@ function LegacyGameFrame(props: GameFrameProps) {
   const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'save-error'>('loading');
   const [online, setOnline] = useState(true);
   const [full, setFull] = useState(false);
+  const [releaseMoved,setReleaseMoved] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [badge, setBadge] = useState('');
   const stop = useRef<(phase: 'left' | 'frozen') => void>(() => {});
   const latest = useRef(props);
   latest.current = props;
-  const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
+  const pin = version === 'live' && Number.isSafeInteger(props.publicRevision) && props.publicRevision! > 0 ? props.publicRevision : undefined;
+  const query = `g=${encodeURIComponent(gameId)}&v=${pin ?? version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
   const src = `${gameOrigin}/frame?${query}`;
   const extra = `${props.room ? `&room=${encodeURIComponent(props.room)}` : ''}${props.watch ? '&watch=1' : ''}${props.seat ? `&seat=${props.seat}` : ''}`;
 
@@ -103,6 +108,7 @@ function LegacyGameFrame(props: GameFrameProps) {
     setPhase('loading');
     setOnline(true);
     setFull(false);
+    setReleaseMoved(false);
 
     const kept = keeper(gameId, latest.current.player.id);
     let badgeTimer = 0;
@@ -155,9 +161,21 @@ function LegacyGameFrame(props: GameFrameProps) {
       socket.onclose = (e) => {
         if (closed) return;
         setOnline(false);
+        latest.current.onPlayers?.(0);
         if (e.code === 4000) return setFull(true);
         retries++;
-        retry = window.setTimeout(connect, Math.min(1000 * 2 ** retries, 15000));
+        retry = window.setTimeout(async () => {
+          // A numeric release is authorized only while it is current. If it moved, don't
+          // reconnect into a different code version while the old iframe is still running.
+          if (pin !== undefined) {
+            try {
+              const game = await api.game(gameId);
+              if (closed) return;
+              if (game.live !== pin) { setReleaseMoved(true); return; }
+            } catch { /* Network/gate failure: don't claim a newer release without evidence. */ }
+          }
+          connect();
+        }, Math.min(1000 * 2 ** retries, 15000));
       };
     };
 
@@ -193,7 +211,11 @@ function LegacyGameFrame(props: GameFrameProps) {
       } else if (message.type === 'wallet') {
         void askWallet(gameId, message.ask).then((answer) => { if (!closed) post({ type: 'wallet', id: message.id, answer }); });
       } else if (message.type === 'summon') {
-        latest.current.onSummon?.();
+        if (latest.current.onSummon) latest.current.onSummon();
+        else {
+          const toolbar = frame.current?.closest('main')?.querySelector<HTMLElement>('.bar button:not(:disabled), .bar a[href]');
+          toolbar?.focus(); // explicit keyboard exit requested by the source-matched game frame
+        }
       } else if (message.type === 'error') {
         latest.current.onError?.({ message: message.message, stack: message.stack });
       } else if (message.type === 'net') {
@@ -279,7 +301,7 @@ function LegacyGameFrame(props: GameFrameProps) {
         </div>
       )}
       {badge && <div className="frame-badge award">{badge}</div>}
-      {!online && phase === 'running' && <div className="frame-badge">{full ? 'This room is full' : 'Reconnecting…'}</div>}
+      {releaseMoved ? <div className="frame-note solid"><p>This release is no longer accepting new connections. Reload to open the currently published game.</p><button onClick={()=>location.reload()}>Reload published game</button></div> : !online && phase === 'running' && <div className="frame-badge">{full ? 'This room is full' : 'Reconnecting…'}</div>}
     </div>
   );
 }

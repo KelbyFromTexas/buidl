@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type Wish } from './api.ts';
 import { auth, Cancelled, requireUser } from './auth.ts';
 
-type Props = { gameId: string; onGrant?: (wish: Wish) => void; busy?: boolean; refresh?: number };
+type Props = { gameId: string; onGrant?: (wish: Wish) => void; onContext?: (wish:Wish)=>void; busy?: boolean; refresh?: number };
 
 /** Players pitch and vote; the owner (when `onGrant` is given) hands a wish to the genie. */
-export function WishBoard({ gameId, onGrant, busy, refresh }: Props) {
+export function WishBoard({ gameId, onGrant, onContext, busy, refresh }: Props) {
   const userId = auth.use().user?.id; // reloads so "voted" reflects who is signed in
   const [wishes, setWishes] = useState<Wish[] | null>(null);
   const [text, setText] = useState('');
@@ -72,6 +72,7 @@ export function WishBoard({ gameId, onGrant, busy, refresh }: Props) {
                   Grant
                 </button>
               )}
+              {onContext&&<button type="button" onClick={()=>onContext(w)}>Reference</button>}
             </li>
           );
         })}

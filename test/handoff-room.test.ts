@@ -135,3 +135,23 @@ test('numeric iframe stays pinned across draft edits and normal keys/public gate
   assert.equal((await fetch(f.origin+framePath+'&k='+KEY)).status,404);
   assert.equal((await fetch(f.origin+'/game/'+id+'/2/game.js?k='+KEY)).status,404);
 });
+
+test('public numeric frame and connected room stay on their own releases; obsolete admission never exposes private source',{timeout:8000},async t=>{
+  const f=await fixture(t),id=f.g.id;
+  await publish(id,1);
+  const a=await f.dial('v=1'),aw=await a.next('welcome');
+  const h=await fetch(f.origin+'/frame?g='+id+'&v=1');
+  assert.equal(h.status,200);assert.match(await h.text(),new RegExp('/game/'+id+'/1/game.js'));
+  const v2=await saveVersion(id,'export default {title:"new release"};','next');
+  assert.equal((await fetch(f.origin+'/frame?g='+id+'&v='+v2)).status,404);
+  await assert.rejects(f.dial('v='+v2),/Unexpected server response: 403/);
+  await publish(id,v2);
+  const b=await f.dial('v='+v2),bw=await b.next('welcome');
+  assert.deepEqual(bw.players,[],'new release has an independent room');
+  await a.ping();noRoomEvents(a);
+  assert.equal(aw.hostId,aw.id);assert.equal(bw.hostId,bw.id);
+  // Existing connection remains usable, but a reconnect cannot silently switch its old frame to new code.
+  assert.equal((await fetch(f.origin+'/frame?g='+id+'&v=1')).status,404);
+  await assert.rejects(f.dial('v=1'),/Unexpected server response: 403/);
+  assert.equal((await fetch(f.origin+'/frame?g='+id+'&v='+v2)).status,200);
+});

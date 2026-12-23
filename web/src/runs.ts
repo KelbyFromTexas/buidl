@@ -1,62 +1,106 @@
 // Wish runs live outside the components so leaving the studio does not cancel or forget them.
 import { api } from './api.ts';
+import { auth } from './auth.ts';
 import type { GenieEvent } from './protocol.ts';
+import type { RunReceipt, WishRequest } from '../../genie/run-contract.ts';
 import { createStore } from './store.ts';
 
-export type ChatItem = { key: number; kind: 'wish' | 'say' | 'done' | 'error' | 'test'; text: string; ok?: boolean };
+export type ChatItem = { key: number; kind: 'wish' | 'say' | 'done' | 'error' | 'test' | 'route' | 'review'; text: string; ok?: boolean };
 /** `live` is a settings-only version: the running game takes it without restarting. */
 export type Run = {
   running: boolean; status: string; items: ChatItem[]; finished: number;
   live?: { version: number; tweaks: Record<string, unknown> };
+  requestId?: string; tracked?: boolean; receipts?: RunReceipt[];
 };
 
 export const idle: Run = { running: false, status: '', items: [], finished: 0 };
 export const runs = createStore<Record<string, Run>>({});
 let key = 0;
+const polls = new Map<string,number>();
 
 // Closing the tab drops the stream, and the server then cancels the wish.
-window.addEventListener('beforeunload', (e) => {
-  if (Object.values(runs.get()).some((r) => r.running)) e.preventDefault();
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', (e) => {
+  if (Object.values(runs.get()).some((r) => r.running && !r.tracked)) e.preventDefault();
 });
 
-function update(gameId: string, patch: (r: Run) => Partial<Run>) {
-  const run = runs.get()[gameId] ?? idle;
-  runs.set({ [gameId]: { ...run, ...patch(run) } });
+const runKey = (id: string) => `${auth.get().user?.id ?? 'guest'}:${id}`;
+export function useRun(id: string): Run { return runs.use()[runKey(id)] ?? idle; }
+function update(key: string, patch: (r: Run) => Partial<Run>) {
+  const run = runs.get()[key] ?? idle;
+  runs.set({ [key]: { ...run, ...patch(run) } });
 }
 /** Settings changed by hand take the same live path as the genie's. */
-export const applyLive = (gameId: string, version: number, tweaks: Record<string, unknown>) => update(gameId, () => ({ live: { version, tweaks } }));
+export const applyLive = (gameId: string, version: number, tweaks: Record<string, unknown>) => update(runKey(gameId), () => ({ live: { version, tweaks } }));
 /** Only the first transition to this version can reuse the running game. History restores need a fresh frame. */
 export function consumeLive(gameId: string, live: NonNullable<Run['live']>) {
-  if (runs.get()[gameId]?.live === live) update(gameId, () => ({ live: undefined }));
+  const key = runKey(gameId);
+  if (runs.get()[key]?.live === live) update(key, () => ({ live: undefined }));
 }
 const add = (gameId: string, kind: ChatItem['kind'], text: string, ok?: boolean) =>
   update(gameId, (r) => ({ items: [...r.items, { key: ++key, kind, text, ok }].slice(-100) }));
 
-export async function runWish(gameId: string, text: string, wishId?: string): Promise<void> {
-  if (runs.get()[gameId]?.running) return;
-  update(gameId, () => ({ running: true, status: 'Sending to Genie…' }));
-  add(gameId, 'wish', text);
+export async function syncWishRuns(gameId: string): Promise<boolean> {
+  const key = runKey(gameId), session = auth.get().session;
+  const seq=(polls.get(key)??0)+1;polls.set(key,seq);
+  const list = await api.wishRuns(gameId);
+  if (runKey(gameId) !== key || auth.get().session !== session || polls.get(key)!==seq) return !!runs.get()[key]?.running;
+  update(key, (r) => {
+    const active = list.find((x) => x.status === 'working' || x.status === 'applying');
+    const known = r.requestId ? list.find((x) => x.id === r.requestId) : undefined;
+    const terminal = !!known && known.status !== 'working' && known.status !== 'applying';
+    // Do not clear a just-submitted run before its server receipt exists.
+    const running = !!active || (r.running && (!r.tracked || !known));
+    const completed = r.tracked && r.running && terminal && !active;
+    const done = known?.events.findLast((e) => e.event.type === 'done')?.event;
+    return { receipts: list, running, ...(active ? { tracked: true, requestId: active.id, status: 'Genie is working…' } : {}),
+      ...(completed ? { finished: r.finished + 1, status: '', ...(done?.type === 'done' && done.version && done.tweaks ? { live: { version: done.version, tweaks: done.tweaks } } : {}) } : {}) };
+  });
+  return !!runs.get()[key]?.running;
+}
+export async function resolveCandidate(gameId: string, runId: string, apply: boolean): Promise<void> {
+  const key = runKey(gameId);
+  const receipt = await api.resolveWishRun(gameId, runId, apply);
+  if (runKey(gameId) !== key) return;
+  const done = receipt.events.findLast((e) => e.event.type === 'done')?.event;
+  update(key, (r) => ({ finished: r.finished + 1, ...(done?.type === 'done' && done.version && done.tweaks ? { live: { version: done.version, tweaks: done.tweaks } } : {}) }));
+  await syncWishRuns(gameId);
+}
+
+export async function runWish(gameId: string, text: string, wishId?: string, request?: WishRequest): Promise<void> {
+  const key = runKey(gameId);
+  if (runs.get()[key]?.running) return;
+  update(key, () => ({ running: true, status: 'Sending to Genie…', requestId: request?.runId, tracked: !!request }));
+  add(key, 'wish', text);
   let ended = false;
   const onEvent = (e: GenieEvent) => {
-    if (e.type === 'status') update(gameId, () => ({ status: String(e.text) }));
-    else if (e.type === 'say') add(gameId, 'say', String(e.text));
+    if (e.type === 'status') update(key, () => ({ status: String(e.text) }));
+    else if (e.type === 'say') add(key, 'say', String(e.text));
+    else if (e.type === 'route') add(key, 'route', `${e.route}${e.model ? ` · ${e.model}` : ''}`);
     else if (e.type === 'test') {
       const errors = Array.isArray(e.errors) ? e.errors.map(String).slice(0, 5) : [];
-      add(gameId, 'test', e.ok ? 'Play test passed' : `Play test failed, trying again\n${errors.join('\n')}`, !!e.ok);
+      add(key, 'test', e.ok ? 'Play test passed' : `Play test failed, trying again\n${errors.join('\n')}`, !!e.ok);
+    } else if (e.type === 'review') {
+      ended = true; add(key, 'review', String(e.summary));
     } else if (e.type === 'done') {
       ended = true;
-      add(gameId, 'done', String(e.summary || 'Your wish is granted.'));
-      if (e.tweaks && e.version) update(gameId, () => ({ live: { version: e.version!, tweaks: e.tweaks! } }));
+      add(key, 'done', String(e.summary || 'Your wish is granted.'));
+      if (!request && e.tweaks && e.version) update(key, () => ({ live: { version: e.version!, tweaks: e.tweaks! } }));
     } else if (e.type === 'error') {
       ended = true;
-      add(gameId, 'error', String(e.message));
+      add(key, 'error', String(e.message));
     }
   };
   try {
-    await api.stream(wishId ? { wishId } : { gameId, text }, onEvent);
-    if (!ended) add(gameId, 'error', 'The connection to the genie dropped. Check History in a moment.');
+    await api.stream(wishId ? { wishId } : { gameId, text, request }, onEvent);
+    if (!ended) add(key, 'error', request ? 'Connection dropped. Checking the recorded run…' : 'The connection to the genie dropped. Check History in a moment.');
   } catch (e) {
-    add(gameId, 'error', e instanceof Error ? e.message : String(e));
+    add(key, 'error', e instanceof Error ? e.message : String(e));
   }
-  update(gameId, (r) => ({ running: false, status: '', finished: r.finished + 1 }));
+  if (request && runKey(gameId) === key) {
+    try { await syncWishRuns(gameId); } catch { /* next poll reconciles */ }
+    const r = runs.get()[key], actual = r?.receipts?.find((x) => x.id === request.runId);
+    if (actual?.status === 'working' || actual?.status === 'applying' || (!actual&&r?.receipts?.some(x=>x.status==='working'||x.status==='applying'))) return;
+    if (actual && !r?.running) return; // the poll already counted completion
+  }
+  update(key, (r) => ({ running: false, status: '', finished: r.finished + 1 }));
 }

@@ -109,13 +109,13 @@ for (const kind of ['play', 'real', 'pump']) { const real = kind !== 'play', pum
     assert.deepEqual([new URL(a.url()).search, new URL(o.url()).search], ['', ''], 'a used link does not fill it in again');
 
     await o.reload();
-    await o.getByRole('button', { name: 'Token', exact: true }).click();
+    await o.getByLabel('Project tools').selectOption('token');
     await o.locator('.sums', { hasText: pump ? /Fees waiting1,961\.\d+ PUMP \(\$\d/ : 'Fees waiting$4' }).waitFor();
     await o.getByRole('button', { name: 'Collect now' }).click();
     await o.getByText(pump ? /1,961\.\d+ PUMP collected and shared out\./ : '$4 collected and shared out.').waitFor();
     await o.locator('.sums', { hasText: pump ? /Paid to the genie\$\d.*Paid to you588\.\d+ PUMP/ : 'Paid to the genie$2' }).waitFor();
     await shot(o, `l5${kind}`);
-    await o.getByRole('button', { name: 'Budget', exact: true }).click();
+    await o.getByLabel('Project tools').selectOption('budget');
     await o.getByText('Trading fees').waitFor();
     assert.deepEqual(errors, []);
   } finally {

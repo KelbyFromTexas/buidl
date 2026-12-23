@@ -200,6 +200,7 @@ export async function startServers(o: ServerOptions = {}) {
       appServer.closeAllConnections();
       gameServer.closeAllConnections();
       await Promise.all(closed);
+      await wisher.closeRunLog();
       closeGameData(storage);
       setTimeout(() => ledger.close(), 0); // after the last runs have closed their accounts
     },

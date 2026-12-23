@@ -13,8 +13,14 @@ export type Inspection = {
 };
 
 export type SceneInfo = {
-  items: { key: string; label: string; group: string }[];
+  items: { key: string; label: string; group: string; kind?: string; ambiguous?: boolean; changed?: boolean; locked?: boolean; hidden?: boolean }[];
   selected: Selected | null;
+  selection?: Selected[];
+  total?: number;
+  snapSettings?: { move: number; turn: number; size: number };
+  space?: 'world' | 'local';
+  camera?: { position: number[]; target: number[]; projection: 'perspective' | 'ortho'; zoom: number };
+  editError?: string;
   tool: string;
   snap: boolean;
   land: boolean;
@@ -133,15 +139,24 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
   if (data.type === 'scene') {
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
     const text = (v: unknown, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
-    const s = data.selected;
+    const selected = (s: unknown): Selected | null => isObject(s) ? {
+      key: text(s.key), x: num(s.x), z: num(s.z), r: num(s.r), s: num(s.s) || 1, h: num(s.h), radius: num(s.radius), color: num(s.color),
+      what: text(s.what), name: text(s.name), text: text(s.text, 100), does: text(s.does),
+    } : null;
+    const camera = data.camera;
+    const vector = (x: unknown): x is number[] => Array.isArray(x) && x.length === 3 && x.every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 100_000);
+    const snap = isObject(data.snapSettings) ? data.snapSettings : undefined;
     return {
       type: 'scene',
       data: {
-        items: (Array.isArray(data.items) ? data.items : []).slice(0, 450).filter(isObject).map((i) => ({ key: text(i.key), label: text(i.label), group: text(i.group) })),
-        selected: isObject(s) ? {
-          key: text(s.key), x: num(s.x), z: num(s.z), r: num(s.r), s: num(s.s) || 1, h: num(s.h), radius: num(s.radius), color: num(s.color),
-          what: text(s.what), name: text(s.name), text: text(s.text, 100), does: text(s.does),
-        } : null,
+        items: (Array.isArray(data.items) ? data.items : []).slice(0, 1800).filter(isObject).map((i) => ({ key: text(i.key), label: text(i.label), group: text(i.group), kind: text(i.kind), ambiguous: i.ambiguous === true, changed: i.changed === true, locked: i.locked === true, hidden: i.hidden === true })),
+        selected: selected(data.selected),
+        selection: (Array.isArray(data.selection) ? data.selection : []).slice(0, 300).map(selected).filter((s): s is Selected => s !== null),
+        total: Math.max(0, Math.min(10_000_000, num(data.total))),
+        snapSettings: snap ? { move: Math.max(.01, Math.min(100, num(snap.move))), turn: Math.max(1, Math.min(180, num(snap.turn))), size: Math.max(.01, Math.min(10, num(snap.size))) } : undefined,
+        space: data.space === 'local' ? 'local' : 'world',
+        camera: isObject(camera) && vector(camera.position) && vector(camera.target) && typeof camera.zoom === 'number' && camera.zoom > 0 && camera.zoom < 10_000 ? { position: camera.position, target: camera.target, projection: camera.projection === 'ortho' ? 'ortho' : 'perspective', zoom: camera.zoom } : undefined,
+        editError: text(data.editError, 200),
         tool: text(data.tool), snap: data.snap === true, land: data.land === true, lost: num(data.lost),
         prefabs: (Array.isArray(data.prefabs) ? data.prefabs : []).slice(0, 40).map((v) => text(v, 40)).filter(Boolean),
       },
@@ -234,6 +249,8 @@ export type GenieEvent =
   | { type: 'status'; text: string }
   | { type: 'say'; text: string }
   | { type: 'test'; ok: boolean; errors: string[] }
+  | { type: 'route'; route: string; model?: string }
+  | { type: 'review'; summary: string }
   | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> }
   | { type: 'error'; message: string };
 

@@ -1,133 +1,119 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { api, dollars, type Asset, type AssetJob, type Library, type Make } from './api.ts';
+import { useCallback,useEffect,useMemo,useRef,useState,type DragEvent } from 'react';
+import { api,dollars,type Asset,type AssetJob,type Library,type Make,type Pack,type Game } from './api.ts';
+import { auth } from './auth.ts';
+import { AssetInspector,AssetThumb } from './AssetInspector.tsx';
+import { AssetCatalog } from './AssetCatalog.tsx';
+import { ASSET_ID,LIBRARY_BYTES,LIBRARY_LIMIT,assetMetrics,byteLabel,cleanMeta,cleanSearches,cleanTags,draftAssetIds,metadataKey,preflightFile,quotedOffer,scopeAssets,type AssetEntry,type ContentMeta,type ContentSort,type SavedContentSearch } from './asset-content.ts';
+import './asset-content.css';
 
-const MAKES: { kind: Make; name: string; hint: string }[] = [
-  { kind: 'picture', name: 'Picture', hint: 'a gold coin icon, a mossy stone texture that tiles…' },
-  { kind: 'effect', name: 'Sound effect', hint: 'a bouncy spring, a magic sparkle…' },
-  { kind: 'model', name: '3D model', hint: 'a wooden treasure chest…' },
-  { kind: 'sound', name: 'Recorded sound', hint: 'waves on a beach…' },
-  { kind: 'voice', name: 'Voice', hint: 'the exact words to say…' },
-  { kind: 'music', name: 'Music', hint: 'calm harp for a night garden…' },
-];
-const KINDS = [['', 'All'], ['model', 'Models'], ['picture', 'Pictures'], ['sound', 'Sounds']] as const;
-const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
+const MAKES:{kind:Make;name:string;hint:string}[]=[{kind:'picture',name:'Picture / texture',hint:'A gold coin icon or seamless mossy stone…'},{kind:'effect',name:'Sound effect',hint:'A spring or magic sparkle…'},{kind:'model',name:'3D model',hint:'A wooden treasure chest…'},{kind:'sound',name:'Recorded sound',hint:'Waves on a beach…'},{kind:'voice',name:'Voice',hint:'The exact words to say…'},{kind:'music',name:'Music',hint:'Calm harp for a night garden…'},{kind:'tidy',name:'Optimize model',hint:'Choose a source model'},{kind:'rig',name:'Rig a model',hint:'Choose a humanoid model'}];
+const PAID:Make[]=['model','sound','voice','music','rig'];
+const PAGE=48;
+type Props={gameId:string;gameOrigin:string;draft?:number;owner?:boolean;onPlace(a:Asset):void;onWish(text:string):void;onContext?:(a:Asset)=>void;onDraftChanged?:()=>void};
+type View='project'|'library'|'market'|'templates'|'health';
+type UploadRow={key:number;file:File;status:'ready'|'invalid'|'uploading'|'added'|'failed';message:string};
+const readLocal=(key:string):unknown=>{try{return JSON.parse(localStorage.getItem(key)??'null');}catch{return null;}};
+const writeLocal=(key:string,value:unknown)=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{/* private mode */}};
+const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-/** The owner's library: files they brought or had made, for all their games. */
-export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string; gameOrigin: string; onPlace(a: Asset): void; onWish(text: string): void }) {
-  const [lib, setLib] = useState<Library | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
-  const [over, setOver] = useState(false);
-  const [kind, setKind] = useState('');
-  const [find, setFind] = useState('');
-  const [make, setMake] = useState('picture'); // a kind, or kind:service
-  const [prompt, setPrompt] = useState('');
-  const picker = useRef<HTMLInputElement>(null);
+/** A personal library and project-local collection browser, mounted inside the Studio content tray. */
+export function Assets(props:Props){const {user}=auth.use();return <ContentWorkspace key={`${props.gameId}:${user?.id??'session'}`} {...props} storageKey={metadataKey(user?.id??'session',props.gameId)}/>;}
 
-  const load = useCallback(() => api.library().then(setLib, (e) => setError(e.message)), []);
-  useEffect(() => void load(), [load]);
-  const working = lib?.jobs.some((j) => j.status === 'working');
-  // a new model gets its picture a few seconds after it arrives
-  const fresh = lib?.assets.some((a) => a.kind === 'model' && Date.now() - a.at < 20_000);
-  useEffect(() => {
-    if (!working && !fresh) return;
-    const t = setInterval(load, 2000);
-    return () => clearInterval(t);
-  }, [working, fresh, load]);
-
-  const attempt = async (what: string, action: () => Promise<unknown>) => {
-    setBusy(what);
-    setError('');
-    try { await action(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    setBusy('');
-    await load();
+function ContentWorkspace({gameId,gameOrigin,draft,owner=true,onPlace,onWish,onContext,onDraftChanged,storageKey}:Props&{storageKey:string}){
+  const [lib,setLib]=useState<Library|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState('');
+  const [meta,setMeta]=useState<ContentMeta>(()=>cleanMeta(readLocal(storageKey)));
+  const [searches,setSearches]=useState<SavedContentSearch[]>(()=>cleanSearches(readLocal(`${storageKey}:searches`))),[searchName,setSearchName]=useState(''),[chosenSearch,setChosenSearch]=useState('');
+  const [view,setView]=useState<View>('library'),[kind,setKind]=useState(''),[find,setFind]=useState(''),[sort,setSort]=useState<ContentSort>('recent'),[collection,setCollection]=useState(''),[favorites,setFavorites]=useState(false),[references,setReferences]=useState<'all'|'found'|'not-found'>('all'),[layout,setLayout]=useState<'grid'|'list'>('grid'),[page,setPage]=useState(0),[selected,setSelected]=useState(''),[checked,setChecked]=useState<Set<string>>(new Set()),[bulkCollection,setBulkCollection]=useState('');
+  const [draftInfo,setDraftInfo]=useState<{version:number;ids:Set<string>}|null>(null);const [draftError,setDraftError]=useState('');
+  const [published,setPublished]=useState<Game|null>(null),[shares,setShares]=useState<Awaited<ReturnType<typeof api.shares>>|null>(null),[creditsError,setCreditsError]=useState('');
+  const [over,setOver]=useState(false),[queue,setQueue]=useState<UploadRow[]>([]),[importing,setImporting]=useState(false),[confirmRemove,setConfirmRemove]=useState('');
+  const [makerOpen,setMakerOpen]=useState(false),[make,setMake]=useState<Make>('picture'),[service,setService]=useState(''),[prompt,setPrompt]=useState(''),[from,setFrom]=useState('');
+  const [rename,setRename]=useState(''),[tags,setTags]=useState(''),[group,setGroup]=useState('');
+  const picker=useRef<HTMLInputElement>(null),seq=useRef(0),requests=useRef(0),uploading=useRef(false);
+  const sourceJobs=useRef<Record<string,string>>((()=>{const raw=readLocal(`${storageKey}:jobs`);return raw&&typeof raw==='object'&&!Array.isArray(raw)?Object.fromEntries(Object.entries(raw).filter(([k,v])=>/^[\w-]{1,64}$/.test(k)&&typeof v==='string'&&ASSET_ID.test(v)).slice(0,100)):{};})());
+  const rememberMeta=useCallback((ids:readonly string[],patch:AssetEntry)=>setMeta(old=>{const next={...old};for(const id of ids)if(ASSET_ID.test(id))next[id]={...next[id],...patch};return cleanMeta(next);}),[]);
+  useEffect(()=>writeLocal(storageKey,meta),[storageKey,meta]);
+  useEffect(()=>writeLocal(`${storageKey}:searches`,searches),[storageKey,searches]);
+  const load=useCallback(async()=>{const n=++requests.current;try{const result=await api.library();if(n===requests.current)setLib(result);return result;}catch(e){if(n===requests.current)setError(errorText(e));return null;}},[]);
+  useEffect(()=>{void load();return()=>{requests.current++;};},[load]);
+  const working=lib?.jobs.some(j=>j.status==='working');const fresh=lib?.assets.some(a=>a.kind==='model'&&Date.now()-a.at<20000);
+  useEffect(()=>{if(!working&&!fresh)return;const timer=setInterval(load,2000);return()=>clearInterval(timer);},[working,fresh,load]);
+  useEffect(()=>{
+    if(!lib)return;for(const j of lib.jobs){const source=sourceJobs.current[j.id];if(source&&j.assets.length)for(const id of j.assets)if(id!==source&&!meta[id]?.derivedFrom)rememberMeta([id],{project:true,derivedFrom:source});}
+  },[lib,rememberMeta]);
+  const refreshDraft=useCallback(()=>{
+    let gone=false;setDraftInfo(null);setDraftError('');
+    void api.code(gameId).then(({code,version})=>{if(!gone)setDraftInfo({version,ids:draftAssetIds(code)});},e=>{if(!gone)setDraftError(errorText(e));});
+    return()=>{gone=true;};
+  },[gameId]);
+  useEffect(()=>refreshDraft(),[refreshDraft,draft]);
+  useEffect(()=>{if(view!=='health')return;let gone=false;setPublished(null);setShares(null);setCreditsError('');void Promise.all([api.game(gameId),api.shares(gameId)]).then(([g,s])=>{if(!gone){setPublished(g);setShares(s);}},e=>{if(!gone)setCreditsError(errorText(e));});return()=>{gone=true;};},[view,gameId,draft]);
+  const active=lib?.assets.find(a=>a.id===selected);
+  useEffect(()=>{if(active){setRename(active.name);setTags((meta[active.id]?.tags??[]).join(', '));setGroup(meta[active.id]?.collection??'');}setConfirmRemove('');},[active?.id]);
+  const refs=draftInfo?.version===draft||draft===undefined?draftInfo?.ids??null:null;
+  const assets=lib?.assets??[];
+  const filtered=useMemo(()=>scopeAssets(assets,meta,refs,{project:view==='project',favorite:favorites,kind,query:find,collection,references,sort}),[assets,meta,refs,view,favorites,kind,find,collection,references,sort]);
+  const countPages=Math.max(1,Math.ceil(filtered.length/PAGE)),currentPage=Math.min(page,countPages-1),visible=filtered.slice(currentPage*PAGE,(currentPage+1)*PAGE);
+  useEffect(()=>{setPage(0);setChecked(new Set());},[view,kind,find,sort,collection,favorites,references]);
+  const collections=[...new Set(assets.map(a=>meta[a.id]?.collection).filter((x):x is string=>!!x))].sort();
+  const libraryMetric=assetMetrics(assets),projectMetric=assetMetrics(scopeAssets(assets,meta,refs,{project:true}));
+  const sourceMetric=assetMetrics(refs?assets.filter(a=>refs.has(a.id)):[]);
+  const attempt=async(what:string,work:()=>Promise<unknown>)=>{if(busy)return false;setBusy(what);setError('');setNotice('');try{await work();await load();return true;}catch(e){setError(errorText(e));return false;}finally{setBusy('');}};
+  const addFiles=(files:FileList|null)=>{
+    if(!files)return;
+    // FileList belongs to the input/drag event and can be cleared before React runs an updater.
+    const captured=Array.from(files),allowed=Math.min(100,Math.max(0,200-queue.length));
+    if(captured.length>allowed)setNotice(`Queued ${allowed} of ${captured.length} files. Clear finished rows or add the remainder in another batch.`);
+    const staged:UploadRow[]=captured.slice(0,allowed).map(file=>{const msg=preflightFile(file);return {key:++seq.current,file,status:msg?'invalid':'ready',message:msg??'Ready for server validation'};});
+    setQueue(old=>[...old,...staged].slice(0,200));
   };
-  const upload = (files: FileList | null) => attempt('Adding…', async () => {
-    const failed: string[] = [];
-    for (const f of files ?? []) await api.upload(f).catch((e) => failed.push(`${f.name}: ${e.message}`));
-    if (failed.length) throw new Error(failed.join(' '));
-  });
-  const start = (k: Make, o: { prompt?: string; from?: string; service?: string }) => attempt('Starting…', () => api.make(k, { ...o, game: gameId }));
-  const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); };
-
-  if (!lib) return <p className={error ? 'bad' : 'muted'}>{error || 'Opening your library…'}</p>;
-  const options = MAKES.filter((m) => lib.can[m.kind]).flatMap((m) => {
-    const offers = lib.offers.filter((o) => o.kind === m.kind);
-    if (!offers.length) return [{ ...m, id: m.kind as string, label: m.name, service: undefined as string | undefined }];
-    return offers.map((o) => ({ ...m, id: `${m.kind}:${o.service}`, label: `${m.name}, ${o.name} (${m.kind === 'voice' || m.kind === 'sound' ? 'up to ' : ''}${dollars(o.price)})`, service: o.service as string | undefined }));
-  });
-  const chosen = options.find((m) => m.id === make) ?? options[0];
-  const least = (k: Make, picture = false) => dollars(Math.min(...lib.offers.filter((o) => o.kind === k).map((o) => (picture ? o.fromPicture : o.price))));
-  const shown = lib.assets.filter((a) => (!kind || a.kind === kind) && a.name.toLowerCase().includes(find.toLowerCase()));
-  return (
-    <div className={`assets${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
-      <div className="row wrap">
-        <button className="primary" disabled={!!busy} onClick={() => picker.current?.click()}>{busy || 'Add files'}</button>
-        <small className="muted">or drop them here: .glb models, PNG, JPEG or WebP pictures, MP3, OGG or WAV sounds, up to 20 MB</small>
-        <input ref={picker} type="file" hidden multiple accept=".glb,.png,.jpg,.jpeg,.webp,.mp3,.ogg,.wav" onChange={(e) => { void upload(e.target.files).then(() => { e.target.value = ''; }); }} />
-      </div>
-      {error && <p className="bad" role="alert">{error}</p>}
-
-      {chosen && (
-        <form className="make" onSubmit={(e) => { e.preventDefault(); if (prompt.trim()) void start(chosen.kind, { prompt, service: chosen.service }).then(() => setPrompt('')); }}>
-          <label>Make a new
-            <select value={chosen.id} onChange={(e) => setMake(e.target.value)}>
-              {options.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          </label>
-          <div className="row">
-            <input value={prompt} maxLength={600} placeholder={chosen.hint} aria-label="What to make" onChange={(e) => setPrompt(e.target.value)} />
-            <button disabled={!!busy || working || !prompt.trim()}>Make</button>
-          </div>
-        </form>
-      )}
-      {lib.jobs.filter((j: AssetJob) => j.status !== 'done').slice(-3).map((j) => (
-        <p key={j.id} className={j.status === 'failed' ? 'bad' : 'muted'} role="status">{j.name}: {j.note}{j.status === 'working' ? '…' : ''}</p>
-      ))}
-
-      <div className="row wrap">
-        {KINDS.map(([k, name]) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{name}</button>)}
-      </div>
-      {lib.assets.length > 6 && <input type="search" value={find} placeholder="Find" aria-label="Find in your library" onChange={(e) => setFind(e.target.value)} />}
-      {!shown.length && <p className="muted">{lib.assets.length ? 'Nothing matches.' : 'Your library is empty. Files you add can be used in all your games.'}</p>}
-      <ul>
-        {shown.map((a) => (
-          <li key={a.id}>
-            {a.kind === 'sound'
-              ? <audio controls preload="none" src={`${gameOrigin}/assets/${a.id}`} aria-label={a.name} />
-              : <Thumb key={a.id} url={`${gameOrigin}/assets/${a.id}${a.kind === 'model' ? '.thumb.png' : ''}`} retry={a.kind === 'model' && Date.now() - a.at < 60_000} />}
-            <div>
-              <Name value={a.name} onSave={(name) => attempt('Saving…', () => api.renameAsset(a.id, name))} />
-              <small className="muted">
-                {size(a.size)}{a.triangles !== undefined && ` · ${a.triangles.toLocaleString()} triangles`}{a.width && ` · ${a.width}×${a.height}`}{a.clips && ` · moves: ${a.clips.join(', ')}`}
-              </small>
-              <div className="row wrap">
-                {a.kind !== 'sound' && <button onClick={() => onPlace(a)}>Put in world</button>}
-                <button onClick={() => onWish(`Use my ${a.kind} "${a.name}" `)}>Use in a wish</button>
-                {a.kind === 'model' && lib.can.tidy && <button disabled={working || !!busy} title="Fewer triangles, smaller textures" onClick={() => start('tidy', { from: a.id })}>Tidy up</button>}
-                {a.kind === 'model' && lib.can.rig && !a.clips && <button disabled={working || !!busy} title="For people-shaped models. Paid." onClick={() => start('rig', { from: a.id })}>Make it walk ({least('rig')})</button>}
-                {a.kind === 'picture' && lib.can.model && <button disabled={working || !!busy} onClick={() => start('model', { from: a.id })}>Make 3D ({least('model', true)})</button>}
-                <button className="quiet" title="Games that already use it keep it" onClick={() => attempt('Removing…', () => api.removeAsset(a.id))}>Remove</button>
-              </div>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/** A model's picture is taken after it is added, so a missing one is asked for again. */
-function Thumb({ url, retry }: { url: string; retry: boolean }) {
-  const [n, setN] = useState(0);
-  const [ok, setOk] = useState(false);
-  const failed = () => { setOk(false); if (retry && n < 15) setTimeout(() => setN((x) => x + 1), 2500); };
-  return <span className="thumb"><img key={n} src={n ? `${url}?${n}` : url} alt="" style={{ opacity: ok ? 1 : 0 }} onLoad={() => setOk(true)} onError={failed} /></span>;
-}
-
-function Name({ value, onSave }: { value: string; onSave(v: string): void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const done = () => { if (text.trim() && text !== value) onSave(text); else setText(value); };
-  return <input value={text} maxLength={60} aria-label="Name" onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
+  const drop=(e:DragEvent)=>{e.preventDefault();setOver(false);addFiles(e.dataTransfer.files);};
+  const importRows=async(keys:number[])=>{
+    if(uploading.current)return;uploading.current=true;setImporting(true);setError('');setNotice('');
+    let success=0;for(const row of queue.filter(r=>keys.includes(r.key)&&(r.status==='ready'||r.status==='failed'))){
+      setQueue(old=>old.map(r=>r.key===row.key?{...r,status:'uploading',message:'Uploading and validating…'}:r));
+      try{const a=await api.upload(row.file);rememberMeta([a.id],{project:true});setQueue(old=>old.map(r=>r.key===row.key?{...r,status:'added',message:`Ready: ${a.name}`}:r));success++;setSelected(a.id);}
+      catch(e){setQueue(old=>old.map(r=>r.key===row.key?{...r,status:'failed',message:errorText(e)}:r));}
+    }
+    setNotice(success?`${success} file${success===1?'':'s'} ready in the library.`:'No files imported. Review the results.');await load();setImporting(false);uploading.current=false;
+  };
+  const chooseSource=(kind:Make,a:Asset)=>{setMake(kind);setFrom(a.id);setService('');setPrompt('');setMakerOpen(true);setNotice('');};
+  const options=lib?.offers.filter(o=>o.kind===make)??[];
+  const source=assets.find(a=>a.id===from);
+  const quote=quotedOffer(options,make,service||undefined,!!source);
+  const needsModel=make==='tidy'||make==='rig',sourceAllowed=needsModel||make==='model';
+  const sourceValid=!source?(needsModel?false:true):needsModel?source.kind==='model':make==='model'&&source.kind==='picture';
+  const canMake=!!lib?.can[make]&&owner&&sourceValid&&(!PAID.includes(make)||!!quote)&&(!!source||!!prompt.trim());
+  const start=async()=>{if(!canMake||working||busy)return;const oldFrom=source?.id;const oldPrompt=prompt;const ok=await attempt('Starting…',async()=>{const job=await api.make(make,{...(oldPrompt.trim()?{prompt:oldPrompt}:{}),...(oldFrom?{from:oldFrom}:{}),...(quote?{service:quote.offer.service}:{}),game:gameId});if(oldFrom){sourceJobs.current={...sourceJobs.current,[job.id]:oldFrom};writeLocal(`${storageKey}:jobs`,Object.fromEntries(Object.entries(sourceJobs.current).slice(-100)));}setNotice(`${job.name} started. Its result will appear in this session's Jobs.`);});if(ok)setPrompt('');};
+  const acquired=(p:Pack,version:number|null)=>{rememberMeta(p.assets.map(a=>a.id),{project:true,listedIn:`${p.title} v${p.version} · ${p.by}`});void load();if(version!==null)onDraftChanged?.();};
+  const place=(a:Asset)=>{rememberMeta([a.id],{project:true});onPlace(a);};
+  const wish=(a:Asset,usage='Use')=>{rememberMeta([a.id],{project:true});onWish(`${usage} my ${a.kind} "${a.name}" (asset ID: ${a.id}) `);};
+  const context=(a:Asset)=>{rememberMeta([a.id],{project:true});if(onContext){onContext(a);setNotice(`${a.name} attached to the wish.`);}else wish(a);};
+  const saveSearch=()=>{const name=searchName.trim();if(!name||!(view==='library'||view==='project'))return;setSearches(old=>cleanSearches([...old.filter(s=>s.name!==name),{name,view,query:find,kind,collection,favorite:favorites,references,sort}]));setChosenSearch(name);setSearchName('');setNotice(`Saved search: ${name}`);};
+  const useSearch=(name:string)=>{setChosenSearch(name);const saved=searches.find(s=>s.name===name);if(!saved)return;setView(saved.view);setFind(saved.query);setKind(saved.kind);setCollection(saved.collection);setFavorites(saved.favorite);setReferences(saved.references);setSort(saved.sort);};
+  const toggleCheck=(id:string)=>setChecked(old=>{const next=new Set(old);if(!next.delete(id))next.add(id);return next;});
+  return <div className={`asset-content${over?' content-over':''}`} onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();setOver(true);}}} onDragLeave={()=>setOver(false)} onDrop={drop}>
+    <header className="content-header"><strong>Content</strong><span className="muted">{libraryMetric.count}/{LIBRARY_LIMIT} assets · {byteLabel(libraryMetric.bytes)}</span><div className="row wrap"><button className="primary" onClick={()=>picker.current?.click()} disabled={importing}>Add files</button><button aria-expanded={makerOpen} onClick={()=>setMakerOpen(v=>!v)}>Make</button><button onClick={()=>void load()}>Refresh</button></div></header>
+    <input ref={picker} type="file" hidden multiple accept=".glb,.png,.jpg,.jpeg,.webp,.mp3,.ogg,.wav" onChange={e=>{addFiles(e.target.files);e.target.value='';}}/>
+    {error&&<p className="bad" role="alert">{error}</p>}{notice&&<p role="status" className="content-notice">{notice}</p>}
+    {!!queue.length&&<section className="content-import"><div className="row wrap"><b>Import queue</b><button className="primary" disabled={importing||!queue.some(r=>r.status==='ready')} onClick={()=>void importRows(queue.filter(r=>r.status==='ready').map(r=>r.key))}>{importing?'Importing…':'Import ready files'}</button><button disabled={importing||!queue.some(r=>r.status==='failed')} onClick={()=>void importRows(queue.filter(r=>r.status==='failed').map(r=>r.key))}>Retry failed</button><button disabled={importing} onClick={()=>setQueue(old=>old.filter(r=>r.status==='ready'||r.status==='failed'))}>Clear finished</button></div><small className="muted">GLB, PNG, JPEG, WebP, MP3, OGG, WAV · 20 MiB per file. The server checks actual bytes.</small><ul>{queue.map(r=><li key={r.key}><span>{r.file.name} · {byteLabel(r.file.size)}</span><span className={r.status==='failed'||r.status==='invalid'?'bad':'muted'} role="status">{r.message}</span><button aria-label={`Remove ${r.file.name} from queue`} disabled={importing} onClick={()=>setQueue(old=>old.filter(x=>x.key!==r.key))}>×</button></li>)}</ul></section>}
+    {makerOpen&&<section className="content-make" aria-label="Make asset"><div className="row wrap"><b>Make an asset</b><button onClick={()=>setMakerOpen(false)}>Close</button></div>{!owner&&<p className="muted">The project owner starts generation and paid services.</p>}<label>Asset type <select value={make} onChange={e=>{setMake(e.target.value as Make);setService('');setFrom('');}}>{MAKES.map(m=><option key={m.kind} value={m.kind}>{m.name}{lib?.can[m.kind]?'':' (unavailable)'}</option>)}</select></label>
+      {!!options.length&&<label>Provider <select value={service||quote?.offer.service||''} onChange={e=>setService(e.target.value)}>{options.map(o=><option key={o.service} value={o.service}>{o.name} · up to {dollars(source?o.fromPicture:o.price)}</option>)}</select></label>}
+      {sourceAllowed&&<label>Reference {needsModel?'model':'picture (optional)'} <select value={from} onChange={e=>{setFrom(e.target.value);setService('');}}><option value="">{needsModel?'Choose source':'From words only'}</option>{assets.filter(a=>a.kind===(needsModel?'model':'picture')).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
+      {!needsModel&&<textarea maxLength={600} value={prompt} onChange={e=>setPrompt(e.target.value)} aria-label="Generation prompt" placeholder={MAKES.find(m=>m.kind===make)?.hint} rows={2}/>}
+      {lib&&!lib.can[make]?<p className="muted">This server cannot make that yet.</p>:quote?<p>Provider maximum quote: <b>{dollars(quote.ceiling)}</b>. The server confirms availability, allowance and the actual charge.</p>:<p className="muted">No paid-provider quote. Server allowance or project credits may still apply.</p>}
+      <button className="primary" disabled={!canMake||!!working||!!busy} onClick={()=>void start()}>{busy|| (working?'Job running':quote?`Start · up to ${dollars(quote.ceiling)}`:'Start generation')}</button>
+    </section>}
+    {!!lib?.jobs.length&&<details className="content-jobs" open={!!working||undefined}><summary>Jobs ({lib.jobs.length}) {working?'· working':''}</summary>{[...lib.jobs].reverse().slice(0,20).map((j:AssetJob)=><div key={j.id} className="content-job"><b>{j.name}</b><span role="status" className={j.status==='failed'?'bad':'muted'}>{j.status}: {j.note}</span>{j.assets.map(id=><button key={id} disabled={!assets.some(a=>a.id===id)} onClick={()=>{setSelected(id);setView('library');rememberMeta([id],{project:true});}}>Inspect result {id.slice(0,8)}</button>)}</div>)}<small className="muted">Job status is retained by the running server; it may disappear after restart.</small></details>}
+    <nav className="content-tabs" aria-label="Content views">{([['project','Project'],['library','Personal library'],['market','Marketplace'],['templates','Templates'],['health','Health & credits']] as const).map(([v,name])=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{name}{v==='project'?` (${projectMetric.count})`:v==='library'?` (${libraryMetric.count})`:''}</button>)}</nav>
+    {(view==='market'||view==='templates')?<AssetCatalog key={view} mode={view} gameId={gameId} origin={gameOrigin} owner={owner&&!!onDraftChanged} onAcquired={acquired}/>:view==='health'?<section className="content-health" aria-label="Asset health and credits"><h3>Library capacity</h3><p>{libraryMetric.count} / {LIBRARY_LIMIT} files · {byteLabel(libraryMetric.bytes)} / {byteLabel(LIBRARY_BYTES)}</p><progress aria-label="Library storage usage" max={LIBRARY_BYTES} value={Math.min(libraryMetric.bytes,LIBRARY_BYTES)}/>{(libraryMetric.bytes>=LIBRARY_BYTES*.8||libraryMetric.count>=LIBRARY_LIMIT*.8)&&<p className="bad" role="status">Your library is approaching its server capacity.</p>}<h3>Project collection</h3><p>{projectMetric.count} unique assets · {byteLabel(projectMetric.bytes)} file bytes · {projectMetric.triangles.toLocaleString()} known model triangles{projectMetric.unknownTriangles?' + unknown geometry':''} · {byteLabel(projectMetric.rgbaBytes)} estimated standalone image RGBA base-level memory.</p><p className="muted">Includes locally pinned assets and detected draft references. Not a measured runtime or download budget; model textures, dynamic loading, repetitions and compression are not included.</p><h3>Draft source references {draftInfo?`(v${draftInfo.version})`:''}</h3>{refs?<><p>{sourceMetric.count} of {refs.size} detected IDs in your library · {byteLabel(sourceMetric.bytes)} known unique file bytes.</p><p className="muted">Static source matches may be unused code; dynamically assembled references can be missed. Missing metadata is unknown.</p></>:<p className="muted">{draftError?`Source check unavailable: ${draftError}`:'Waiting for the requested draft source…'}</p>}<h3>Published credits</h3>{published?.live==null?<p className="muted">No published-version credits available. Draft provenance is not verified.</p>:<><p>Version v{published.live}</p>{published.uses?.length?<ul>{published.uses.map(u=><li key={u.pack}>{u.title} by {u.by} · {u.license} · {u.share}% requested</li>)}</ul>:<p className="muted">No pack credits recorded.</p>}</>}{published?.live!=null&&shares?.notForSale.length?<p className="bad" role="alert">Noncommercial terms: {shares.notForSale.join(', ')}. Review before commercial use.</p>:null}{creditsError&&<p className="bad">{creditsError}</p>}<small className="muted">Credits above reflect existing server records, not a payout or legal clearance. Source and derivative details appear on individual assets.</small></section>:!lib?<p className="muted">Opening your library…</p>:<>
+      <div className="content-filters"><input type="search" aria-label="Search content" placeholder="Search name, type, tag, ID…" value={find} onChange={e=>setFind(e.target.value)}/><select aria-label="Asset type" value={kind} onChange={e=>setKind(e.target.value)}><option value="">All types</option><option value="model">Models</option><option value="picture">Pictures</option><option value="sound">Sounds</option></select><select aria-label="Collection" value={collection} onChange={e=>setCollection(e.target.value)}><option value="">All collections</option>{collections.map(c=><option key={c}>{c}</option>)}</select><select aria-label="Sort assets" value={sort} onChange={e=>setSort(e.target.value as ContentSort)}><option value="recent">Recent</option><option value="name">Name</option><option value="size">Size</option><option value="triangles">Triangles</option></select><select aria-label="Draft reference filter" value={references} onChange={e=>setReferences(e.target.value as typeof references)}><option value="all">All references</option><option value="found" disabled={!refs}>Detected in draft</option><option value="not-found" disabled={!refs}>Not detected</option></select><button aria-pressed={favorites} onClick={()=>setFavorites(v=>!v)}>★ Favorites</button><button aria-pressed={layout==='grid'} onClick={()=>setLayout('grid')}>Grid</button><button aria-pressed={layout==='list'} onClick={()=>setLayout('list')}>List</button></div>
+      <details className="content-saved-searches"><summary>Saved searches ({searches.length})</summary><div className="row wrap"><input aria-label="Name saved search" placeholder="Name current search" value={searchName} maxLength={40} onChange={e=>setSearchName(e.target.value)}/><button disabled={!searchName.trim()} onClick={saveSearch}>Save search</button><select aria-label="Saved searches" value={chosenSearch} onChange={e=>useSearch(e.target.value)}><option value="">Choose saved search</option>{searches.map(s=><option key={s.name}>{s.name}</option>)}</select><button disabled={!chosenSearch} onClick={()=>{setSearches(old=>old.filter(s=>s.name!==chosenSearch));setChosenSearch('');}}>Remove search</button></div></details>
+      <small className="muted">{view==='project'?'Project view combines pinned assets with draft-source references. ':''}Pins, tags, collections and derivative notes are saved in this browser/account/project. {filtered.length} matching assets.</small>
+      {!!checked.size&&<div className="row wrap content-bulk"><b>{checked.size} selected</b><button onClick={()=>rememberMeta([...checked],{project:true})}>Pin to project</button><input aria-label="Collection for selected assets" placeholder="Collection name" maxLength={40} value={bulkCollection} onChange={e=>setBulkCollection(e.target.value)}/><button onClick={()=>{rememberMeta([...checked],{project:true,collection:bulkCollection.trim()});setChecked(new Set());}}>Set collection</button><button onClick={()=>setChecked(new Set())}>Clear selection</button></div>}
+      <div className="content-body"><div className="content-results"><div className={`content-items ${layout}`} aria-label="Asset results">{visible.map(a=><article key={a.id} className={`content-item${selected===a.id?' selected':''}`}><input type="checkbox" checked={checked.has(a.id)} aria-label={`Select ${a.name} for bulk action`} onChange={()=>toggleCheck(a.id)}/><button className="content-pick" aria-pressed={selected===a.id} onClick={()=>setSelected(a.id)}><AssetThumb key={a.id} asset={a} origin={gameOrigin}/><span><b>{a.name}</b><small>{a.kind} · {byteLabel(a.size)}{refs?.has(a.id)?' · source match':''}</small>{meta[a.id]?.collection&&<small>{meta[a.id]?.collection}</small>}</span></button><button className="content-star" aria-label={`Favorite ${a.name}`} aria-pressed={!!meta[a.id]?.favorite} onClick={()=>rememberMeta([a.id],{favorite:!meta[a.id]?.favorite})}>{meta[a.id]?.favorite?'★':'☆'}</button></article>)}</div>{!visible.length&&<p className="muted">{view==='project'?'No assets match this project view. Pin files from your personal library.':'No matching assets. Import or make one.'}</p>}{countPages>1&&<nav className="row wrap content-page" aria-label="Asset result pages"><button disabled={!currentPage} onClick={()=>setPage(p=>Math.max(0,p-1))}>Previous</button><small>{currentPage*PAGE+1}–{Math.min(filtered.length,(currentPage+1)*PAGE)} of {filtered.length}</small><button disabled={currentPage+1>=countPages} onClick={()=>setPage(currentPage+1)}>Next</button></nav>}</div>
+      {active?<AssetInspector key={active.id} asset={active} origin={gameOrigin} meta={meta[active.id]} source={assets.find(a=>a.id===meta[active.id]?.derivedFrom)}><div className="content-inspector-actions"><label>Name <input value={rename} maxLength={60} onChange={e=>setRename(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}} onBlur={()=>{if(rename.trim()&&rename!==active.name)void attempt('Renaming…',()=>api.renameAsset(active.id,rename.trim()));else setRename(active.name);}}/></label><label>Tags (comma separated) <input maxLength={330} value={tags} onChange={e=>setTags(e.target.value)} onBlur={()=>rememberMeta([active.id],{tags:cleanTags(tags)})}/></label><label>Collection <input maxLength={40} value={group} onChange={e=>setGroup(e.target.value)} onBlur={()=>rememberMeta([active.id],{collection:group.trim()})}/></label><div className="row wrap"><button aria-pressed={!!meta[active.id]?.project} onClick={()=>rememberMeta([active.id],{project:!meta[active.id]?.project})}>{meta[active.id]?.project?'Unpin from project':'Pin to project'}</button>{active.kind!=='sound'&&<button className="primary" onClick={()=>place(active)}>Put in world</button>}<button onClick={()=>context(active)}>{onContext?'Attach to wish':'Use in wish'}</button>{active.kind==='picture'&&<button onClick={()=>wish(active,'Use as a texture')}>Use as texture in wish</button>}{active.kind==='sound'&&<button onClick={()=>wish(active,'Use as sound')}>Use audio in wish</button>}<button onClick={()=>{if(navigator.clipboard)void navigator.clipboard.writeText(active.id).then(()=>setNotice('Content ID copied.'),()=>setNotice('Select the visible content ID to copy it.'));else setNotice('Select the visible content ID to copy it.');}}>Copy ID</button></div><div className="row wrap">{owner&&active.kind==='model'&&lib.can.tidy&&<button disabled={!!working||!!busy} onClick={()=>chooseSource('tidy',active)}>Optimize</button>}{owner&&active.kind==='model'&&lib.can.rig&&!active.clips&&<button disabled={!!working||!!busy} onClick={()=>chooseSource('rig',active)}>Make it walk</button>}{owner&&active.kind==='picture'&&lib.can.model&&<button disabled={!!working||!!busy} onClick={()=>chooseSource('model',active)}>Make 3D</button>}</div>{confirmRemove===active.id?<div className="content-remove"><small>Remove from your library? Games referencing this ID keep the file.</small><button disabled={!!busy} className="bad" onClick={()=>void attempt('Removing…',async()=>{await api.removeAsset(active.id);setSelected('');setConfirmRemove('');})}>Remove from library</button><button onClick={()=>setConfirmRemove('')}>Cancel</button></div>:<button className="quiet" onClick={()=>setConfirmRemove(active.id)}>Remove from library…</button>}</div></AssetInspector>:<aside className="content-inspector content-empty"><h3>Asset inspector</h3><p>Select an asset to preview it, inspect facts, organize it, or put it in the world.</p></aside>}</div>
+    </>}
+    <small className="content-foot muted">Drop files here to queue imports. Personal library files are reusable in all your games.</small>
+  </div>;
 }

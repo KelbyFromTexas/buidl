@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { runApiWish } from './api.ts';
+import { runApiWish, DEFAULT_MODEL } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { estimate } from './budget.ts';
@@ -67,6 +67,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     signal.throwIfAborted();
     if (known) {
       run.m.route = 'cached';
+      o.onEvent({ type: 'route', route: 'cached' });
       ok = true;
       return known;
     }
@@ -76,6 +77,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     const router = SMALL_MODEL();
     // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
     const classify: Classify = (system, text, sig) => run.time('classify', async () => {
+      o.onEvent({ type: 'route', route: 'classify', model: router });
       if (!client) return askCli(system, text, sig, { model: router, usage: (u) => run.use(u, router) });
       const m = await client.messages.create({ model: router, max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
@@ -84,6 +86,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     const plan = await planWish(o.wish, code, classify, signal, addons);
     signal.throwIfAborted();
     run.m.route = plan.route;
+    o.onEvent({ type: 'route', route: plan.route });
     if (plan.route === 'instant') {
       ok = true;
       return { code: assemble(writeTweaks(code, plan.tweaks)), summary: plan.summary!, tweaks: plan.tweaks };
@@ -95,6 +98,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     function build(m?: string) {
+      o.onEvent({ type: 'route', route: run.m.route, model: m ?? (process.env.GENIE_MODEL || DEFAULT_MODEL) });
       const test: typeof testGame = (candidate, opts) => testGame(assemble(candidate), { ...opts, quick: !!model && m === model });
       if (client) return runApiWish(input, { client, test, model: m, meter: run });
       return runCliWish(input, {
@@ -163,8 +167,10 @@ export async function plan(goal: string, signal?: AbortSignal, purse?: Purse): P
 export const cover = async (code: string) => (await testGame(code, { quick: true })).screenshot;
 
 /** A bot plays the game for a while. No model is used. */
-export async function playtest(code: string, signal?: AbortSignal) {
-  const solo = await testGame(code, { bot: 20, seed: Date.now() % 100000 + 1, signal });
+export async function playtest(code: string, signal?: AbortSignal, spec?: { mode: 'solo' | 'duo' | 'mobile'; seed: number }) {
+  if (spec?.mode === 'duo') return { ...(await testDuo(code, 8, signal)), screenshot: undefined, stats: undefined };
+  const solo = await testGame(code, { bot: 20, seed: spec?.seed ?? Date.now() % 100000 + 1, signal, ...(spec?.mode === 'mobile' ? { viewport: { width: 390, height: 844 } } : {}) });
+  if (spec) return solo;
   if (!solo.ok) return solo;
   // only a game that works alone is worth trying with company
   const duo = await testDuo(code, 8, signal);
