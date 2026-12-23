@@ -590,17 +590,12 @@ test('the genie stands on his own ground, and never under it', async () => {
   world.ground(hills);
   const genie = createGenie(world, {});
   const run = () => { for (let i = 0; i < 90; i++) { step(world, {}, DT); genie.update(DT); } };
-  run();
   const pos = genie.figure.position;
-  assert.ok(Math.abs(pos.x - world.me.pos.x) > 1, 'beside the player');
-  near(pos.y, hills(pos.x), 0.05);
-  // on a box the player's height wins
-  const step_ = box(6);
-  step_.position.set(0, 2, 0);
-  world.addSolid(step_);
-  world.me.pos.set(0, 5, 0);
-  run();
-  near(pos.y, world.me.pos.y, 0.05);
+  // wherever he wanders, he stands on the land under himself
+  for (let i = 0; i < 4; i++) {
+    run();
+    near(pos.y, hills(pos.x), 0.05);
+  }
   // a low custom camera cannot bury him
   world.controller.mode = 'none';
   world.ground(3);

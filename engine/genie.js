@@ -1,4 +1,5 @@
-// The Genie: a companion who floats beside the local player and talks in a speech bubble.
+// The Genie: a character who roams the world on his own, comes over when there is magic to do, and talks in a
+// speech bubble.
 // He lives in his own scene, drawn over the game's, so a game can neither lose nor collide with him.
 import * as THREE from 'three';
 import { toonStyle } from './kit.js';
@@ -6,6 +7,7 @@ import { toonStyle } from './kit.js';
 const TAU = Math.PI * 2;
 const SKIN = 0x45d9cb, PALE = 0x7eeadd, HAIR = 0x2e2150, VIOLET = 0x8b55d9, PLUM = 0x6b3fb5;
 const PINK = 0xff5d8f, GOLD = 0xffc62e, WHITE = 0xffffff, INK = 0x231a33;
+const FAR = 24; // further than this from the player and he comes looking
 
 /** Builds the figure facing +z, floating: his tail ends just above y=0. Toon shaded, like the kit. */
 function build() {
@@ -108,6 +110,35 @@ function build() {
   return { root, body, head, eyes, mouth, arms, tail, shadow, sparks };
 }
 
+/**
+ * Where he goes next. He picks his own spots around the player, lingers, moves on; when busy he comes to the
+ * player's side; left far behind, he hurries back. `state` is { x, z, goal, rest }.
+ */
+export function roam(state, dt, me, forward, busy, rand = Math.random) {
+  const from = Math.hypot(state.x - me.x, state.z - me.z);
+  if (busy) {
+    // a little ahead and to the right, where the player can see him
+    state.goal = { x: me.x + forward.x * 2 - forward.z * 2, z: me.z + forward.z * 2 + forward.x * 2 };
+    state.rest = 0;
+  } else if (from > FAR || !state.goal || (state.rest <= 0 && Math.hypot(state.goal.x - state.x, state.goal.z - state.z) < 0.3)) {
+    // mostly somewhere in front, so he is seen going about his business; now and then he slips away
+    const a = Math.atan2(forward.z, forward.x) + (rand() - 0.5) * (rand() < 0.85 ? 1.8 : TAU), r = 4 + rand() * 9;
+    state.goal = { x: me.x + Math.cos(a) * r, z: me.z + Math.sin(a) * r };
+    state.rest = 1.5 + rand() * 3.5; // how long he looks around once there
+  }
+  const dx = state.goal.x - state.x, dz = state.goal.z - state.z;
+  const left = Math.hypot(dx, dz);
+  if (left < 0.3) {
+    state.rest -= dt;
+    return state;
+  }
+  const pace = from > FAR ? 18 : busy ? 9 : 3.2;
+  const step = Math.min(left, pace * dt);
+  state.x += (dx / left) * step;
+  state.z += (dz / left) * step;
+  return state;
+}
+
 export function createGenie(world, bubble) {
   const scene = new THREE.Scene();
   const figure = build();
@@ -115,7 +146,8 @@ export function createGenie(world, bubble) {
   sun.position.set(22, 34, 18);
   scene.add(figure.root, new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25), sun);
 
-  const offset = new THREE.Vector3();
+  const wander = { x: 0, z: 0, goal: null, rest: 0 };
+  let height = 0;
   const target = new THREE.Vector3();
   const last = new THREE.Vector3();
   const forward = new THREE.Vector3();
@@ -125,7 +157,6 @@ export function createGenie(world, bubble) {
   let hideAt = 0;
   let time = 0;
   let speed = 0;
-  let drop = 0; // how far his ground is below or above the player's
   let heading = 0;
   let placed = false;
   const up = new THREE.Vector3(0, 1, 0);
@@ -148,34 +179,29 @@ export function createGenie(world, bubble) {
     forward.normalize();
     right.set(-forward.z, 0, forward.x);
 
-    // Stand beside the player; games that park `me` somewhere else get him beside the view instead.
     const mode = world.controller.mode;
     const attached = mode !== 'none' && camera.position.distanceTo(me.pos) < 40;
+    const pos = figure.root.position;
+    const busy = mood !== 'idle';
     if (attached) {
-      const ahead = mode === 'first' ? 3 : 0.6;
-      target.copy(right).multiplyScalar(mode === 'first' ? 1.5 : 1.8).addScaledVector(forward, ahead);
+      // he starts beside the player, then goes his own way
+      if (!placed) Object.assign(wander, { x: me.pos.x + right.x * 1.8, z: me.pos.z + right.z * 1.8, goal: null, rest: 0 });
+      roam(wander, dt, me.pos, forward, busy);
+      const ground = world.groundAt(wander.x, wander.z);
+      const wanted = Number.isFinite(ground) ? ground : me.pos.y;
+      // follow the land exactly, and ease up or down only over a step such as the edge of a box
+      height = !placed || Math.abs(wanted - height) < 0.5 ? wanted : height + (wanted - height) * Math.min(1, dt * 10);
+      pos.set(wander.x, Math.max(height, Number.isFinite(ground) ? ground : height), wander.z);
     } else {
+      // games that park the player and drive the camera get him beside the view
       target.copy(camera.position).addScaledVector(forward, 7).addScaledVector(right, -3);
       target.y = camera.position.y - 2.5;
+      if (!placed) pos.copy(target);
+      else pos.lerp(target, 1 - Math.exp(-dt * 5));
+      const under = world.groundAt(pos.x, pos.z);
+      if (Number.isFinite(under)) pos.y = Math.max(pos.y, under); // never under the ground
     }
-    if (!placed) offset.copy(target);
-    else offset.lerp(target, 1 - Math.exp(-dt * 5));
-
-    const pos = figure.root.position;
-    pos.copy(offset);
-    if (attached) {
-      pos.add(me.pos);
-      pos.y = me.pos.y;
-    }
-    // On open ground he follows the land under himself. Beside a player on a box or in the air, he keeps
-    // the player's height.
-    const ground = world.groundAt(pos.x, pos.z);
-    const solid = Number.isFinite(ground);
-    let wanted = 0;
-    if (attached && solid && me.onGround && Math.abs(me.pos.y - world.groundAt(me.pos.x, me.pos.z)) < 0.05) wanted = ground - me.pos.y;
-    drop = placed ? drop + (wanted - drop) * Math.min(1, dt * 14) : wanted;
-    if (attached) pos.y += drop;
-    if (solid && (!attached || wanted)) pos.y = Math.max(pos.y, ground); // never under the ground
+    const solid = Number.isFinite(world.groundAt(pos.x, pos.z));
     const moved = placed ? Math.hypot(pos.x - last.x, pos.z - last.z) / Math.max(dt, 1e-3) : 0;
     speed += (Math.min(moved, 60) - speed) * Math.min(1, dt * 8);
 
@@ -187,7 +213,7 @@ export function createGenie(world, bubble) {
     last.copy(pos);
     placed = true;
 
-    const flying = speed > 11 || (attached && !me.onGround);
+    const flying = speed > 11;
     const gliding = speed > 0.6 && !flying;
     figure.root.rotation.y = heading + (mood === 'happy' ? time * 9 : 0);
     figure.body.rotation.x = flying ? 0.45 : gliding ? 0.18 : 0;
@@ -237,6 +263,8 @@ export function createGenie(world, bubble) {
     point.project(world.camera);
     const w = window.innerWidth, h = window.innerHeight;
     const behind = point.z > 1;
+    // chatter from somewhere off screen is just clutter; news about a wish still shows
+    bubble.style.visibility = mood === 'idle' && (behind || Math.abs(point.x) > 1.1) ? 'hidden' : '';
     const halfW = bubble.offsetWidth / 2;
     const x = behind ? halfW + 12 : ((point.x + 1) / 2) * w;
     const y = behind ? h - 90 : ((1 - point.y) / 2) * h;

@@ -55,3 +55,25 @@ test('a plan is a short list of wishes, and nothing else gets through', async ()
   assert.deepEqual(await planSteps('g', async () => 'Sure: ["Build the arena", "", 4, "Add rounds"]'), ['Build the arena', 'Add rounds']);
   assert.deepEqual(await planSteps('g', async () => 'no'), []);
 });
+
+test('the genie wanders off by himself, comes when busy and never gets lost', async () => {
+  const { roam } = await import('../engine/genie.js');
+  const me = { x: 0, z: 0 }, ahead = { x: 0, z: -1 };
+  let n = 7;
+  const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
+  const g = { x: 1.8, z: 0, goal: null as null | { x: number; z: number }, rest: 0 };
+  const far = () => Math.hypot(g.x - me.x, g.z - me.z);
+  let most = 0;
+  const spots = new Set<string>();
+  for (let i = 0; i < 1800; i++) {
+    roam(g, 1 / 30, me, ahead, false, rand);
+    most = Math.max(most, far());
+    spots.add(`${g.goal!.x},${g.goal!.z}`);
+  }
+  assert.ok(spots.size >= 4 && most > 6 && most < 20, `${spots.size} spots, ${most}`);
+  for (let i = 0; i < 150; i++) roam(g, 1 / 30, me, ahead, true, rand);
+  assert.ok(far() < 3.2);
+  g.x = 200;
+  for (let i = 0; i < 400; i++) roam(g, 1 / 30, me, ahead, false, rand);
+  assert.ok(far() < 25);
+});
