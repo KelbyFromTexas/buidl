@@ -10,6 +10,7 @@ import type { Asset } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { newId, ROOT, writeAtomic } from './files.ts';
+import type { Purse } from './ledger.ts';
 import { takePaidRun } from './limits.ts';
 import { cleanText } from './store.ts';
 import type { GenieLoader } from './wish.ts';
@@ -22,8 +23,13 @@ export type MakerOptions = {
   /** Counts a free making against the day's wishes. */
   takeFree(userId: string, ip: string): Promise<void>;
   meshyKey?: string; elevenKey?: string; blender?: string | null; paidPerDay: number; paidPerUser: number;
+  /** What a job costs the game that pays for it, in dollars. */
+  prices?: Partial<Record<Make, number>>;
   meshyUrl?: string; elevenUrl?: string; pollMs?: number;
 };
+
+/** Adds or takes back the price of one request. */
+type Bill = (times: 1 | -1) => void;
 
 /** The newest Blender in its usual place on this computer. */
 export function findBlender(): string | null {
@@ -59,15 +65,18 @@ export function createMaker(o: MakerOptions) {
   const eleven = o.elevenUrl ?? 'https://api.elevenlabs.io';
 
   /** One request to a paid service. Never repeated by itself: a second try could be charged twice. */
-  async function call(service: string, url: string, key: Record<string, string>, body: unknown, signal: AbortSignal): Promise<Response> {
+  async function call(service: string, url: string, key: Record<string, string>, body: unknown, signal: AbortSignal, bill?: Bill): Promise<Response> {
+    // counted before it leaves: when no answer comes back, the service may well have done the work
+    if (body !== undefined) bill?.(1);
     const res = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: { ...key, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal, redirect: 'error' });
     if (res.ok) return res;
+    if (body !== undefined) bill?.(-1); // a plain no costs nothing
     console.error(service, res.status, (await res.text().catch(() => '')).slice(0, 300));
     throw new HttpError(502, res.status === 402 ? `${service} is out of credits` : res.status === 401 ? `${service} refused the server's key` : `${service} could not make that (${res.status})`);
   }
-  async function meshyTask(at: string, body: unknown, job: Job, signal: AbortSignal): Promise<any> {
+  async function meshyTask(at: string, body: unknown, job: Job, signal: AbortSignal, bill: Bill): Promise<any> {
     const key = { Authorization: `Bearer ${o.meshyKey}` };
-    const { result: id } = await (await call('Meshy', `${meshy}/${at}`, key, body, signal)).json() as { result: string };
+    const { result: id } = await (await call('Meshy', `${meshy}/${at}`, key, body, signal, bill)).json() as { result: string };
     if (!/^[\w-]{1,80}$/.test(String(id))) throw new HttpError(502, 'Meshy gave an unexpected answer');
     for (;;) {
       await sleep(o.pollMs ?? 5000, signal);
@@ -75,6 +84,7 @@ export function createMaker(o: MakerOptions) {
       if (!res?.ok) continue; // a failed look says nothing about the task itself
       const task = await res.json() as any;
       if (task.status === 'SUCCEEDED') return task;
+      if (task.status === 'FAILED' || task.status === 'CANCELED') bill(-1);
       if (task.status === 'FAILED' || task.status === 'CANCELED') throw new HttpError(502, `Meshy could not make that. ${cleanText(task.task_error?.message, 160)}`.trim());
       job.note = `${job.note.replace(/ \d+%$/, '')} ${Math.round(Number(task.progress) || 0)}%`;
     }
@@ -122,7 +132,10 @@ export function createMaker(o: MakerOptions) {
     return { picture: awake, effect: awake, tidy: !!o.blender, model: !!o.meshyKey, rig: !!o.meshyKey, voice: !!o.elevenKey, music: !!o.elevenKey, sound: !!o.elevenKey };
   }
 
-  async function work(job: Job, userId: string, prompt: string, source: Asset | null, signal: AbortSignal): Promise<void> {
+  async function work(job: Job, userId: string, prompt: string, source: Asset | null, signal: AbortSignal, purse?: Purse): Promise<void> {
+    // the price of a job is shared out over the requests it takes
+    const each = (o.prices?.[job.kind] ?? 0) / (job.kind === 'model' && !source ? 2 : 1);
+    const bill: Bill = (times) => purse?.spend(times * each);
     const keep = async (data: Buffer, name = job.name) => {
       const a = await addAsset(userId, name, data, job.kind);
       job.assets.push(a.id);
@@ -135,7 +148,7 @@ export function createMaker(o: MakerOptions) {
         const module = (await o.load())!;
         const mode = module.genieMode() as 'api' | 'claude-cli';
         say(job.kind === 'picture' ? 'Drawing' : 'Mixing');
-        return keep(await (job.kind === 'picture' ? module.drawPicture! : module.makeEffect!)(mode, prompt, signal));
+        return keep(await (job.kind === 'picture' ? module.drawPicture! : module.makeEffect!)(mode, prompt, signal, purse));
       }
       case 'tidy': say('Tidying in Blender'); return keep(await tidy(source!, signal), `${source!.name} tidy`);
       case 'model': {
@@ -145,17 +158,17 @@ export function createMaker(o: MakerOptions) {
           say('Sculpting from the picture');
           const type = { png: 'png', jpg: 'jpeg', webp: 'webp' }[source.id.split('.')[1]!];
           const image_url = `data:image/${type};base64,${(await readAsset(source.id))!.toString('base64')}`;
-          return keep(await download((await meshyTask('v1/image-to-3d', { image_url, should_texture: true, ...shape }, job, signal)).model_urls?.glb, signal));
+          return keep(await download((await meshyTask('v1/image-to-3d', { image_url, should_texture: true, ...shape }, job, signal, bill)).model_urls?.glb, signal));
         }
         say('Sculpting');
-        const rough = await meshyTask('v2/text-to-3d', { mode: 'preview', prompt, ...shape }, job, signal);
+        const rough = await meshyTask('v2/text-to-3d', { mode: 'preview', prompt, ...shape }, job, signal, bill);
         say('Painting');
-        return keep(await download((await meshyTask('v2/text-to-3d', { mode: 'refine', preview_task_id: rough.id }, job, signal)).model_urls?.glb, signal));
+        return keep(await download((await meshyTask('v2/text-to-3d', { mode: 'refine', preview_task_id: rough.id }, job, signal, bill)).model_urls?.glb, signal));
       }
       case 'rig': {
         say('Fitting a skeleton');
         const model_url = `data:application/octet-stream;base64,${(await readAsset(source!.id))!.toString('base64')}`;
-        const { result } = await meshyTask('v1/rigging', { model_url }, job, signal);
+        const { result } = await meshyTask('v1/rigging', { model_url }, job, signal, bill);
         await keep(await download(result?.rigged_character_glb_url, signal), `${source!.name} rigged`);
         for (const [url, what] of [[result?.basic_animations?.walking_armature_glb_url, 'walk'], [result?.basic_animations?.running_armature_glb_url, 'run']]) {
           if (url) await keep(await download(url, signal), `${source!.name} ${what}`);
@@ -167,10 +180,10 @@ export function createMaker(o: MakerOptions) {
         const { voices } = await (await call('ElevenLabs', `${eleven}/v2/voices?page_size=1`, xi, undefined, signal)).json() as { voices: { voice_id: string }[] };
         const voice = process.env.ELEVENLABS_VOICE || voices[0]?.voice_id;
         if (!voice) throw new HttpError(502, 'The ElevenLabs account has no voices');
-        return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/text-to-speech/${encodeURIComponent(voice)}`, xi, { text: prompt, model_id: 'eleven_multilingual_v2' }, signal)));
+        return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/text-to-speech/${encodeURIComponent(voice)}`, xi, { text: prompt, model_id: 'eleven_multilingual_v2' }, signal, bill)));
       }
-      case 'music': say('Composing'); return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/music`, xi, { prompt, music_length_ms: 30_000, force_instrumental: true }, signal)));
-      case 'sound': say('Recording'); return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/sound-generation`, xi, { text: prompt }, signal)));
+      case 'music': say('Composing'); return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/music`, xi, { prompt, music_length_ms: 30_000, force_instrumental: true }, signal, bill)));
+      case 'sound': say('Recording'); return keep(await bytes(await call('ElevenLabs', `${eleven}/v1/sound-generation`, xi, { text: prompt }, signal, bill)));
     }
   }
 
@@ -189,7 +202,7 @@ export function createMaker(o: MakerOptions) {
     stop: () => stop.abort(new Error('The server is closing')),
     idle: () => photos,
     list: (userId: string): Job[] => [...jobs.values()].filter((j) => j.userId === userId).map(({ userId: _, ...j }) => j),
-    async start(user: User, ip: string, body: Record<string, unknown>): Promise<Job> {
+    async start(user: User, ip: string, body: Record<string, unknown>, hold?: (kind: Exclude<Make, 'tidy'>, what: string) => Purse | null): Promise<Job> {
       const kind = MAKES.find((k) => k === body.kind);
       if (!kind) throw new HttpError(400, 'Pick what to make');
       if (!(await able())[kind]) throw new HttpError(503, 'This server cannot make that yet');
@@ -205,12 +218,14 @@ export function createMaker(o: MakerOptions) {
       if (busy.length >= 4) throw new HttpError(503, 'The workshop is busy. Try again in a minute.');
       const job = { id: newId(), kind, name: cleanText(source?.name ?? prompt, 40), status: 'working' as Job['status'], note: 'Starting', at: Date.now(), assets: [] as string[], userId: user.id };
       jobs.set(job.id, job); // claimed before the next await
+      let purse: Purse | undefined;
       try {
+        if (kind !== 'tidy') purse = hold?.(kind, job.name) ?? undefined;
         if (kind === 'picture' || kind === 'effect') await o.takeFree(user.id, ip);
         else if (kind !== 'tidy') await takePaidRun(user.id, o.paidPerUser, o.paidPerDay);
-      } catch (e) { jobs.delete(job.id); throw e; }
+      } catch (e) { jobs.delete(job.id); purse?.end(); throw e; }
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(kind === 'model' || kind === 'rig' ? 30 * 60_000 : 5 * 60_000)]);
-      void work(job, user.id, prompt, source, signal).then(
+      void work(job, user.id, prompt, source, signal, purse).finally(() => purse?.end()).then(
         () => { job.status = 'done'; job.note = 'Ready'; },
         (e) => {
           job.status = 'failed';

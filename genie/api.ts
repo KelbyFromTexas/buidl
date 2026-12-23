@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { applyEdit, takeMemory, tidySummary } from './code.ts';
 import type { Usage } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
-import { GenieError } from './types.ts';
+import { GenieError, SPENT } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-6';
@@ -108,6 +108,10 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       o.signal?.throwIfAborted();
+      if (o.purse?.empty()) {
+        if (passing !== null) return { code: passing, summary: 'This job\'s budget is used up, so this is the last version that worked.' };
+        throw new GenieError(SPENT);
+      }
       o.onEvent({ type: 'status', text: turn === 0 ? 'The Genie is thinking...' : 'The Genie is working...' });
 
       // Text that turns out to precede a tool call is narration; text that ends the run is the summary.

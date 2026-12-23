@@ -13,7 +13,7 @@ import { readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
 import { testGame, warmBrowser } from './test-game.ts';
 import { GenieError } from './types.ts';
-import type { WishInput, WishResult } from './types.ts';
+import type { Purse, WishInput, WishResult } from './types.ts';
 
 export type { GenieEvent, WishInput, WishResult } from './types.ts';
 export { testGame } from './test-game.ts';
@@ -60,7 +60,7 @@ async function grant(o: WishInput): Promise<WishResult> {
   const deadline = AbortSignal.timeout(WISH_TIMEOUT_MS);
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
   const input = { ...o, signal };
-  const run = meter();
+  const run = meter(o.purse);
   let ok = false;
   try {
     o.onEvent({ type: 'status', text: 'The Genie is listening...' });
@@ -106,7 +106,7 @@ async function grant(o: WishInput): Promise<WishResult> {
     try {
       result = await build(model);
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || o.purse?.empty()) throw err;
       if (model && (err instanceof GenieError || isDown(err))) {
         run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
         o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
@@ -135,10 +135,10 @@ async function grant(o: WishInput): Promise<WishResult> {
 }
 
 /** Steps for a big goal. Writes no code. */
-export async function plan(goal: string, signal?: AbortSignal): Promise<string[]> {
+export async function plan(goal: string, signal?: AbortSignal, purse?: Purse): Promise<string[]> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
-  const run = meter();
+  const run = meter(purse);
   run.m.route = 'plan';
   let ok = false;
   try {

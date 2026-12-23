@@ -114,6 +114,14 @@ history. The developer numbers are at `/dev` (local CLI mode, or `GENIE_METRICS=
 settings and reused wishes keep working. If the main model is unreachable, the wish is retried once on
 `GENIE_FALLBACK_MODEL` (Sonnet).
 
+## Budgets
+A game can pay for its own genie (studio, Budget). `server/ledger.ts` keeps the books in `data/ledger.sqlite`: credits and charges
+are lines that the database refuses to change or remove, in millionths of a dollar, and a balance is their sum. Work holds money first, writes
+down each model call's cost as it happens, and gives the rest back when it ends. No new model call starts once the held money is used; a call already
+under way may run over, which the site pays, so a balance never goes below zero. After a crash, open work is charged for what it had used.
+**Test credits only**: they are worth nothing, and no money comes in or goes out. The daily limits above still apply to everybody.
+One server process per `DATA_DIR`: starting a second one would settle the first one's open work.
+
 ## Add-ons
 A self-contained feature the genie builds (a race, a boss) is written as a marked block. Once it passes the
 play-test on its own it joins your private library (`data/addons/`). "add a ring race" then installs it in any of

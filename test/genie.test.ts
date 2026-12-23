@@ -157,6 +157,17 @@ test('api: falls back to the last passing version when it cannot finish', async 
   assert.equal(r.code, 'export default { good: 1 }');
 });
 
+test('api: when the budget runs out, a version that passed is kept', async () => {
+  const run = (turns: Turn[], calls: number) => {
+    let left = calls;
+    return runApiWish({ ...wish(), purse: { spend() {}, empty: () => left-- <= 0 } }, { client: fakeClient(turns), test: fakeTester() });
+  };
+  const write = use('write_game', { code: 'export default { n: 3 }' });
+  const r = await run([{ stop: 'tool_use', content: [write, use('test_game')] }], 1);
+  assert.deepEqual([r.code, /budget/.test(r.summary)], ['export default { n: 3 }', true]);
+  await assert.rejects(run([{ stop: 'tool_use', content: [write] }], 1), /Nothing was changed/);
+});
+
 test('api: stop reasons', async () => {
   const run = (turns: Turn[]) => runApiWish(wish(), { client: fakeClient(turns), test: fakeTester() });
   const write = use('write_game', { code: 'export default { n: 2 }' });

@@ -4,6 +4,7 @@ import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
+import type { Ledger, Purse } from './ledger.ts';
 import { takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory } from './store.ts';
@@ -18,14 +19,14 @@ export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: numbe
 
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
-  plan?(goal: string, signal?: AbortSignal): Promise<string[]>;
-  drawPicture?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer>;
-  makeEffect?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer>;
+  plan?(goal: string, signal?: AbortSignal, purse?: Purse): Promise<string[]>;
+  drawPicture?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
+  makeEffect?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
   photograph?(assetId: string): Promise<Buffer | undefined>;
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal): Promise<Playtest & { screenshot?: Buffer }>;
   grantWish(o: {
-    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
+    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string; purse?: Purse;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
@@ -55,7 +56,7 @@ export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
 };
 
-export function createWisher(load: GenieLoader, o: WishOptions) {
+export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) {
   const running = new Map<string, AbortController>(); // by game id
   const byIp = new Map<string, number>(); // runs in progress per address
   const testing = new Set<string>(); // owners with a bot playing
@@ -111,14 +112,18 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
     },
 
     /** A plan costs a model call, so it counts as a wish. */
-    async plan(ip: string, user: User, text: string): Promise<string[]> {
+    async plan(ip: string, user: User, game: Game, text: string): Promise<string[]> {
       const module = await genie();
       if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
-      await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+      const purse = ledger.hold(game.id, 'plan', text) ?? undefined;
       try {
-        return await module.plan(text, AbortSignal.timeout(60_000));
+        await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+        return await module.plan(text, AbortSignal.timeout(60_000), purse);
       } catch (err) {
+        if (err instanceof HttpError) throw err;
         throw new HttpError(502, cleanText((err as Error)?.message, 300) || 'The genie could not plan that');
+      } finally {
+        purse?.end();
       }
     },
 
@@ -134,7 +139,9 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
       byIp.set(ip, (byIp.get(ip) ?? 0) + 1);
       let timer: NodeJS.Timeout | undefined;
       let beat: NodeJS.Timeout | undefined;
+      let purse: Purse | undefined;
       try {
+        purse = ledger.hold(game.id, 'wish', text) ?? undefined;
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -162,6 +169,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
           const work = module.grantWish({
             gameId: game.id,
             owner: user.id,
+            purse,
             code: await readCode(game.id, 'draft'),
             wish: text,
             history: await wishHistory(game.id),
@@ -176,6 +184,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
           const summary = cleanText(result.summary, 2000);
           const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) });
           await onSaved?.(version);
+          purse?.end(); // before the page hears it is done, so the balance it then asks for is right
           emit({ type: 'done', version, summary, tweaks: result.tweaks });
         } catch (err) {
           emit({ type: 'error', message: cleanText((err as Error)?.message, 500) || 'The wish failed' });
@@ -184,6 +193,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
       } finally {
         clearTimeout(timer);
         clearInterval(beat);
+        purse?.end();
         running.delete(game.id);
         const left = byIp.get(ip)! - 1;
         if (left) byIp.set(ip, left);

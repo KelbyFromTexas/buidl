@@ -2,6 +2,8 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { price } from './cost.ts';
+import { GenieError, SPENT } from './types.ts';
+import type { Purse } from './types.ts';
 
 export type Usage = { input: number; output: number; cacheRead: number };
 export type Metric = {
@@ -63,12 +65,13 @@ export async function summary(from = file()) {
   };
 }
 
-export function meter() {
+export function meter(purse?: Purse) {
   const t0 = performance.now();
   const m: Metric = { at: Date.now(), route: 'deep', ok: false, total: 0, classify: 0, context: 0, model: 0, test: 0, usage: { input: 0, output: 0, cacheRead: 0 } };
   return {
     m,
     async time<T>(key: 'classify' | 'context' | 'model' | 'test', work: () => Promise<T>): Promise<T> {
+      if ((key === 'model' || key === 'classify') && purse?.empty()) throw new GenieError(SPENT);
       const from = performance.now();
       try {
         return await work();
@@ -77,7 +80,9 @@ export function meter() {
       }
     },
     use(u: Partial<Usage>, model = ''): void {
-      m.cost = (m.cost ?? 0) + price(model, { input: 0, output: 0, cacheRead: 0, ...u });
+      const cost = price(model, { input: 0, output: 0, cacheRead: 0, ...u });
+      m.cost = (m.cost ?? 0) + cost;
+      purse?.spend(cost);
       for (const k of ['input', 'output', 'cacheRead'] as const) m.usage[k] += u[k] ?? 0;
     },
     async save(ok: boolean): Promise<void> {

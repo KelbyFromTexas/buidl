@@ -6,10 +6,11 @@ import { dailyBudget } from './cost.ts';
 import { meter, spentToday } from './metrics.ts';
 import { launch, testGame } from './test-game.ts';
 import { GenieError } from './types.ts';
+import type { Purse } from './types.ts';
 
-async function ask(mode: 'api' | 'claude-cli', route: string, system: string, text: string, model: string, signal: AbortSignal): Promise<string> {
+async function ask(mode: 'api' | 'claude-cli', route: string, system: string, text: string, model: string, signal: AbortSignal, purse?: Purse): Promise<string> {
   if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget. Making opens again tomorrow.');
-  const run = meter();
+  const run = meter(purse);
   run.m.route = route;
   let ok = false;
   try {
@@ -49,8 +50,8 @@ export async function rasterize(svg: string, side = 512): Promise<Buffer> {
   }
 }
 
-export async function drawPicture(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer> {
-  const reply = await ask(mode, 'draw', DRAW, prompt, FAST_MODEL(), signal);
+export async function drawPicture(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
+  const reply = await ask(mode, 'draw', DRAW, prompt, FAST_MODEL(), signal, purse);
   const svg = /<svg[\s\S]*<\/svg>/i.exec(reply)?.[0];
   if (!svg || svg.length > 200_000) throw new GenieError(reply && !svg ? `The Genie did not draw that: ${reply.slice(0, 160)}` : 'The drawing did not work out. Try again.');
   return rasterize(svg);
@@ -101,8 +102,8 @@ export function renderEffect(recipe: unknown): Buffer {
   return wav;
 }
 
-export async function makeEffect(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer> {
-  const reply = await ask(mode, 'effect', SOUND, prompt, SMALL_MODEL(), signal);
+export async function makeEffect(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
+  const reply = await ask(mode, 'effect', SOUND, prompt, SMALL_MODEL(), signal, purse);
   let recipe: unknown;
   try { recipe = JSON.parse(/\{[\s\S]*\}/.exec(reply)?.[0] ?? ''); } catch { throw new GenieError('That sound did not work out. Try again.'); }
   return renderEffect(recipe);

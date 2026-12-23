@@ -4,6 +4,7 @@ import { auth, playerFor, type Config } from '../auth.ts';
 import { Assets } from '../Assets.tsx';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
+import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
@@ -22,7 +23,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -192,6 +193,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
         <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>
+        <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
         <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
@@ -241,13 +243,15 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             {drawer === 'edit' ? (
               <Editor key={`${reload}${run.running}`} gameId={id} link={link} locked={run.running} onSaved={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
             ) : drawer === 'assets' ? (
-              <Assets gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
+              <Assets gameId={id} gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'code' ? (
               <CodeEditor gameId={id} draft={game.draft} locked={run.running} onSaved={() => void refresh()} />
             ) : drawer === 'inspect' ? (
               <Inspector gameId={id} draft={game.draft} locked={run.running} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={() => void refresh()} />
             ) : drawer === 'token' ? (
               <Token gameId={id} published={game.live !== null} />
+            ) : drawer === 'budget' ? (
+              <Budget gameId={id} finished={run.finished} />
             ) : drawer === 'details' ? (
               <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))}
                 onCopy={() => change(async () => navigate(`/g/${(await api.remix(id)).id}`))}

@@ -12,6 +12,7 @@ import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
 import { createChain, networksFromEnv } from './chain.ts';
 import type { ChainOptions } from './chain.ts';
+import { openLedger } from './ledger.ts';
 import * as tokens from './tokens.ts';
 import { createMaker, findBlender } from './make.ts';
 import type { MakerOptions } from './make.ts';
@@ -28,6 +29,7 @@ export type ServerOptions = {
   maker?: Partial<MakerOptions>;
   gamesRepo?: GamesRepo | null;
   chain?: ChainOptions;
+  testCredits?: boolean;
   dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
   writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
   helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -40,6 +42,14 @@ const num = (value: string | undefined, fallback: number) => {
   const n = Number(value);
   return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 };
+
+/** MAKE_PRICES={"model":0.8}: what paid making costs a game, in dollars. */
+function makePrices(raw: string | undefined): Record<string, number> {
+  if (!raw) return {};
+  const p = JSON.parse(raw) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(p)) if (!['model', 'rig', 'voice', 'music', 'sound'].includes(k) || typeof v !== 'number' || !(v > 0 && v <= 100)) throw new Error(`MAKE_PRICES: ${k} is not a price`);
+  return p as Record<string, number>;
+}
 
 function listen(server: Server, port: number, host: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -83,6 +93,7 @@ export async function startServers(o: ServerOptions = {}) {
     privyKey: o.privyKey ?? env.PRIVY_VERIFICATION_KEY,
   });
   const trustProxy = o.trustProxy ?? env.TRUST_PROXY === '1';
+  const ledger = openLedger({ testCredits: o.testCredits ?? env.TEST_CREDITS !== '0', prices: makePrices(env.MAKE_PRICES) });
   const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
     perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
     perIp: o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50),
@@ -90,8 +101,9 @@ export async function startServers(o: ServerOptions = {}) {
     overall: o.globalDailyLimit ?? num(env.GENIE_GLOBAL_DAILY_LIMIT, 200),
     concurrency: o.genieConcurrency ?? num(env.GENIE_CONCURRENCY, 4),
     timeoutMs: o.genieTimeoutMs ?? 21 * 60_000, // past the genie's own 20 minute limit, which says more
-  });
+  }, ledger);
   const maker = createMaker({
+    prices: ledger.prices,
     load: o.loadGenie ?? loadGenieModule,
     takeFree: (user, ip) => takeGenieRun(user, ip, o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50), o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50), o.globalDailyLimit ?? num(env.GENIE_GLOBAL_DAILY_LIMIT, 200)),
     meshyKey: env.MESHY_API_KEY, elevenKey: env.ELEVENLABS_API_KEY,
@@ -104,7 +116,7 @@ export async function startServers(o: ServerOptions = {}) {
   gamesRepo?.all().catch((err) => console.error('games repo:', (err as Error).message));
   const chain = createChain(o.chain ?? { networks: networksFromEnv(), sponsor: env.SOLANA_SPONSOR === '1', sponsorPerUser: num(env.SPONSORED_PER_USER, 100), sponsorPerDay: num(env.SPONSORED_PER_DAY, 2000) });
   const api = createApi({
-    auth, chain, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
+    auth, chain, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -154,6 +166,7 @@ export async function startServers(o: ServerOptions = {}) {
       appServer.closeAllConnections();
       gameServer.closeAllConnections();
       await Promise.all(closed);
+      setTimeout(() => ledger.close(), 0); // after the last runs have closed their accounts
     },
   };
 }

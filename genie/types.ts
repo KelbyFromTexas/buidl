@@ -7,7 +7,12 @@ export type GenieEvent =
   | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> }
   | { type: 'error'; message: string };
 
+/** The money of one piece of work, when somebody is billed for it. */
+export type Purse = { spend(dollars: number): void; empty(): boolean };
+export const SPENT = 'This used up the budget for one job. Nothing was changed. Raise the limit under Budget, or ask for less at once.';
+
 export type WishInput = {
+  purse?: Purse;
   gameId: string;
   code: string;
   wish: string;

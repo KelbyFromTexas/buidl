@@ -13,7 +13,7 @@ const KINDS = [['', 'All'], ['model', 'Models'], ['picture', 'Pictures'], ['soun
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
 /** The owner's library: files they brought or had made, for all their games. */
-export function Assets({ gameOrigin, onPlace, onWish }: { gameOrigin: string; onPlace(a: Asset): void; onWish(text: string): void }) {
+export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string; gameOrigin: string; onPlace(a: Asset): void; onWish(text: string): void }) {
   const [lib, setLib] = useState<Library | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -47,7 +47,7 @@ export function Assets({ gameOrigin, onPlace, onWish }: { gameOrigin: string; on
     for (const f of files ?? []) await api.upload(f).catch((e) => failed.push(`${f.name}: ${e.message}`));
     if (failed.length) throw new Error(failed.join(' '));
   });
-  const start = (k: Make, o: { prompt?: string; from?: string }) => attempt('Starting…', () => api.make(k, o));
+  const start = (k: Make, o: { prompt?: string; from?: string }) => attempt('Starting…', () => api.make(k, { ...o, game: gameId }));
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); };
 
   if (!lib) return <p className={error ? 'bad' : 'muted'}>{error || 'Opening your library…'}</p>;

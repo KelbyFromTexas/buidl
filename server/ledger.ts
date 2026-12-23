@@ -1,0 +1,127 @@
+// What a game can spend on its genie. Every credit and every charge is a line that is never changed; a balance is
+// always the sum of its lines. Work first holds money, notes its real cost as it goes, and gives the rest back.
+// Test credits only: they stand for US dollars, counted in millionths, and are worth nothing.
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { shown, units } from './chain.ts';
+import { HttpError } from './errors.ts';
+import { dataDir, newId } from './files.ts';
+import { cleanText } from './store.ts';
+
+/** One piece of work's money. `empty` is asked before each new model call, so work stops instead of overspending. */
+export type Purse = { spend(dollars: number): void; empty(): boolean; end(): void };
+export type Kind = 'wish' | 'plan' | 'picture' | 'effect' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
+
+const MILLION = 1_000_000;
+const LEAST = 20_000; // two cents: less than this cannot start a wish
+const MOST = 1000 * MILLION; // of test credits in one game
+const text = (n: number) => (n < 0 ? `-${shown(BigInt(-n), 6)}` : shown(BigInt(n), 6));
+const today = () => new Date().toISOString().slice(0, 10);
+
+export function openLedger(o: { file?: string; testCredits: boolean; prices?: Partial<Record<Kind, number>> }) {
+  const file = o.file ?? path.join(dataDir(), 'ledger.sqlite');
+  if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+    CREATE TABLE IF NOT EXISTS books(game TEXT PRIMARY KEY, on_ INTEGER NOT NULL, day INTEGER NOT NULL CHECK(day>0), job INTEGER NOT NULL CHECK(job>0));
+    CREATE TABLE IF NOT EXISTS lines(n INTEGER PRIMARY KEY AUTOINCREMENT, game TEXT NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount<>0), ref TEXT NOT NULL, note TEXT NOT NULL, at INTEGER NOT NULL, day TEXT NOT NULL, UNIQUE(game, kind, ref));
+    CREATE INDEX IF NOT EXISTS lines_game ON lines(game, n);
+    CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, game TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, hold INTEGER NOT NULL CHECK(hold>0), spent INTEGER NOT NULL DEFAULT 0 CHECK(spent>=0), state TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS jobs_open ON jobs(game, state);
+    CREATE TRIGGER IF NOT EXISTS lines_stay BEFORE UPDATE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never changed'); END;
+    CREATE TRIGGER IF NOT EXISTS lines_keep BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never removed'); END;`);
+  // node:sqlite answers at once, so nothing else in this process can come between the start and the end of one of these
+  const all = <T>(fn: () => T): T => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  };
+  const one = (sql: string, ...a: (string | number)[]) => Number((db.prepare(sql).get(...a) as { n: number | null } | undefined)?.n ?? 0);
+  const balance = (game: string) => one('SELECT SUM(amount) n FROM lines WHERE game=?', game);
+  const held = (game: string) => one("SELECT SUM(hold) n FROM jobs WHERE game=? AND state='open'", game);
+  const usedToday = (game: string) => -one("SELECT SUM(amount) n FROM lines WHERE game=? AND kind='charge' AND day=?", game, today());
+  const rules = (game: string) => (db.prepare('SELECT on_, day, job FROM books WHERE game=?').get(game) as { on_: number; day: number; job: number } | undefined) ?? { on_: 0, day: 5 * MILLION, job: MILLION };
+  const line = (game: string, kind: string, amount: number, ref: string, note: string) =>
+    db.prepare('INSERT INTO lines(game,kind,amount,ref,note,at,day) VALUES(?,?,?,?,?,?,?)').run(game, kind, amount, ref, note, Date.now(), today());
+
+  let shut = false; // work that outlives the server is settled at the next start
+  function close(id: string, state: 'done' | 'cut off'): void {
+    if (shut) return;
+    all(() => {
+      const j = db.prepare("SELECT game, kind, note, hold, spent FROM jobs WHERE id=? AND state='open'").get(id) as { game: string; kind: string; note: string; hold: number; spent: number } | undefined;
+      if (!j) return; // closed already: a job is charged once
+      const charge = Math.min(j.spent, j.hold); // anything past what was held is the site's loss, never a debt
+      if (charge) line(j.game, 'charge', -charge, id, state === 'done' ? `${j.kind}: ${j.note}` : `${j.kind}: ${j.note} (cut off)`);
+      db.prepare('UPDATE jobs SET state=? WHERE id=?').run(state, id);
+    });
+  }
+  // work that was under way when the server stopped: charged for what it is known to have cost, the rest is free again
+  for (const { id } of db.prepare("SELECT id FROM jobs WHERE state='open'").all() as { id: string }[]) close(id, 'cut off');
+
+  const prices: Partial<Record<Kind, number>> = { model: 0.6, rig: 0.2, voice: 0.1, music: 0.5, sound: 0.05, ...o.prices };
+  const lines = (game: string, limit: number) => (db.prepare(`SELECT * FROM (SELECT n, kind, amount, ref, note, at, SUM(amount) OVER (ORDER BY n) after FROM lines WHERE game=?) ORDER BY n DESC LIMIT ?`).all(game, limit) as { n: number; kind: string; amount: number; ref: string; note: string; at: number; after: number }[]);
+
+  return {
+    prices,
+    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. */
+    hold(game: string, kind: Kind, note: string): Purse | null {
+      const id = newId();
+      const hold = all(() => {
+        const r = rules(game);
+        if (!r.on_) return 0;
+        const free = balance(game) - held(game);
+        const left = r.day - usedToday(game) - held(game);
+        const fixed = prices[kind];
+        const want = fixed === undefined ? Math.min(r.job, free, left) : Math.ceil(fixed * MILLION);
+        if (fixed !== undefined && want > r.job) throw new HttpError(402, `That costs ${text(want)}, more than this game allows for one job`);
+        const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
+        if (free < need) throw new HttpError(402, 'This game has run out of credits. Its owner can add some under Budget.');
+        if (left < need) throw new HttpError(402, 'This game has used its budget for today');
+        db.prepare("INSERT INTO jobs(id,game,kind,note,hold,state,at) VALUES(?,?,?,?,?,'open',?)").run(id, game, kind, cleanText(note, 60), want, Date.now());
+        return want;
+      });
+      if (!hold) return null;
+      let spent = 0;
+      return {
+        // on disk each time: after a crash the cost so far is known
+        spend(dollars) { if (!shut && Number.isFinite(dollars)) { spent = Math.max(0, spent + Math.ceil(dollars * MILLION)); db.prepare("UPDATE jobs SET spent=? WHERE id=? AND state='open'").run(spent, id); } },
+        empty: () => spent >= hold,
+        end: () => close(id, 'done'),
+      };
+    },
+    view(game: string) {
+      const r = rules(game), b = balance(game), h = held(game);
+      const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };
+      return {
+        on: !!r.on_, test: true, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
+        usualWish: usual.n === null ? null : text(Math.round(usual.n)), prices,
+        lines: lines(game, 100).map((l) => ({ n: l.n, kind: l.kind, amount: text(l.amount), note: l.note, at: l.at, after: text(l.after) })),
+      };
+    },
+    setRules(game: string, raw: Record<string, unknown>): void {
+      const day = Number(units(raw.dayLimit, 6)), job = Number(units(raw.jobLimit, 6));
+      if (day > MOST || job > day) throw new HttpError(400, job > day ? 'One job cannot cost more than a whole day' : 'A day is at most 1000');
+      db.prepare('INSERT INTO books(game,on_,day,job) VALUES(?,?,?,?) ON CONFLICT(game) DO UPDATE SET on_=excluded.on_, day=excluded.day, job=excluded.job').run(game, raw.on === true ? 1 : 0, day, job);
+    },
+    /** Adds test credits. The same reference counts once, so a repeated request adds nothing. */
+    credit(game: string, amount: unknown, ref: unknown, note = 'Test credits'): void {
+      if (!o.testCredits) throw new HttpError(403, 'Test credits are switched off here');
+      if (typeof ref !== 'string' || !/^[\w-]{8,80}$/.test(ref)) throw new HttpError(400, 'A reference is needed');
+      const n = Number(units(amount, 6));
+      all(() => {
+        const old = db.prepare("SELECT amount FROM lines WHERE game=? AND kind='credit' AND ref=?").get(game, ref) as { amount: number } | undefined;
+        if (old) { if (old.amount !== n) throw new HttpError(409, 'That reference was used for another amount'); return; }
+        if (balance(game) + n > MOST) throw new HttpError(400, 'A game holds at most 1000 test credits');
+        line(game, 'credit', n, ref, note);
+      });
+    },
+    csv(game: string): string {
+      // a cell that starts like a formula is made plain, as spreadsheets would run it
+      const cell = (s: string) => `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;
+      const rows = lines(game, 1_000_000).reverse().map((l) => [l.n, new Date(l.at).toISOString(), l.kind, text(l.amount), text(l.after), cell(l.note), cell(l.ref)].join(','));
+      return `line,time,kind,amount,balance,note,reference\r\n${rows.join('\r\n')}${rows.length ? '\r\n' : ''}`;
+    },
+    close: () => { shut = true; db.close(); },
+  };
+}
+export type Ledger = ReturnType<typeof openLedger>;

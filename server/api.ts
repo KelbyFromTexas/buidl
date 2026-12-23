@@ -3,6 +3,7 @@ import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
+import type { Ledger } from './ledger.ts';
 import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -30,7 +31,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; chain: Chain; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; chain: Chain; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean;
 };
@@ -228,7 +229,9 @@ export function createApi(o: ApiOptions) {
       }
       if (is('POST', 'assets/make')) {
         mayWish(user);
-        return sendJson(res, 200, await o.maker.start(user, ip, await readBody(req)));
+        const body = await readBody(req);
+        const payer = body.game === undefined ? null : (await owned(req, String(body.game))).game;
+        return sendJson(res, 200, await o.maker.start(user, ip, body, payer ? (kind, what) => o.ledger.hold(payer.id, kind, what) : undefined));
       }
       if (is('PATCH', 'assets/:')) { await assets.renameAsset(user.id, arg!, (await readBody(req)).name); return sendJson(res, 200, {}); }
       if (is('DELETE', 'assets/:')) { await assets.removeAsset(user.id, arg!); return sendJson(res, 200, {}); }
@@ -298,6 +301,18 @@ export function createApi(o: ApiOptions) {
       if (is('POST', 'games/:/token/orders/:')) return sendJson(res, 200, await tokens.pay(o.chain, game.id, me, parts[4]!, (await readBody(req)).tx));
       if (is('GET', 'games/:/token/orders/:')) return sendJson(res, 200, await tokens.finish(o.chain, game.id, me.id, parts[4]!));
       throw new HttpError(404, 'Not found');
+    }
+
+    if (head === 'games' && sub === 'budget') {
+      const { game } = await owned(req, arg ?? '');
+      if (is('GET', 'games/:/budget/csv')) {
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="budget.csv"', 'Cache-Control': 'no-store', ...APP_HEADERS });
+        return void res.end(o.ledger.csv(game.id));
+      }
+      if (is('PUT', 'games/:/budget')) o.ledger.setRules(game.id, await readBody(req));
+      else if (is('POST', 'games/:/budget/credits')) { const b = await readBody(req); o.ledger.credit(game.id, b.amount, b.ref); }
+      else if (!is('GET', 'games/:/budget')) throw new HttpError(404, 'Not found');
+      return sendJson(res, 200, o.ledger.view(game.id));
     }
 
     if (is('GET', 'play/:')) {
@@ -452,10 +467,10 @@ export function createApi(o: ApiOptions) {
         return sendJson(res, 200, await o.wisher.playtest(user, game.id));
       }
       if (is('POST', 'games/:/plan')) {
-        const { user } = await owned(req, gid);
+        const { user, game } = await owned(req, gid);
         mayWish(user);
         const text = wishText((await readBody(req)).text);
-        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, text) });
+        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text) });
       }
       if (is('GET', 'games/:/wishes')) {
         const user = viewer(req);

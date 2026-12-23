@@ -69,6 +69,11 @@ export type TokenSettings = {
 export type Shop = Omit<TokenSettings, 'door' | 'rewardsPerDay'> & { owned: Record<string, number>; open: Record<string, boolean> };
 export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; totals: { sold: number; burned: number; rewards: number } };
 
+export type Budget = {
+  on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
+  prices: Record<string, number>; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
+};
+
 export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
 export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
@@ -134,7 +139,7 @@ export const api = {
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
   library: () => get<Library>('/api/assets'),
   upload: async (file: File) => (await send(`/api/assets?name=${encodeURIComponent(file.name)}`, file)).json() as Promise<Asset>,
-  make: (kind: Make, o: { prompt?: string; from?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  make: (kind: Make, o: { prompt?: string; from?: string; game?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
   renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
   removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
   addons: () => get<{ name: string; title: string }[]>('/api/addons'),
@@ -153,6 +158,10 @@ export const api = {
   prepare: (network: string, want: object) => post<Prepared>(`/api/chain/${network}/prepare`, want),
   sendTx: (network: string, tx: string) => post<{ signature: string }>(`/api/chain/${network}/send`, { tx }),
   txStatus: (network: string, signature: string, last: string) => get<{ status: string }>(`/api/chain/${network}/status/${signature}?last=${last}`),
+  budget: (game: string) => get<Budget>(`${g(game)}/budget`),
+  setBudget: async (game: string, b: { on: boolean; dayLimit: string; jobLimit: string }) => (await send(`${g(game)}/budget`, b, 'PUT')).json() as Promise<Budget>,
+  addCredits: (game: string, amount: string, ref: string) => post<Budget>(`${g(game)}/budget/credits`, { amount, ref }),
+  budgetCsv: async (game: string) => (await send(`${g(game)}/budget/csv`)).blob(),
   shop: (game: string) => get<Shop | null>(`${g(game)}/token`),
   pass: (game: string) => get<{ key?: string | null; closed?: string }>(`${g(game)}/token/pass`),
   tokenDesk: (game: string) => get<TokenDesk>(`${g(game)}/token/owner`),
