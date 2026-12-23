@@ -14,6 +14,9 @@ test('tracked request pins base and limits context, secrets in diagnostics are r
   assert.throws(()=>wishRequest(req,1),/draft changed/i);
   assert.throws(()=>wishRequest({...req,context:[{kind:'code',from:1,to:999}]},2),/Invalid wish context/);
   const good=wishRequest(req,2)!;assert.equal(good.base,2);assert.equal(good.context.length,2);
+  assert.equal(good.intent,undefined);assert.equal(wishRequest({...req,intent:'new-game'},2)?.intent,'new-game');
+  assert.throws(()=>wishRequest({...req,intent:'skip-tests'},2),/Invalid wish request/);
+  assert.throws(()=>wishRequest({intent:'new-game'},2),/run ID/);
   assert(!JSON.stringify(good).includes('private-token'));assert(!JSON.stringify(good).includes('secret.key'));
   assert(!redactDiagnostic('sk-ant-abcdefghijklmnopqrstuvwxyz').includes('sk-ant-'));
 });

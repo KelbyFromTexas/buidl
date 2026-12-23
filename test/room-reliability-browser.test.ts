@@ -10,6 +10,7 @@ import { createGame, publish, saveVersion, setHosting } from '../server/store.ts
 import { closeGameData } from '../server/game-data.ts';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import type { Page } from 'playwright-core';
+import { WebSocket } from 'ws';
 
 const code = (label: string) => `
 import * as THREE from 'three';
@@ -34,7 +35,7 @@ export default {
 };`;
 const root = path.resolve(import.meta.dirname, '..');
 
-test('real browsers invite to an exact public seat, preserve guest save/position and old release room, and explain stale invites',{timeout:180_000},async t=>{
+test('real browser and independent relay client invite to an exact public seat, preserve guest save/position and old release room, and explain stale invites',{timeout:180_000},async t=>{
   const webDir=process.env.BUIDL_ROOM_BROWSER_DIST ?? path.join(root,'web','dist');
   if(!existsSync(path.join(webDir,'index.html'))) return t.skip('web app not built');
   console.info('[room browser] launch');
@@ -42,8 +43,9 @@ test('real browsers invite to an exact public seat, preserve guest save/position
   const previous=process.env.DATA_DIR,dir=await mkdtemp(path.join(tmpdir(),'buidl-room-browser-'));
   process.env.DATA_DIR=dir;
   let server:Awaited<ReturnType<typeof startServers>>|undefined;
+  let friend:WebSocket|undefined;
   t.after(async()=>{
-    await browser.close();await server?.close();closeGameData(dir);
+    friend?.terminate();await browser.close();await server?.close();closeGameData(dir);
     if(previous===undefined)delete process.env.DATA_DIR;else process.env.DATA_DIR=previous;
     await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   });
@@ -73,7 +75,7 @@ test('real browsers invite to an exact public seat, preserve guest save/position
       return ['127.0.0.1','localhost'].includes(url.hostname)?route.continue():route.abort();
     });
     const page=await context.newPage();
-    page.setDefaultTimeout(25000);welcome.set(page,[]);
+    page.setDefaultTimeout(45000);welcome.set(page,[]);
     page.on('pageerror',e=>errors.push(e.message));
     page.on('websocket',ws=>{
       const url=new URL(ws.url());
@@ -104,10 +106,20 @@ test('real browsers invite to an exact public seat, preserve guest save/position
   await a.getByText('Invite copied',{exact:true}).waitFor();
   assert.equal(await a.evaluate(()=>navigator.clipboard.readText()),invite);
   console.info('[room browser] invite copied and validated');
-  const b=await open(390,720);await b.goto(invite);
-  await b.getByText('2 here',{exact:true}).waitFor();
-  await hud(b,/OLD personal=0 shared=29/).waitFor();
-  console.info('[room browser] second guest sees shared score');
+  // The friend uses an actual second WebSocket client, without a second
+  // concurrent software WebGL renderer (slow CI machines can starve rAF).
+  // It exercises the exact seat/release recovered from the copied link.
+  const incoming=new URL(invite);
+  friend=new WebSocket(s.appOrigin.replace(/^http/,'ws')+'/ws?g='+game.id+'&v='+incoming.searchParams.get('release')+'&seat='+incoming.searchParams.get('seat'),['genie.room.v1']);
+  const friendWelcome=await new Promise<any>((resolve,reject)=>{
+    friend!.once('error',reject);
+    friend!.once('open',()=>friend!.send(JSON.stringify({t:'hello',name:'Independent friend'})));
+    friend!.on('message',raw=>{const m=JSON.parse(String(raw));if(m.t==='welcome')resolve(m);});
+  });
+  assert.equal(friendWelcome.players[0].id,firstId);
+  assert.deepEqual(friendWelcome.shared,{score:29});
+  await a.getByText('2 here',{exact:true}).waitFor();
+  console.info('[room browser] independent second client shares score and exact seat');
   await a.bringToFront();
   // Real top-level refresh: preserve anonymous progress via keeper and the
   // last observed position/seat via a tab receipt, not a credential URL.
@@ -130,7 +142,8 @@ test('real browsers invite to an exact public seat, preserve guest save/position
   assert.equal(welcome.get(a)!.at(-1)!.resumed,true);
   assert.ok(wireUrls.every(u=>!new URL(u).searchParams.has('r')));
   console.info('[room browser] old revision socket resumed, update advertised');
-  const newcomer=b; // navigate the second context rather than running a third WebGL renderer
+  await a.context().close();friend.terminate();
+  const newcomer=await open(390,720); // phone-sized browser, after closing the original renderer
   await newcomer.goto(invite);
   await newcomer.getByText('This invite is for an earlier release',{exact:true}).waitFor();
   assert.equal(await newcomer.locator('iframe[title="Game"]').count(),0);

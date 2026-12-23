@@ -160,3 +160,24 @@ test('real grantWish path requires a playtest on complete-game requests and test
   assert.match(JSON.stringify(requests[0].messages),/requires a valid declarative gameplay playtest contract/);
   assert.match(JSON.stringify(requests[2].messages),/playtest contract is required/);
 });
+
+
+test('strict game intent skips any instant or add-on classifier shortcut while ordinary instant changes stay free',async(t)=>{
+  await fixtureEnvironment(t);
+  for(const [idea, explicit, wrongRoute] of [
+    ['Create a platformer',false,{route:'instant',set:{sky:'night'}}],
+    ['A multiplayer kart circuit',true,{route:'addon',name:'fixture-score'}],
+  ] as const){
+    const requests:any[]=[],seen:string[]=[];let classified=0;
+    const client=fakeClient([{stop:'tool_use',content:[tool('write_game',{code:fixed})]},{stop:'end_turn',content:[say('Built')]}],requests);
+    client.messages.create=async()=>{classified++;return {content:[{type:'text',text:JSON.stringify(wrongRoute)}],usage:{input_tokens:1,output_tokens:1}};};
+    const o=wish({wish:idea,requiredGameplay:explicit});
+    const result=await grantWish(o,{client,test:fakeTest(seen)});
+    assert.equal(result.code,fixed);assert.deepEqual(seen,[fixed]);assert.equal(classified,0);
+    assert.match(JSON.stringify(requests[0].messages),/requires a valid declarative gameplay playtest contract/);
+  }
+  const o=wish({wish:'make it night'});
+  assert.notEqual(await cacheKey(o),await cacheKey({...o,requiredGameplay:true}));
+  const instant=await grantWish({...o,purse:{spend(){assert.fail('ordinary instant must not spend')},empty:()=>true}},{client:noModel,test:async()=>assert.fail('ordinary instant should not launch a browser')});
+  assert.deepEqual(instant.tweaks,{sky:'night'});
+});

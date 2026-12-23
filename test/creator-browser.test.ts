@@ -20,7 +20,7 @@ test('creator flows on actual web entrypoint: shared dashboard, scoped palette, 
   dir=await mkdtemp(path.join(tmpdir(),'creator-ui-'));process.env.DATA_DIR=dir;delete process.env.TEMPLATES_DIR;
   let mode:'off'|'api'='off',calls=0,finishBuild:()=>void=()=>{};
   t.after(()=>finishBuild());
-  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',live:null,wishers:[],testCredits:true,gamesRepo:null,proxySecret:'',trustProxy:false,chain:{networks:[],sponsor:false},maker:{meshyKey:'',tripoKey:'',elevenKey:'',blender:null},loadGenie:async()=>({genieMode:()=>mode,async grantWish(o){assert.equal(mode,'api');calls++;o.onEvent({type:'status',text:'Fixture building…'});await new Promise<void>(resolve=>{finishBuild=resolve;});return {code:o.code+'\n// test-only generated version',summary:'Fixture build complete'};}})});
+  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',live:null,wishers:[],testCredits:true,gamesRepo:null,proxySecret:'',trustProxy:false,chain:{networks:[],sponsor:false},maker:{meshyKey:'',tripoKey:'',elevenKey:'',blender:null},loadGenie:async()=>({genieMode:()=>mode,async grantWish(o){assert.equal(mode,'api');assert.equal(o.requiredGameplay,true);calls++;o.onEvent({type:'status',text:'Fixture building…'});await new Promise<void>(resolve=>{finishBuild=resolve;});return {code:o.code+'\n// test-only generated version',summary:'Fixture build complete'};}})});
   async function call(route:string, method='GET',body?:unknown,token?:string){const res=await fetch(s.appOrigin+'/api/'+route,{method,headers:{...(body===undefined?{}:{'content-type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});const json=await res.json();assert.ok(res.ok,JSON.stringify(json));return json;}
   const owner=await call('guest','POST',{name:'Creator Owner'}), friend=await call('guest','POST',{name:'Creator Friend'});
   const own=await call('games','POST',{title:'Owned fixture',template:'blank'},owner.token);
@@ -114,7 +114,7 @@ test('creator flows on actual web entrypoint: shared dashboard, scoped palette, 
   await page.getByRole('button',{name:'Generate game',exact:true}).click();
   const request = await wishRequest;
   const body=request.postDataJSON();
-  assert.equal(body.base,1);assert.equal(body.review,false);assert.match(body.runId,/^[0-9a-f-]{36}$/i);
+  assert.equal(body.base,1);assert.equal(body.review,false);assert.equal(body.intent,'new-game');assert.match(body.runId,/^[0-9a-f-]{36}$/i);
   await page.waitForURL(/\/g\/[a-z0-9]{10}$/);
   const generated=page.url().split('/').pop()!;
   for(let n=0;n<200&&calls===0;n++)await new Promise(r=>setTimeout(r,20));
