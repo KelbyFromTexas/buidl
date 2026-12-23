@@ -61,7 +61,7 @@ test('a shop from the studio to the player', { skip: ready ? false : 'needs a te
     const saved = await owner.api(`games/${g.id}/code`, { base: version, code }, 'PUT');
     await owner.api(`games/${g.id}/publish`, { version: saved.version });
     await o.goto(`${s.appOrigin}/g/${g.id}`);
-    await o.getByRole('button', { name: 'Token', exact: true }).click();
+    await o.getByLabel('Project tools').selectOption('token');
     const t = o.locator('.token');
     await t.getByRole('button', { name: 'Make a new token' }).click();
     await t.getByLabel('Name', { exact: true }).fill('Gem');

@@ -127,6 +127,7 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     owner = await open();
     await owner.goto(s.appOrigin);
     await owner.locator('.card', { hasText: 'Colossus' }).first().click();
+    await owner.getByRole('button', { name: 'Create world', exact: true }).click();
     await guestSignIn(owner, 'Owner');
     await owner.waitForURL(/\/g\/[a-z0-9]{10}$/);
     id = owner.url().split('/').pop()!;

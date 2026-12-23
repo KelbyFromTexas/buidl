@@ -96,7 +96,7 @@ test('an owner adds USDC, in the browser and over the API', { skip: hasValidator
 
     // in the browser
     await page.goto(`${s.appOrigin}/g/${g}`);
-    await page.getByRole('button', { name: 'Budget', exact: true }).click();
+    await page.getByLabel('Project tools').selectOption('budget');
     await page.getByLabel('USDC to add').fill('10');
     if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'f1.png') });
     await page.getByRole('button', { name: /^Add USDC/ }).click();

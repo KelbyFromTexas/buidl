@@ -139,7 +139,7 @@ describe('shared hosting', () => {
       await studio.addInitScript((v) => { if (top === self) localStorage.setItem('genie.session', v); }, JSON.stringify({ mode: 'guest', ...session }));
       await studio.goto(`${s.appOrigin}/g/${id}`);
       await studio.getByText('1 here').waitFor(); // the preview has loaded, so clicks no longer race it
-      await studio.getByRole('button', { name: 'Multiplayer', exact: true }).click();
+      await studio.getByLabel('Project tools').selectOption('multiplayer');
       await studio.getByLabel('Players per room').fill('6');
       await studio.getByRole('button', { name: 'Save hosting' }).click();
       await studio.getByText('Saved.').waitFor();

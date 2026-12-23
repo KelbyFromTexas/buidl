@@ -70,6 +70,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [handoff, setHandoff] = useState<HandoffState | null>(null);
   const [visible, setVisible] = useState<VisibleDraft | null>(null);
   const arrangedLive = useRef<number | undefined>(undefined);
+  const layoutDrafts = useRef(new Set<string>()); // versions with the same code as the one before
   const latestHandoff = useRef<HandoffState | null>(null);
   const latestPreview = useRef<PreviewTarget | null>(null);
   const session = useRef({ id, reload });
@@ -197,7 +198,10 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     && handoff.revision === target.code && handoff.requested === target.code && playing.code === target.code
     && ((target.draft === game?.draft && !!target.live)
       || (run.live?.version === game?.draft && arrangedLive.current === game?.draft && playing.draft === target.draft));
-  const editLocked = locked || (!previewReady && !liveEditorTransition);
+  // The editor has a renderer of its own. A save of only the layout must not close it, or every edit would
+  // lose the undo history; new code still opens it afresh.
+  const layoutOnly = !!playing && !!game && layoutDrafts.current.has(`${id}:${game.draft}`);
+  const editLocked = locked || (!previewReady && !liveEditorTransition && !layoutOnly);
   useEffect(() => {
     if (run.finished === seen.current) return;
     seen.current = run.finished;
@@ -467,7 +471,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             <div className="creator-panel-head"><strong>{TITLES[drawer]}</strong><button type="button" className="quiet" onClick={() => setRightDrawer(null)}>Close</button></div>
             <div className="creator-panel-body">
             {drawer === 'edit' ? (
-              !locked && editLocked ? <p className="muted">The world editor will reopen when the current draft is running.</p> : <><button type="button" disabled={!picked} onClick={() => attach({kind:'selection',id:picked})}>Attach selected object to wish</button><Editor isolated key={`${reload}:${editLocked}`} gameId={id} draft={game.draft} link={link} locked={editLocked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} /></>
+              !locked && editLocked ? <p className="muted">The world editor will reopen when the current draft is running.</p> : <><button type="button" disabled={!picked} onClick={() => attach({kind:'selection',id:picked})}>Attach selected object to wish</button><Editor isolated key={`${reload}:${editLocked}`} gameId={id} draft={game.draft} link={link} locked={editLocked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={(n) => { if (n !== undefined) layoutDrafts.current.add(`${id}:${n}`); void refresh(); }} place={place} onPlaced={() => setPlace(null)} /></>
             ) : drawer === 'code' ? (
               <>
                 {t.here.filter((p) => p.at === 'code').map((p) => <p key={p.id} className="muted">{p.name} has the code open too. Whoever saves first goes through.</p>)}

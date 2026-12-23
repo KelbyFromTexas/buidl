@@ -17,7 +17,8 @@ const SAVE_AFTER = 3000;
 export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, onPlaced, news, others, onSelect, onSelection, isolated = true }: {
   gameId: string; draft: number; link: EditLink; locked: boolean; isolated?: boolean; onSaved(version: number, mine: boolean): void;
   /** The code changed too, so the game has to start again. */
-  onReload(): void;
+  /** `layoutOnly` is the version, when only the arrangement changed and the code did not. */
+  onReload(layoutOnly?: number): void;
   /** A version somebody else saved, and what the others have selected. */
   news: News | null; others: { name: string; on: string }[]; onSelect(key: string): void; onSelection?(object: { key: string; label: string; kind?: string } | null): void;
   /** Something from the library to add as soon as the editor is ready. */
@@ -69,7 +70,7 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
         if (sameCode && !isolated) {
           applyLive(gameId, version, tweaks);
           onSaved(version, true);
-        } else onReload(); // authoring renderer is isolated: require real revision activation
+        } else onReload(sameCode ? version : undefined); // authoring renderer is isolated: require real revision activation
       },
       (e) => {
         n.dirty = true;
@@ -175,7 +176,7 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
     const n = now.current;
     if (!ready || !n || !news?.sameCode || !news.layout || n.saving) return; // a save in progress brings it along
     if (news.draft !== n.base) adopt(n.synced, news.layout, news.draft);
-    if (isolated) onReload();
+    if (isolated) onReload(news.draft);
     else { applyLive(gameId, news.draft, news.tweaks ?? {}); onSaved(news.draft, false); }
   }, [ready, news]);
   const picked = scene?.selected?.key ?? '';
