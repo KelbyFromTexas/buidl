@@ -71,7 +71,7 @@ export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; tot
 
 export type Budget = {
   on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
-  prices: Record<string, number>; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
+  offers: Offer[]; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
 };
 
 export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
@@ -82,7 +82,10 @@ export type Pack = {
 export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number };
 export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
-export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean> };
+export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
+/** Something a paid service can make here, and the most it costs in dollars. */
+export type Offer = { kind: Make; service: string; name: string; price: number; fromPicture: number };
+export const dollars = (n: number) => (n < 0.1 ? `${Math.max(1, Math.round(n * 100))}¢` : `$${n.toFixed(2)}`);
 
 export class ApiError extends Error {
   status: number;
@@ -139,7 +142,7 @@ export const api = {
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
   library: () => get<Library>('/api/assets'),
   upload: async (file: File) => (await send(`/api/assets?name=${encodeURIComponent(file.name)}`, file)).json() as Promise<Asset>,
-  make: (kind: Make, o: { prompt?: string; from?: string; game?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  make: (kind: Make, o: { prompt?: string; from?: string; game?: string; service?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
   renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
   removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
   addons: () => get<{ name: string; title: string }[]>('/api/addons'),

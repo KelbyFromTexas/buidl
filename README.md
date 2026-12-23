@@ -119,6 +119,9 @@ A game can pay for its own genie (studio, Budget). `server/ledger.ts` keeps the 
 are lines that the database refuses to change or remove, in millionths of a dollar, and a balance is their sum. Work holds money first, writes
 down each model call's cost as it happens, and gives the rest back when it ends. No new model call starts once the held money is used; a call already
 under way may run over, which the site pays, so a balance never goes below zero. After a crash, open work is charged for what it had used.
+Paid making goes through one adapter per service (`server/services/`): what it can make, the most it can cost, and how to ask. That price is held,
+then settled on the credits Meshy and Tripo report, or on list prices for ElevenLabs. When two services can do a job the cheaper one is used unless
+one is named. A request that costs money is never sent twice. Work under way when the server stops is not picked up again.
 **Test credits only**: they are worth nothing, and no money comes in or goes out. The daily limits above still apply to everybody.
 One server process per `DATA_DIR`: starting a second one would settle the first one's open work.
 

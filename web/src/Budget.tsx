@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type Budget as Money } from './api.ts';
+import { api, dollars, type Budget as Money } from './api.ts';
 
 const NAMES: Record<string, string> = { model: '3D model', rig: 'Make it walk', voice: 'Voice', music: 'Music', sound: 'Recorded sound' };
 
@@ -51,7 +51,8 @@ export function Budget({ gameId, finished }: { gameId: string; finished: number 
         </div>
       )}
       <h3>What things cost</h3>
-      <p className="muted">Wishes, plans, pictures and sound effects cost what the model really used{b.usualWish ? `, lately about $${b.usualWish} a wish` : ''}. A wish that fails or is stopped still costs the work done until then. The rest has a set price: {Object.entries(b.prices).map(([k, p]) => `${NAMES[k] ?? k} $${p}`).join(', ')}.</p>
+      <p className="muted">Wishes, plans, pictures and sound effects cost what the model really used{b.usualWish ? `, lately about $${b.usualWish} a wish` : ''}. A wish that fails or is stopped still costs the work done until then. {b.offers.length > 0 && 'Other services cost at most:'}</p>
+      {b.offers.length > 0 && <ul className="lines">{b.offers.map((o) => <li key={o.kind + o.service}><span>{NAMES[o.kind] ?? o.kind} <small className="muted">{o.name}</small></span><span className="sum">{dollars(Math.max(o.price, o.fromPicture))}</span></li>)}</ul>}
       <h3>History</h3>
       {!b.lines.length && <p className="muted">Nothing yet.</p>}
       <ul className="lines">

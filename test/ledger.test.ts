@@ -85,12 +85,12 @@ test('limits for a day and for one job hold, and lines cannot be rewritten', () 
   const l = openLedger({ file, testCredits: true });
   l.setRules('g', { on: true, dayLimit: '1', jobLimit: '0.7' });
   l.credit('g', '10', 'reference-1');
-  const a = l.hold('g', 'model', 'chest')!; // a set price of 0.6
-  assert.throws(() => l.hold('g', 'model', 'second'), /today/);
-  a.spend(0.6); a.end();
+  const a = l.hold('g', 'model', 'chest', 0.6)!; // a known price
+  assert.throws(() => l.hold('g', 'model', 'second', 0.6), /today/);
+  a.spend(0.7); a.spend(-0.1); a.end(); // settled lower than first billed, without a stray millionth
   assert.equal(l.view('g').usedToday, '0.6');
   l.setRules('g', { on: true, dayLimit: '1', jobLimit: '0.5' });
-  assert.throws(() => l.hold('g', 'model', 'x'), /more than this game allows/);
+  assert.throws(() => l.hold('g', 'model', 'x', 0.6), /more than this game allows/);
   for (const bad of [{ dayLimit: '0', jobLimit: '1' }, { dayLimit: '1', jobLimit: '2' }, { dayLimit: '1e3', jobLimit: '1' }, { dayLimit: '-1', jobLimit: '1' }, { dayLimit: '5000', jobLimit: '1' }, {}]) assert.throws(() => l.setRules('g', bad));
   for (const bad of ['0', '-5', '1e9', '0.0000001', '991', null, {}]) assert.throws(() => l.credit('g', bad, 'reference-2'), `${bad}`);
   assert.throws(() => l.credit('g', '1', 'short'), /reference/);
@@ -161,7 +161,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   assert.ok([403, 404].includes(await make({ kind: 'picture', prompt: 'x' }, bob)), 'nobody spends another game\'s money');
   assert.equal(await make({ kind: 'picture', prompt: 'coin' }), 200);
   assert.equal((await book()).balance, '1.907');
-  for (const [how, left] of [['no', '1.907'], ['fails', '1.907'], ['ok', '1.307']] as const) {
+  for (const [how, left] of [['no', '1.907'], ['fails', '1.907'], ['ok', '1.607']] as const) {
     answer = how;
     assert.equal(await make({ kind: 'model', prompt: 'chest' }), 200);
     assert.deepEqual([how, (await book()).balance, (await book()).held], [how, left, '0']);
@@ -169,7 +169,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   const csv = await api(`games/${g}/budget/csv`, ann);
   assert.equal(csv.text.trim().split('\r\n').length, 1 + (await book()).lines.length);
   const total = (await book()).lines.reduce((n: number, l: any) => n + Number(l.amount), 0);
-  assert.equal(total.toFixed(3), '1.307', 'the balance is the sum of the lines');
+  assert.equal(total.toFixed(3), '1.607', 'the balance is the sum of the lines');
 });
 
 test('the Budget page', { skip: site ? false : 'needs the built site' }, async () => {

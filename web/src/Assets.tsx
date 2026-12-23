@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { api, type Asset, type AssetJob, type Library, type Make } from './api.ts';
+import { api, dollars, type Asset, type AssetJob, type Library, type Make } from './api.ts';
 
-const MAKES: { kind: Make; name: string; hint: string; paid?: boolean }[] = [
+const MAKES: { kind: Make; name: string; hint: string }[] = [
   { kind: 'picture', name: 'Picture', hint: 'a gold coin icon, a mossy stone texture that tiles…' },
   { kind: 'effect', name: 'Sound effect', hint: 'a bouncy spring, a magic sparkle…' },
-  { kind: 'model', name: '3D model', hint: 'a wooden treasure chest…', paid: true },
-  { kind: 'sound', name: 'Recorded sound', hint: 'waves on a beach…', paid: true },
-  { kind: 'voice', name: 'Voice', hint: 'the exact words to say…', paid: true },
-  { kind: 'music', name: 'Music', hint: 'calm harp for a night garden…', paid: true },
+  { kind: 'model', name: '3D model', hint: 'a wooden treasure chest…' },
+  { kind: 'sound', name: 'Recorded sound', hint: 'waves on a beach…' },
+  { kind: 'voice', name: 'Voice', hint: 'the exact words to say…' },
+  { kind: 'music', name: 'Music', hint: 'calm harp for a night garden…' },
 ];
 const KINDS = [['', 'All'], ['model', 'Models'], ['picture', 'Pictures'], ['sound', 'Sounds']] as const;
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
@@ -20,7 +20,7 @@ export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string
   const [over, setOver] = useState(false);
   const [kind, setKind] = useState('');
   const [find, setFind] = useState('');
-  const [make, setMake] = useState<Make>('picture');
+  const [make, setMake] = useState('picture'); // a kind, or kind:service
   const [prompt, setPrompt] = useState('');
   const picker = useRef<HTMLInputElement>(null);
 
@@ -47,12 +47,17 @@ export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string
     for (const f of files ?? []) await api.upload(f).catch((e) => failed.push(`${f.name}: ${e.message}`));
     if (failed.length) throw new Error(failed.join(' '));
   });
-  const start = (k: Make, o: { prompt?: string; from?: string }) => attempt('Starting…', () => api.make(k, { ...o, game: gameId }));
+  const start = (k: Make, o: { prompt?: string; from?: string; service?: string }) => attempt('Starting…', () => api.make(k, { ...o, game: gameId }));
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); };
 
   if (!lib) return <p className={error ? 'bad' : 'muted'}>{error || 'Opening your library…'}</p>;
-  const options = MAKES.filter((m) => lib.can[m.kind]);
-  const chosen = options.find((m) => m.kind === make) ?? options[0];
+  const options = MAKES.filter((m) => lib.can[m.kind]).flatMap((m) => {
+    const offers = lib.offers.filter((o) => o.kind === m.kind);
+    if (!offers.length) return [{ ...m, id: m.kind as string, label: m.name, service: undefined as string | undefined }];
+    return offers.map((o) => ({ ...m, id: `${m.kind}:${o.service}`, label: `${m.name}, ${o.name} (${m.kind === 'voice' || m.kind === 'sound' ? 'up to ' : ''}${dollars(o.price)})`, service: o.service as string | undefined }));
+  });
+  const chosen = options.find((m) => m.id === make) ?? options[0];
+  const least = (k: Make, picture = false) => dollars(Math.min(...lib.offers.filter((o) => o.kind === k).map((o) => (picture ? o.fromPicture : o.price))));
   const shown = lib.assets.filter((a) => (!kind || a.kind === kind) && a.name.toLowerCase().includes(find.toLowerCase()));
   return (
     <div className={`assets${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
@@ -64,10 +69,10 @@ export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string
       {error && <p className="bad" role="alert">{error}</p>}
 
       {chosen && (
-        <form className="make" onSubmit={(e) => { e.preventDefault(); if (prompt.trim()) void start(chosen.kind, { prompt }).then(() => setPrompt('')); }}>
+        <form className="make" onSubmit={(e) => { e.preventDefault(); if (prompt.trim()) void start(chosen.kind, { prompt, service: chosen.service }).then(() => setPrompt('')); }}>
           <label>Make a new
-            <select value={chosen.kind} onChange={(e) => setMake(e.target.value as Make)}>
-              {options.map((m) => <option key={m.kind} value={m.kind}>{m.name}{m.paid ? ' (paid)' : ''}</option>)}
+            <select value={chosen.id} onChange={(e) => setMake(e.target.value)}>
+              {options.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </label>
           <div className="row">
@@ -100,8 +105,8 @@ export function Assets({ gameId, gameOrigin, onPlace, onWish }: { gameId: string
                 {a.kind !== 'sound' && <button onClick={() => onPlace(a)}>Put in world</button>}
                 <button onClick={() => onWish(`Use my ${a.kind} "${a.name}" `)}>Use in a wish</button>
                 {a.kind === 'model' && lib.can.tidy && <button disabled={working || !!busy} title="Fewer triangles, smaller textures" onClick={() => start('tidy', { from: a.id })}>Tidy up</button>}
-                {a.kind === 'model' && lib.can.rig && !a.clips && <button disabled={working || !!busy} title="For people-shaped models. Paid." onClick={() => start('rig', { from: a.id })}>Make it walk (paid)</button>}
-                {a.kind === 'picture' && lib.can.model && <button disabled={working || !!busy} onClick={() => start('model', { from: a.id })}>Make 3D (paid)</button>}
+                {a.kind === 'model' && lib.can.rig && !a.clips && <button disabled={working || !!busy} title="For people-shaped models. Paid." onClick={() => start('rig', { from: a.id })}>Make it walk ({least('rig')})</button>}
+                {a.kind === 'picture' && lib.can.model && <button disabled={working || !!busy} onClick={() => start('model', { from: a.id })}>Make 3D ({least('model', true)})</button>}
                 <button className="quiet" title="Games that already use it keep it" onClick={() => attempt('Removing…', () => api.removeAsset(a.id))}>Remove</button>
               </div>
             </div>

@@ -17,9 +17,10 @@ const MILLION = 1_000_000;
 const LEAST = 20_000; // two cents: less than this cannot start a wish
 const MOST = 1000 * MILLION; // of test credits in one game
 const text = (n: number) => (n < 0 ? `-${shown(BigInt(-n), 6)}` : shown(BigInt(n), 6));
+const millionths = (dollars: number) => Math.ceil(dollars * MILLION - 1e-4); // rounded up, but not for the dust of floating point
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function openLedger(o: { file?: string; testCredits: boolean; prices?: Partial<Record<Kind, number>> }) {
+export function openLedger(o: { file?: string; testCredits: boolean }) {
   const file = o.file ?? path.join(dataDir(), 'ledger.sqlite');
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -58,21 +59,19 @@ export function openLedger(o: { file?: string; testCredits: boolean; prices?: Pa
   // work that was under way when the server stopped: charged for what it is known to have cost, the rest is free again
   for (const { id } of db.prepare("SELECT id FROM jobs WHERE state='open'").all() as { id: string }[]) close(id, 'cut off');
 
-  const prices: Partial<Record<Kind, number>> = { model: 0.6, rig: 0.2, voice: 0.1, music: 0.5, sound: 0.05, ...o.prices };
   const lines = (game: string, limit: number) => (db.prepare(`SELECT * FROM (SELECT n, kind, amount, ref, note, at, SUM(amount) OVER (ORDER BY n) after FROM lines WHERE game=?) ORDER BY n DESC LIMIT ?`).all(game, limit) as { n: number; kind: string; amount: number; ref: string; note: string; at: number; after: number }[]);
 
   return {
-    prices,
-    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. */
-    hold(game: string, kind: Kind, note: string): Purse | null {
+    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost, when that is known; else the limit for one job is held. */
+    hold(game: string, kind: Kind, note: string, price?: number): Purse | null {
       const id = newId();
       const hold = all(() => {
         const r = rules(game);
         if (!r.on_) return 0;
         const free = balance(game) - held(game);
         const left = r.day - usedToday(game) - held(game);
-        const fixed = prices[kind];
-        const want = fixed === undefined ? Math.min(r.job, free, left) : Math.ceil(fixed * MILLION);
+        const fixed = price === undefined ? undefined : Math.max(1, millionths(price));
+        const want = fixed === undefined ? Math.min(r.job, free, left) : fixed;
         if (fixed !== undefined && want > r.job) throw new HttpError(402, `That costs ${text(want)}, more than this game allows for one job`);
         const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
         if (free < need) throw new HttpError(402, 'This game has run out of credits. Its owner can add some under Budget.');
@@ -84,7 +83,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; prices?: Pa
       let spent = 0;
       return {
         // on disk each time: after a crash the cost so far is known
-        spend(dollars) { if (!shut && Number.isFinite(dollars)) { spent = Math.max(0, spent + Math.ceil(dollars * MILLION)); db.prepare("UPDATE jobs SET spent=? WHERE id=? AND state='open'").run(spent, id); } },
+        spend(dollars) { if (!shut && Number.isFinite(dollars)) { spent = Math.max(0, spent + millionths(dollars)); db.prepare("UPDATE jobs SET spent=? WHERE id=? AND state='open'").run(spent, id); } },
         empty: () => spent >= hold,
         end: () => close(id, 'done'),
       };
@@ -94,7 +93,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; prices?: Pa
       const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };
       return {
         on: !!r.on_, test: true, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
-        usualWish: usual.n === null ? null : text(Math.round(usual.n)), prices,
+        usualWish: usual.n === null ? null : text(Math.round(usual.n)),
         lines: lines(game, 100).map((l) => ({ n: l.n, kind: l.kind, amount: text(l.amount), note: l.note, at: l.at, after: text(l.after) })),
       };
     },
