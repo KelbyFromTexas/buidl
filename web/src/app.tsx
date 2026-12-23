@@ -1,25 +1,37 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
 import { auth, become, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { Cubes } from './Cubes.tsx';
-import { Create } from './pages/Create.tsx';
-import { Games } from './pages/Games.tsx';
-import { Dev } from './pages/Dev.tsx';
-import { Home } from './pages/Home.tsx';
-import { Join } from './pages/Join.tsx';
-import { Packs } from './pages/Packs.tsx';
-import { Play, PlayNamed } from './pages/Play.tsx';
-import { Profile } from './pages/Profile.tsx';
-import { Studio } from './pages/Studio.tsx';
-import { Tools } from './pages/Tools.tsx';
-import { Docs } from './pages/Docs.tsx';
 import { Link, usePath } from './router.tsx';
 import { Notice, SignInDialog } from './ui.tsx';
 import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
+import './creator.css';
 
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
+// Download the current route only. The creator's edit/hosting/token panels
+// are not dependencies of someone browsing or playing a public world.
+const Home = lazy(() => import('./pages/Home.tsx').then(m => ({ default: m.Home })));
+const Create = lazy(() => import('./pages/Create.tsx').then(m => ({ default: m.Create })));
+const Games = lazy(() => import('./pages/Games.tsx').then(m => ({ default: m.Games })));
+const Dev = lazy(() => import('./pages/Dev.tsx').then(m => ({ default: m.Dev })));
+const Join = lazy(() => import('./pages/Join.tsx').then(m => ({ default: m.Join })));
+const Packs = lazy(() => import('./pages/Packs.tsx').then(m => ({ default: m.Packs })));
+const Play = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.Play })));
+const PlayNamed = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.PlayNamed })));
+const Profile = lazy(() => import('./pages/Profile.tsx').then(m => ({ default: m.Profile })));
+const Studio = lazy(() => import('./pages/Studio.tsx').then(m => ({ default: m.Studio })));
+const Tools = lazy(() => import('./pages/Tools.tsx').then(m => ({ default: m.Tools })));
+const Docs = lazy(() => import('./pages/Docs.tsx').then(m => ({ default: m.Docs })));
+
+class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <main className="center"><Notice bad>This page could not load. Your saved games are still on the server.</Notice><button onClick={() => location.reload()}>Reload page</button></main> : this.props.children;
+  }
+}
 
 class PrivyBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -64,7 +76,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/', 'Discover'], ['/create', 'Create'], ['/games', 'My Games'], ['/packs', 'Marketplace'], ['/docs', 'Docs']] as const;
+const NAV = [['/', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Marketplace'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -72,6 +84,25 @@ export function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
   const [palette, setPalette] = useState(false);
+  const prevPath = useRef(path);
+  useEffect(() => {
+    // Focus only after a deliberate route change, never on first load or on query-only edits.
+    const changed = prevPath.current !== path;
+    prevPath.current = path;
+    let pending = changed;
+    const prepare = () => {
+      const main = [...document.querySelectorAll<HTMLElement>('#root > main')].find(el => el.style.display !== 'none' && el.dataset.routeLoading !== 'true');
+      if (!main || main.dataset.routeLoading === 'true') return;
+      main.id = 'main-content';
+      main.tabIndex = -1;
+      if (pending) { pending = false; main.focus({ preventScroll: true }); }
+    };
+    prepare();
+    const observer = new MutationObserver(prepare);
+    const root = document.getElementById('root');
+    if (root) observer.observe(root, { childList: true });
+    return () => observer.disconnect();
+  }, [path]);
   useEffect(() => {
     start().then(setConfig, (e) => {
       boot = null;
@@ -82,16 +113,19 @@ export function App() {
   const named = /^\/play\/([a-z0-9-]{3,40})\/?$/.exec(path);
   const join = /^\/join\/([a-z0-9]{10})\/?$/.exec(path);
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
+  const inStudio = game?.[1] === 'g';
+  const active = inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/' : path;
   return (
     <>
-      <header className="shell">
+      <a className="creator-skip" href="#main-content">Skip to content</a>
+      <header className={`shell creator-shell${inStudio ? ' in-studio' : ''}`}>
         <Link href="/" className="brand" aria-label="BUIDL home">
           <Cubes size={34} />
           BUIDL
         </Link>
         <nav aria-label="Main">
           {NAV.map(([to, label]) => (
-            <Link key={to} href={to} aria-current={path === to ? 'page' : undefined}>{label}</Link>
+            <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined}>{label}</Link>
           ))}
         </nav>
         <span className="spacer" />
@@ -117,8 +151,9 @@ export function App() {
           )
         )}
       </header>
+      <RouteBoundary key={path}><Suspense fallback={<main className="center route-loading" data-route-loading="true" aria-busy="true"><p role="status">Opening page…</p></main>}>
       {!config ? (
-        <main className="center">
+        <main className="center" data-route-loading={error ? undefined : 'true'}>
           {error ? <Notice bad>BUIDL is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Loading BUIDL…</p>}
         </main>
       ) : path === '/' ? (
@@ -154,7 +189,8 @@ export function App() {
           </Link>
         </main>
       )}
-      {config && <CommandPalette open={palette} onOpen={setPalette} />}
+      </Suspense></RouteBoundary>
+      {config && <CommandPalette open={palette} onOpen={setPalette} context={inStudio || path === '/games' || path === '/create' ? 'creator' : 'discover'} />}
       <WalletDesk />
       {asking && <SignInDialog privy={!!config?.privyAppId} />}
       {privyWanted && config?.privyAppId && (

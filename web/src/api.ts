@@ -1,5 +1,7 @@
 import { auth, getToken, signOut, type Config, type User } from './auth.ts';
 import { sseParser, type GenieEvent } from './protocol.ts';
+import type { CandidateReview, RunReceipt, WishRequest } from '../../genie/run-contract.ts';
+import { discoveryParams, type DiscoveryFilters, type DiscoveryMetadata } from '../../sdk/discovery.ts';
 
 export type Game = {
   id: string;
@@ -11,6 +13,7 @@ export type Game = {
   live: number | null;
   slug?: string;
   blurb?: string;
+  discovery?: DiscoveryMetadata;
   unlisted?: boolean;
   cover?: number;
   likes?: number;
@@ -237,7 +240,7 @@ export const api = {
   publish: (id: string, version?: number) => post<Game>(`${g(id)}/publish`, { version }),
   unpublish: (id: string) => post<Game>(`${g(id)}/unpublish`),
   details: async (id: string, d: Partial<Game>) => (await send(g(id), d, 'PATCH')).json() as Promise<Game>,
-  discover: (q: string, sort: string) => get<Game[]>(`/api/games?${new URLSearchParams({ q, sort })}`),
+  discover: (q: string, sort: string, filters?:DiscoveryFilters) => get<Game[]>(`/api/games?${new URLSearchParams({ q, sort,...(filters?discoveryParams(filters):{}) })}`),
   bySlug: (slug: string) => get<Game>(`/api/play/${encodeURIComponent(slug)}`),
   liked: (id: string) => get<{ liked: boolean }>(`${g(id)}/like`),
   like: (id: string, on: boolean) => post<{ liked: boolean; likes: number }>(`${g(id)}/like`, { on }),
@@ -247,16 +250,20 @@ export const api = {
   wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),
   pitch: (id: string, text: string) => post<Wish>(`${g(id)}/wishes`, { text }),
   vote: (wid: string) => post<Wish>(`/api/wishes/${encodeURIComponent(wid)}/vote`),
+  wishRuns: (id: string) => get<RunReceipt[]>(`${g(id)}/runs`),
+  wishCandidate: (id: string, runId: string) => get<CandidateReview>(`${g(id)}/runs/${encodeURIComponent(runId)}/candidate`),
+  cancelWishRun: (id: string, runId: string) => post(`${g(id)}/runs/${encodeURIComponent(runId)}/cancel`),
+  resolveWishRun: (id: string, runId: string, apply: boolean) => post<RunReceipt>(`${g(id)}/runs/${encodeURIComponent(runId)}/resolve`, { apply }),
 
   /** Grants a wish (typed, or from the board) and streams what the genie is doing. */
   async stream(
-    target: { gameId: string; text: string } | { wishId: string },
+    target: { gameId: string; text: string; request?: WishRequest } | { wishId: string },
     onEvent: (e: GenieEvent) => void,
   ): Promise<void> {
     const res =
       'wishId' in target
         ? await send(`/api/wishes/${encodeURIComponent(target.wishId)}/grant`, {})
-        : await send(`${g(target.gameId)}/wish`, { text: target.text });
+        : await send(`${g(target.gameId)}/wish`, { text: target.text, ...target.request });
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     const feed = sseParser(onEvent);
     for (;;) {

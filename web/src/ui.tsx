@@ -2,12 +2,14 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ProveWallet } from './WalletDesk.tsx';
 import { Cubes } from './Cubes.tsx';
 import { auth, cancelSignIn, guestSignIn, randomName, startPrivyLogin } from './auth.ts';
+import { Modal } from './modal.tsx';
 
 export function SignInDialog({ privy }: { privy: boolean }) {
   const { privyError } = auth.use();
   const [name, setName] = useState(randomName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [providerHandoff, setProviderHandoff] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -19,22 +21,31 @@ export function SignInDialog({ privy }: { privy: boolean }) {
       setBusy(false);
     }
   };
+  // An email provider mounts its own portal under document.body. Release our
+  // native top-layer dialog during that handoff; otherwise the provider's
+  // controls would be behind an inert background. If it is dismissed, a
+  // visible return action preserves the original waiter's sign-in flow.
+  if (providerHandoff && !privyError) return <div className="provider-handoff" role="status">
+    <p>Continue in the email sign-in window.</p>
+    <button onClick={() => setProviderHandoff(false)}>Return to guest sign-in</button>
+    <button className="quiet" onClick={cancelSignIn}>Cancel sign-in</button>
+  </div>;
   return (
-    <div className="veil" onKeyDown={(e) => e.key === 'Escape' && cancelSignIn()}>
-      <form className="dialog" onSubmit={submit} role="dialog" aria-modal="true" aria-label="Sign in">
+    <Modal label="Sign in" onDismiss={cancelSignIn}>
+      <form className="dialog" onSubmit={submit}>
         <Cubes size={56} />
         <h2>Who is building?</h2>
         <label>
           Your name
-          <input autoFocus value={name} maxLength={24} onChange={(e) => setName(e.target.value)} />
+          <input data-initial-focus value={name} maxLength={24} onChange={(e) => setName(e.target.value)} />
         </label>
         <p className="muted">A guest's games are remembered in this browser only.</p>
-        {(error || privyError) && <p className="bad">{error || privyError}</p>}
+        {(error || privyError) && <p className="bad" role="alert">{error || privyError}</p>}
         <button className="primary" disabled={busy || !name.trim()}>
           Play as guest
         </button>
         {privy && (
-          <button type="button" onClick={startPrivyLogin}>
+          <button type="button" onClick={() => { setProviderHandoff(true); startPrivyLogin(); }}>
             Sign in with email
           </button>
         )}
@@ -44,7 +55,7 @@ export function SignInDialog({ privy }: { privy: boolean }) {
           Not now
         </button>
       </form>
-    </div>
+    </Modal>
   );
 }
 
