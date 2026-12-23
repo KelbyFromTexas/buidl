@@ -1,0 +1,94 @@
+// Pure helpers for the two untrusted-ish inputs: the game frame and the wish event stream.
+
+export const MAX_NET_BYTES = 8 * 1024;
+
+export type FrameMessage =
+  | { type: 'ready' }
+  | { type: 'summon' }
+  | { type: 'net'; wire: string; t: string }
+  | { type: 'error'; message: string; stack: string };
+
+const encoder = new TextEncoder();
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Validates a message from the game frame. Anything unexpected is dropped. */
+export function parseFrameMessage(data: unknown): FrameMessage | null {
+  if (!isObject(data) || data.genie !== 1) return null;
+  if (data.type === 'ready') return { type: 'ready' };
+  if (data.type === 'summon') return { type: 'summon' };
+  if (data.type === 'error') {
+    if (typeof data.message !== 'string') return null;
+    return {
+      type: 'error',
+      message: data.message.slice(0, 500),
+      stack: typeof data.stack === 'string' ? data.stack.slice(0, 1500) : '',
+    };
+  }
+  if (data.type === 'net') {
+    let msg = data.msg;
+    let wire: string;
+    try {
+      if (typeof msg === 'string') {
+        if (msg.length > MAX_NET_BYTES) return null;
+        wire = msg;
+        msg = JSON.parse(msg);
+      } else wire = JSON.stringify(msg);
+    } catch {
+      return null;
+    }
+    if (!isObject(msg) || typeof msg.t !== 'string' || typeof wire !== 'string') return null;
+    if (wire.length > MAX_NET_BYTES || encoder.encode(wire).length > MAX_NET_BYTES) return null;
+    return { type: 'net', wire, t: msg.t };
+  }
+  return null;
+}
+
+const MAX_ERROR_TEXT = 700;
+
+/**
+ * The wish offered for "Fix this". The errors are chosen by untrusted game code, so they are stripped of
+ * invisible characters, "@" (path mentions), draft keys and anything that could close the data block, cut
+ * short, and put in the composer for the owner to read before sending.
+ */
+export function errorWish(errors: { message: string; stack: string }[]): string {
+  const text = errors
+    .map((e) => [e.message, ...e.stack.split('\n').filter((l) => !l.includes(e.message)).slice(0, 2)].join('\n'))
+    .join('\n')
+    .replace(/\?k=[\w.\-]+/g, '')
+    .replace(/[^\P{C}\n]/gu, ' ')
+    .replace(/[@<>]|\p{Default_Ignorable_Code_Point}/gu, '')
+    .slice(0, MAX_ERROR_TEXT)
+    .trim();
+  return `The game threw an error. Please fix it.\n<error_output>\n${text}\n</error_output>`;
+}
+
+export type GenieEvent =
+  | { type: 'status'; text: string }
+  | { type: 'say'; text: string }
+  | { type: 'test'; ok: boolean; errors: string[] }
+  | { type: 'done'; version?: number; summary: string }
+  | { type: 'error'; message: string };
+
+/** Incremental server-sent-events reader: feed it text chunks, get each event's JSON data. */
+export function sseParser(onEvent: (e: GenieEvent) => void): (chunk: string) => void {
+  let buffer = '';
+  return (chunk) => {
+    buffer += chunk;
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      const data = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n');
+      if (!data) continue;
+      try {
+        const event: unknown = JSON.parse(data);
+        if (isObject(event) && typeof event.type === 'string') onEvent(event as GenieEvent);
+      } catch {
+        // A malformed event is skipped; the stream carries on.
+      }
+    }
+  };
+}

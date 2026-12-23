@@ -1,0 +1,1272 @@
+// Genie engine core. No DOM access: THREE is passed in, so this file runs the same in the game frame
+// and in Node tests. See API.md.
+import { createKit } from './kit.js';
+
+const MAX_DT = 0.05;
+const STEP_UP = 0.45;
+const RADIUS = 0.4;
+const HEIGHT = 1.8;
+const EYE = 1.6;
+// state 12 + shared 8 + things 8 + events 9 (+3 burst) stays within the 40/s that the app and server allow
+const STATE_EVERY = 1 / 12;
+const SHARED_EVERY = 1 / 8;
+const THINGS_EVERY = 1 / 8;
+const EVENTS_PER_SEC = 9;
+const EVENT_BURST = 3;
+const SEND_CAP = 38; // hard limit on messages in any one second
+const MAX_MSG = 8000; // bytes
+const CHUNK = 6000; // bytes of thing states in one message
+const MAX_THING = 2000; // bytes of one thing's state
+const MAX_PENDING = 600;
+const REFRESH = 16; // unchanged things re-sent each second, to repair anything dropped
+const EMOTES = { wave: 2.5, dance: 6, cheer: 2.5, sit: Infinity };
+const EMOTE_KEYS = ['wave', 'dance', 'cheer', 'sit'];
+const PARTICLES = 500;
+// what one player may ask of the host with act(); honest players cannot send events faster than this
+const ACTS_PER_SEC = 8;
+const ACT_BURST = 12;
+const CARRY_HEIGHT = 1.95; // a carried thing rides on top of your head, where any camera can see it
+const MARK_FAR = 12; // nearer than this needs no edge marker
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const encoder = new TextEncoder();
+const bytes = (text) => encoder.encode(text).length;
+const round = (_, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+
+function hash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 'w' -> 'KeyW', 'space' -> 'Space', 'shift' -> 'ShiftLeft', '1' -> 'Digit1'. */
+export function keyCode(code) {
+  const c = String(code);
+  if (c === ' ') return 'Space';
+  if (/^[a-z]$/i.test(c)) return 'Key' + c.toUpperCase();
+  if (/^[0-9]$/.test(c)) return 'Digit' + c;
+  const named = { space: 'Space', shift: 'ShiftLeft', enter: 'Enter', control: 'ControlLeft', ctrl: 'ControlLeft',
+    up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
+  return named[c.toLowerCase()] ?? c;
+}
+
+function createInput() {
+  const held = new Set();
+  const fresh = new Set();
+  const input = {
+    mouse: { dx: 0, dy: 0, x: 0, y: 0, down: false, clicked: false },
+    move: { x: 0, z: 0 },
+    touch: false, // true once the player is on a touch screen
+    stick: { x: 0, z: 0 }, // touch stick, written by the frame
+    down: (code) => held.has(keyCode(code)),
+    pressed: (code) => fresh.has(keyCode(code)),
+    keyDown(code) {
+      const c = keyCode(code);
+      if (!held.has(c)) fresh.add(c);
+      held.add(c);
+    },
+    keyUp: (code) => { held.delete(keyCode(code)); },
+    mouseDown() {
+      if (!input.mouse.down) input.mouse.clicked = true;
+      input.mouse.down = true;
+    },
+    mouseUp() { input.mouse.down = false; },
+    releaseAll() {
+      held.clear();
+      fresh.clear();
+      input.mouse.down = false;
+      input.stick.x = input.stick.z = 0;
+    },
+    readMove() {
+      const axis = (neg, pos) => (neg.some((k) => held.has(k)) ? -1 : 0) + (pos.some((k) => held.has(k)) ? 1 : 0);
+      let x = axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']) + input.stick.x;
+      let z = axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) + input.stick.z;
+      const len = Math.hypot(x, z);
+      if (len > 1) { x /= len; z /= len; }
+      input.move.x = x;
+      input.move.z = z;
+    },
+    endFrame() {
+      fresh.clear();
+      input.mouse.dx = input.mouse.dy = 0;
+      input.mouse.clicked = false;
+    },
+  };
+  return input;
+}
+
+function createHud(world) {
+  const items = new Map();
+  const toasts = [];
+  let toastId = 0;
+  return {
+    items,
+    toasts,
+    text(key, text, pos) {
+      items.set(String(key), { type: 'text', text: String(text), pos: pos ?? 'top-left' });
+    },
+    bar(key, value, label, pos) {
+      items.set(String(key), { type: 'bar', value: clamp(Number(value) || 0, 0, 1), label: String(label ?? ''), pos: pos ?? 'top' });
+    },
+    button(code, label) {
+      items.set('button:' + code, { type: 'button', code: keyCode(code), label: String(label ?? code) });
+    },
+    toast(text) {
+      toasts.push({ id: ++toastId, text: String(text), until: world.time + 2.8 });
+      if (toasts.length > 4) toasts.shift();
+    },
+    clear(key) {
+      items.delete(String(key));
+      items.delete('button:' + key);
+    },
+  };
+}
+
+function createParticles(world) {
+  const { THREE } = world;
+  let mesh = null;
+  const live = [];
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  let next = 0;
+  return {
+    burst(pos, opts = {}) {
+      if (!mesh) {
+        mesh = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(1), new THREE.MeshBasicMaterial({ toneMapped: false }), PARTICLES);
+        mesh.frustumCulled = false;
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        for (let i = 0; i < PARTICLES; i++) {
+          mesh.setMatrixAt(i, dummy.matrix);
+          mesh.setColorAt(i, color.set(0xffffff));
+        }
+        world.scene.add(mesh);
+      }
+      const count = clamp(opts.count ?? 16, 1, 200);
+      const speed = opts.speed ?? 6;
+      for (let n = 0; n < count; n++) {
+        const i = next;
+        next = (next + 1) % PARTICLES;
+        const a = Math.random() * Math.PI * 2;
+        const up = Math.random() * 2 - 0.6;
+        const s = speed * (0.35 + Math.random() * 0.65);
+        live[i] = {
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: Math.cos(a) * s, vy: up * s, vz: Math.sin(a) * s,
+          life: 0, max: (opts.life ?? 0.7) * (0.6 + Math.random() * 0.8),
+          size: (opts.size ?? 0.15) * (0.5 + Math.random()),
+          gravity: opts.gravity ?? 14,
+        };
+        mesh.setColorAt(i, color.set(opts.color ?? 0xffd166));
+      }
+      mesh.instanceColor.needsUpdate = true;
+    },
+    update(dt) {
+      if (!mesh) return;
+      for (let i = 0; i < PARTICLES; i++) {
+        const p = live[i];
+        if (!p) continue;
+        p.life += dt;
+        p.vy -= p.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        const left = 1 - p.life / p.max;
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(p.life * 7 + i, p.life * 5, 0);
+        dummy.scale.setScalar(left > 0 ? p.size * left : 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        if (left <= 0) live[i] = null;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+function skyDome(world, top, horizon) {
+  const { THREE, scene } = world;
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vDir; void main(){ float t = pow(clamp(vDir.y, 0.0, 1.0), 0.55); gl_FragColor = vec4(mix(horizon, top, t), 1.0); \n#include <colorspace_fragment>\n }',
+  });
+  if (world.skyMesh) {
+    scene.remove(world.skyMesh);
+    world.skyMesh.geometry.dispose();
+    world.skyMesh.material.dispose();
+  }
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), mat);
+  dome.frustumCulled = false;
+  dome.renderOrder = -1;
+  world.skyMesh = dome;
+  scene.add(dome);
+  scene.background = new THREE.Color(horizon);
+}
+
+/**
+ * @param {object} o
+ * @param {object} o.THREE
+ * @param {boolean} [o.headless]
+ * @param {{id:string,name:string}} [o.player]
+ * @param {(msg:object)=>void} [o.transport] sends a net message to the room server
+ * @param {boolean} [o.isHost] default true when there is no transport
+ * @param {(name:string)=>object} [o.makeLabel] builds the name tag above other players (needs a canvas)
+ */
+export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel }) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000);
+  camera.position.set(0, 6, 10);
+  camera.rotation.order = 'YXZ';
+
+  let groundFn = () => 0;
+  const solids = new Map(); // mesh -> Box3
+  const handlers = new Map();
+  const avatars = new Map(); // id -> {root, body, factory, phase, last}
+  const input = createInput();
+
+  const me = {
+    id: player?.id ?? 'local',
+    name: player?.name ?? 'Player',
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    yaw: 0,
+    pitch: -0.25,
+    onGround: true,
+    data: {},
+    emote: null,
+  };
+
+  const world = {
+    THREE, scene, camera, renderer, headless,
+    me,
+    players: new Map(),
+    isHost: isHost ?? !transport,
+    hostId: (isHost ?? !transport) ? me.id : null,
+    shared: {},
+    input,
+    controller: { mode: 'third', speed: 7, jump: 8.5, gravity: 22, distance: 7, shoulder: 0, height: 18, crosshair: null, sensitivity: 1 },
+    time: 0,
+    frame: 0,
+    rand: mulberry32(seed),
+    sounds: [],
+    avatarFactory: null,
+    skyMesh: null,
+    things: new Map(), // id -> { id, object, state }
+    solids, // mesh -> Box3, read only
+    prompt: null, // { label, code } while something is in reach
+    markers: [], // [{ id, kind, label, x, y }] friends and balls that are far off screen
+    holding: null, // id of the thing you carry
+
+    send(name, data, to) {
+      const event = { t: 'event', name: String(name), data: data ?? null };
+      if (event.name.startsWith('#')) return; // the engine's own messages
+      if (to != null) event.to = String(to);
+      if (transport && event.to !== me.id) queueEvent(event);
+      if (to == null || event.to === me.id) emit(event.name, copy(event.data), me.id);
+    },
+    on(name, fn) {
+      if (!handlers.has(name)) handlers.set(name, []);
+      handlers.get(name).push(fn);
+    },
+
+    add(obj) { scene.add(obj); return obj; },
+    remove(obj) {
+      if (!obj) return;
+      solids.delete(obj);
+      // colliders nested inside it (a kit barn, a fence) go too
+      obj.traverse?.((o) => { solids.delete(o); });
+      obj.removeFromParent();
+    },
+    addSolid(mesh) {
+      if (!mesh.parent) scene.add(mesh);
+      const box = new THREE.Box3();
+      solids.set(mesh, box);
+      mesh.updateWorldMatrix(true, true);
+      box.setFromObject(mesh);
+      box.at = mesh.matrixWorld.clone();
+      return mesh;
+    },
+    removeSolid(mesh) { solids.delete(mesh); },
+    ground(g) {
+      if (typeof g === 'function') groundFn = g;
+      else groundFn = () => g;
+    },
+    groundAt(x, z) {
+      const y = groundFn(x, z);
+      return num(y) ? y : -Infinity;
+    },
+
+    sound(name) { if (world.sounds.length < 16) world.sounds.push(String(name)); },
+    shake(amount = 0.3) { shake = Math.min(1.5, Math.max(shake, amount)); },
+    burst(pos, opts) { particles.burst(pos, opts); },
+    sky(top = 0x1b1b4b, horizon = 0xff9e7a) { skyDome(world, top, horizon); },
+    aimDir(out = new THREE.Vector3()) {
+      const c = Math.cos(me.pitch);
+      return out.set(-Math.sin(me.yaw) * c, Math.sin(me.pitch), -Math.cos(me.yaw) * c);
+    },
+    avatar(id = me.id) {
+      const player = id === me.id ? me : world.players.get(id);
+      if (!player) return null;
+      return ensureAvatar(player).root;
+    },
+
+    /** Runs fn(dt, world) every frame on every player, after things have moved. For looks only. */
+    onFrame(fn) { frameHooks.push(fn); },
+
+    thing(id, spec = {}) {
+      id = String(id);
+      return world.things.get(id) ?? addThing(id, spec);
+    },
+    removeThing(id) {
+      const thing = world.things.get(String(id));
+      if (!thing) return;
+      world.things.delete(thing.id);
+      net.pending.delete(thing.id);
+      for (const [key] of uses) if (key === thing.id || key === thing.object) uses.delete(key);
+      if (thing.object) world.remove(thing.object);
+      if (world.holding === thing.id) world.holding = null;
+    },
+    act(id, action, data) {
+      id = String(id);
+      action = String(action);
+      if (world.isHost) return handleAct(id, action, copy(data ?? null), me.id);
+      if (world.hostId !== null) queueEvent({ t: 'event', name: '#act', data: [id, action, data ?? null], to: world.hostId });
+    },
+    interact(target, opts = {}) {
+      const entry = { target, label: String(opts.label ?? 'Use').slice(0, 40), range: opts.range ?? 2.5, onUse: opts.onUse };
+      uses.set(target, entry);
+      return { remove: () => { if (uses.get(target) === entry) uses.delete(target); } };
+    },
+    carry(id) { world.act(id, '#pickup'); },
+    throw(power) {
+      if (world.holding === null) return;
+      const d = world.aimDir(new THREE.Vector3());
+      world.act(world.holding, '#throw', { d: [d.x, d.y, d.z], p: power ?? null });
+    },
+    emote(name) {
+      if (name !== null && !Object.hasOwn(EMOTES, name)) return;
+      emoteLeft = name === null ? 0 : EMOTES[name];
+      setEmote(me, name);
+    },
+  };
+  world.hud = createHud(world);
+  const particles = createParticles(world);
+  let shake = 0;
+  let emoteLeft = 0;
+  let echoing = false; // handling what another player asked for
+  const frameHooks = [];
+  const uses = new Map(); // object or thing id -> { target, label, range, onUse }
+
+  function setEmote(player, name) {
+    if (player.emote === name) return;
+    player.emote = name;
+    if (name !== null) emit('emote', { name }, player.id);
+  }
+
+  // ---- events ----
+  function copy(v) {
+    return v === null || typeof v !== 'object' ? v : JSON.parse(JSON.stringify(v));
+  }
+  let depth = 0;
+  function emit(name, data, from) {
+    if (depth > 4) return; // a handler that sends the event it handles
+    depth++;
+    for (const fn of handlers.get(name) ?? []) {
+      try { fn(data, from); } catch (e) { report(e); }
+    }
+    depth--;
+  }
+  function report(e) {
+    if (onError) onError(e);
+    else throw e;
+  }
+
+  // ---- networking ----
+  const clock = now ?? (() => world.time);
+  const net = {
+    queue: [], echoes: [], acts: new Map(), tokens: EVENT_BURST, refill: clock(), sends: [],
+    stateAt: -1, stateSent: '', stateBeat: 0, sharedAt: -1, sharedSent: '', sharedBeat: 0,
+    thingsAt: -1, refreshAt: 0, cursor: 0, refresh: 0,
+    joiners: new Map(), // id -> thing ids still to send to a newcomer
+    pending: new Map(), // thing states that arrived before this player registered the thing
+    warned: new Set(),
+  };
+
+  function warn(key, message) {
+    if (net.warned.has(key)) return;
+    net.warned.add(key);
+    report(new Error(message));
+  }
+  function roomToSend() {
+    const t = clock();
+    while (net.sends.length && t - net.sends[0] >= 1) net.sends.shift();
+    return net.sends.length < SEND_CAP;
+  }
+
+  function transmit(msg) {
+    const size = bytes(JSON.stringify(msg));
+    if (size > MAX_MSG) {
+      warn(msg.t, `"${msg.t}" message is ${size} bytes, limit ${MAX_MSG}. Keep world.shared, me.data and event data small.`);
+      return false;
+    }
+    net.sends.push(clock());
+    transport(msg);
+    return true;
+  }
+  function queueEvent(event) {
+    if (!transport) return;
+    // What another player's act() makes the host say waits behind the game's own events, so a flood of
+    // acts cannot push those out of the queue.
+    const queue = echoing ? net.echoes : net.queue;
+    queue.push(event);
+    if (queue.length > (echoing ? 20 : 60)) queue.shift();
+    flushEvents();
+  }
+  function flushEvents() {
+    const t = clock();
+    net.tokens = Math.min(EVENT_BURST, net.tokens + Math.max(0, t - net.refill) * EVENTS_PER_SEC);
+    net.refill = t;
+    while ((net.queue.length || net.echoes.length) && net.tokens >= 1 && roomToSend()) {
+      net.tokens--;
+      transmit((net.queue.length ? net.queue : net.echoes).shift());
+    }
+  }
+
+  /** Token bucket per player, so that one of them cannot make the host work without end. */
+  function mayAct(from) {
+    const t = clock();
+    let b = net.acts.get(from);
+    if (!b) net.acts.set(from, (b = { tokens: ACT_BURST, at: t }));
+    b.tokens = Math.min(ACT_BURST, b.tokens + Math.max(0, t - b.at) * ACTS_PER_SEC);
+    b.at = t;
+    if (b.tokens < 1) return false;
+    b.tokens--;
+    return true;
+  }
+
+  // ---- thing replication (host -> everyone, only what changed, in chunks) ----
+  function entryOf(id) {
+    const thing = world.things.get(id);
+    const state = thing ? thing.state : net.pending.get(id);
+    if (!state) return null;
+    const json = JSON.stringify(state, round);
+    const text = `[${JSON.stringify(id)},${json}]`;
+    const size = bytes(text) + 1;
+    if (size > MAX_THING) {
+      warn('thing ' + id, `thing "${id}" has ${size} bytes of state, limit ${MAX_THING}. Keep thing.state small.`);
+      return null;
+    }
+    return { thing, json, text, size };
+  }
+  function sendThings() {
+    const t = clock();
+    if (t - net.thingsAt < THINGS_EVERY || !roomToSend()) return;
+    const chunk = [];
+    let used = 0;
+    const add = (e) => {
+      if (used + e.size > CHUNK) return false;
+      used += e.size;
+      chunk.push(e.text);
+      return true;
+    };
+    let to;
+    let dirtyFirst = false;
+    for (const thing of world.things.values()) if (thing.sent === null) { dirtyFirst = true; break; }
+    // a newcomer's snapshot takes every other turn, so the others keep moving meanwhile
+    const joiner = net.joiners.entries().next().value;
+    if (joiner && !(net.snapshotTurn === false && dirtyFirst)) {
+      const [id, left] = joiner;
+      while (left.length) {
+        const e = entryOf(left[left.length - 1]);
+        if (e && !add(e)) break;
+        left.pop();
+      }
+      if (!left.length) net.joiners.delete(id);
+      to = id;
+      net.snapshotTurn = false;
+    } else {
+      net.snapshotTurn = true;
+      if (t - net.refreshAt >= 1) {
+        net.refreshAt = t;
+        net.refresh = REFRESH;
+      }
+      const ids = [...world.things.keys()];
+      const start = net.cursor;
+      for (let n = 0; n < ids.length; n++) {
+        const i = (start + n) % ids.length;
+        const e = entryOf(ids[i]);
+        if (!e) continue;
+        const changed = e.json !== e.thing.sent;
+        if (!changed && net.refresh <= 0) continue;
+        if (!add(e)) { net.cursor = i; break; } // the rest go first next time
+        if (!changed) {
+          net.refresh--;
+          net.cursor = (i + 1) % ids.length; // so every still thing gets its turn
+        }
+        e.thing.sent = e.json;
+      }
+    }
+    if (!chunk.length) return;
+    net.thingsAt = t;
+    const msg = { t: 'event', name: '#things', data: JSON.parse(`[${chunk.join(',')}]`) };
+    if (to !== undefined) msg.to = to;
+    transmit(msg);
+  }
+  function takeThings(list) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || !plain(item[1])) continue;
+      const [id, state] = item;
+      // the engine does arithmetic on these: a host that sends anything else does not get to break a frame
+      for (const k of ['x', 'y', 'z', 'yaw', 'vx', 'vy', 'vz']) if (Object.hasOwn(state, k) && !num(state[k])) delete state[k];
+      const thing = world.things.get(id);
+      if (thing) assign(thing.state, state);
+      else if (net.pending.has(id) || net.pending.size < MAX_PENDING) net.pending.set(id, state);
+    }
+  }
+  function replicate() {
+    if (!transport) return;
+    const t = clock();
+    flushEvents();
+    if (t - net.stateAt >= STATE_EVERY && roomToSend()) {
+      const r = (v) => Math.round(v * 100) / 100;
+      const s = { p: [r(me.pos.x), r(me.pos.y), r(me.pos.z)], y: r(me.yaw), d: me.data };
+      if (me.emote) s.e = me.emote;
+      const json = JSON.stringify(s);
+      if (json !== net.stateSent || t - net.stateBeat >= 1) {
+        net.stateAt = net.stateBeat = t;
+        net.stateSent = json;
+        transmit({ t: 'state', s });
+      }
+    }
+    if (world.isHost && t - net.sharedAt >= SHARED_EVERY && roomToSend()) {
+      const json = JSON.stringify(world.shared);
+      if (json !== net.sharedSent || t - net.sharedBeat >= 2) {
+        net.sharedAt = net.sharedBeat = t;
+        net.sharedSent = json;
+        transmit({ t: 'shared', s: world.shared });
+      }
+    }
+    if (world.isHost) sendThings();
+  }
+
+  // keep the same object so references held by the game stay valid
+  function assign(target, source) {
+    for (const k of Object.keys(target)) if (!Object.hasOwn(source, k)) delete target[k];
+    for (const k of Object.keys(source)) if (k !== '__proto__') target[k] = source[k];
+  }
+
+  function replaceShared(s) {
+    if (plain(s)) assign(world.shared, s);
+  }
+  function applyState(p, s, snap) {
+    if (!s || typeof s !== 'object') return;
+    if (Array.isArray(s.p) && s.p.length === 3 && s.p.every(num)) {
+      p.target.set(s.p[0], s.p[1], s.p[2]);
+      if (snap || !p.seen) p.pos.copy(p.target);
+      p.seen = true;
+    }
+    if (num(s.y)) {
+      p.targetYaw = s.y;
+      if (snap) p.yaw = s.y;
+    }
+    if (s.d && typeof s.d === 'object') p.data = s.d;
+    // only a string: hasOwn would turn anything else into a key, or throw trying
+    setEmote(p, typeof s.e === 'string' && Object.hasOwn(EMOTES, s.e) ? s.e : null);
+  }
+  function addPlayer(info) {
+    if (!info || typeof info.id !== 'string' || info.id === me.id) return null;
+    const p = { id: info.id, name: (typeof info.name === 'string' ? info.name : 'Player').slice(0, 24), pos: new THREE.Vector3(), target: new THREE.Vector3(), yaw: 0, targetYaw: 0, data: {}, emote: null, seen: false };
+    world.players.set(p.id, p);
+    applyState(p, info.state, true);
+    return p;
+  }
+  function setHost(id) {
+    world.hostId = id;
+    world.isHost = id === me.id;
+    net.sharedSent = '';
+    net.joiners.clear();
+    // a new host sends everything it knows, so all copies agree with it
+    for (const thing of world.things.values()) thing.sent = null;
+  }
+
+  world.receive = (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    switch (msg.t) {
+      case 'welcome': {
+        dropAvatar(me.id);
+        me.id = String(msg.id);
+        for (const id of [...world.players.keys()]) removePlayer(id);
+        // one bad player must not stop the host, the shared state and everyone else from arriving
+        for (const info of Array.isArray(msg.players) ? msg.players : []) {
+          try { addPlayer(info); } catch (e) { report(e); }
+        }
+        net.pending.clear();
+        setHost(msg.hostId);
+        if (!world.isHost) for (const thing of world.things.values()) thing.seen = false;
+        if (msg.shared && typeof msg.shared === 'object') replaceShared(msg.shared);
+        net.stateSent = '';
+        emit('welcome', { id: me.id }, me.id);
+        break;
+      }
+      case 'join': {
+        const p = addPlayer(msg.player);
+        if (p) {
+          net.stateSent = net.sharedSent = '';
+          if (world.isHost) net.joiners.set(p.id, [...world.things.keys(), ...net.pending.keys()].reverse());
+          emit('join', { id: p.id, name: p.name }, p.id);
+        }
+        break;
+      }
+      case 'leave': {
+        const p = world.players.get(msg.id);
+        net.joiners.delete(msg.id);
+        net.acts.delete(msg.id);
+        if (p) {
+          emit('leave', { id: p.id, name: p.name }, p.id);
+          removePlayer(p.id);
+        }
+        break;
+      }
+      case 'host': setHost(msg.hostId); break;
+      case 'state': {
+        const p = world.players.get(msg.id);
+        if (p) applyState(p, msg.s, false);
+        break;
+      }
+      case 'shared': if (!world.isHost) replaceShared(msg.s); break;
+      case 'event':
+        // join/leave/welcome are raised by the engine; players cannot forge them
+        if (typeof msg.name !== 'string' || msg.from === me.id) break;
+        if (msg.name === '#things') {
+          if (!world.isHost && msg.from === world.hostId) takeThings(msg.data);
+        } else if (msg.name === '#act') {
+          const d = msg.data;
+          if (world.isHost && Array.isArray(d) && typeof d[0] === 'string' && typeof d[1] === 'string' && mayAct(msg.from)) {
+            echoing = true;
+            try { handleAct(d[0], d[1], d[2], msg.from); } finally { echoing = false; }
+          }
+        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote'].includes(msg.name)) {
+          emit(msg.name, msg.data, msg.from);
+        }
+        break;
+    }
+  };
+
+  // ---- shared things ----
+  const box3 = new THREE.Box3();
+  const spot = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const turned = new THREE.Quaternion();
+
+  function addThing(id, spec) {
+    let object = null;
+    try { object = spec.make?.(world) ?? null; } catch (e) { report(e); }
+    if (object && !object.parent) scene.add(object);
+    const state = copy(spec.state ?? {});
+    const thing = { id, object, state, spec, sent: null, seen: false, lift: 0, radius: 0.5, home: null };
+    if (object) {
+      if (spec.carry) {
+        object.updateWorldMatrix(true, true);
+        box3.setFromObject(object);
+        if (!box3.isEmpty()) {
+          thing.lift = Math.max(0, object.position.y - box3.min.y);
+          thing.radius = spec.carry.radius ?? Math.max(0.15, (box3.max.x - box3.min.x) / 2);
+        }
+      }
+      state.x ??= object.position.x;
+      state.z ??= object.position.z;
+      state.yaw ??= object.rotation.y;
+      if (!spec.carry) {
+        // remember how far above the ground it was made (a bird, a cloud)
+        const g = world.groundAt(object.position.x, object.position.z);
+        const lift = object.position.y - g;
+        thing.lift = num(lift) && Math.abs(lift) > 0.01 ? lift : 0;
+      }
+    }
+    if (spec.carry) {
+      state.x ??= 0;
+      state.z ??= 0;
+      state.y ??= floorUnder(state.x, state.z, Infinity) + thing.lift;
+      state.vx ??= 0;
+      state.vy ??= 0;
+      state.vz ??= 0;
+      state.by ??= '';
+      thing.home = [state.x, state.y, state.z];
+      uses.set(id, { target: id, label: spec.carry.label ?? 'Pick up', range: spec.carry.range ?? 1.8, onUse: () => world.carry(id), free: () => !thing.state.by });
+    }
+    world.things.set(id, thing);
+    const early = net.pending.get(id);
+    if (early) {
+      net.pending.delete(id);
+      assign(state, early);
+    }
+    drawThing(thing, 0);
+    return thing;
+  }
+
+  const playerById = (id) => (id === me.id ? me : world.players.get(id));
+
+  function floorUnder(x, z, below) {
+    let floor = world.groundAt(x, z);
+    for (const box of solids.values()) {
+      if (x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z && box.max.y <= below && box.max.y > floor) floor = box.max.y;
+    }
+    return floor;
+  }
+
+  function hands(player, thing, out) {
+    return out.set(player.pos.x, player.pos.y + CARRY_HEIGHT + thing.lift, player.pos.z);
+  }
+  const carrying = (id) => [...world.things.values()].some((t) => t.spec.carry && t.state.by === id);
+
+  function physics(thing, dt) {
+    const s = thing.state;
+    const r = thing.radius;
+    if (s.by) {
+      const holder = playerById(s.by);
+      if (holder) {
+        hands(holder, thing, spot);
+        s.x = spot.x; s.y = spot.y; s.z = spot.z;
+        s.vx = s.vy = s.vz = 0;
+        return;
+      }
+      s.by = '';
+    }
+    const bounce = thing.spec.carry.bounce ?? 0.7;
+    s.vy -= 18 * dt;
+    for (const [pos, vel] of [['x', 'vx'], ['z', 'vz']]) {
+      s[pos] += s[vel] * dt;
+      for (const box of solids.values()) {
+        const bottom = s.y - thing.lift;
+        if (bottom >= box.max.y - 0.05 || bottom + r * 2 <= box.min.y) continue;
+        if (s.x + r <= box.min.x || s.x - r >= box.max.x || s.z + r <= box.min.z || s.z - r >= box.max.z) continue;
+        const low = s[pos] < (box.min[pos] + box.max[pos]) / 2;
+        s[pos] = low ? box.min[pos] - r : box.max[pos] + r;
+        s[vel] = (low ? -1 : 1) * Math.abs(s[vel]) * bounce;
+      }
+    }
+    const before = s.y - thing.lift;
+    s.y += s.vy * dt;
+    const floor = floorUnder(s.x, s.z, before + 0.3) + thing.lift;
+    if (s.y <= floor) {
+      s.y = floor;
+      s.vy = s.vy < -2.5 ? -s.vy * bounce : 0;
+      // roll down hills, and slow down
+      const gx = world.groundAt(s.x + 0.2, s.z) - world.groundAt(s.x - 0.2, s.z);
+      const gz = world.groundAt(s.x, s.z + 0.2) - world.groundAt(s.x, s.z - 0.2);
+      if (num(gx) && num(gz)) { s.vx -= gx * 12 * dt; s.vz -= gz * 12 * dt; }
+      const drag = Math.exp(-dt * 1.4);
+      s.vx *= drag;
+      s.vz *= drag;
+      if (Math.hypot(s.vx, s.vz) < 0.15) s.vx = s.vz = 0;
+    }
+    // walking into it kicks it
+    for (const p of [me, ...world.players.values()]) {
+      const dx = s.x - p.pos.x, dz = s.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= r + RADIUS || s.y - thing.lift > p.pos.y + 1.2 || s.y + r < p.pos.y) continue;
+      const nx = d > 1e-4 ? dx / d : -Math.sin(p.yaw);
+      const nz = d > 1e-4 ? dz / d : -Math.cos(p.yaw);
+      if (s.vx * nx + s.vz * nz > 4) continue;
+      s.vx = nx * 6;
+      s.vz = nz * 6;
+      s.vy = 3.5;
+    }
+    if (s.y < -30 || !num(s.x + s.y + s.z)) {
+      [s.x, s.y, s.z] = thing.home;
+      s.vx = s.vy = s.vz = 0;
+    }
+  }
+
+  function handleAct(id, action, data, from) {
+    const thing = world.things.get(id);
+    const player = playerById(from);
+    if (!thing || !player) return;
+    const s = thing.state;
+    try {
+      if (action === '#pickup') {
+        if (!thing.spec.carry || s.by) return;
+        if ([...world.things.values()].some((t) => t.state.by === from)) return;
+        if (Math.hypot(s.x - player.pos.x, s.y - player.pos.y, s.z - player.pos.z) > 6) return;
+        s.by = from;
+      } else if (action === '#throw') {
+        if (!thing.spec.carry || s.by !== from) return;
+        let d = data?.d;
+        if (!Array.isArray(d) || d.length !== 3 || !d.every(num)) d = [-Math.sin(player.yaw), 0, -Math.cos(player.yaw)];
+        const len = Math.hypot(...d) || 1;
+        const power = clamp(num(data?.p) ? data.p : thing.spec.carry.power ?? 11, 0, 30);
+        hands(player, thing, spot);
+        s.x = spot.x; s.y = spot.y; s.z = spot.z;
+        s.vx = (d[0] / len) * power;
+        s.vy = (d[1] / len) * power + 4;
+        s.vz = (d[2] / len) * power;
+        s.by = '';
+      } else thing.spec.onAct?.(thing, action, data, from, world);
+    } catch (e) { report(e); }
+  }
+
+  /** Puts the thing's object where its state says, smoothly for everyone but the host. */
+  function drawThing(thing, dt) {
+    const { object: o, state: s } = thing;
+    if (!o) return;
+    o.visible = !s.hidden;
+    const holder = thing.spec.carry && s.by ? playerById(s.by) : null;
+    if (!holder && !(num(s.x) && num(s.z))) return;
+    if (holder) hands(holder, thing, spot);
+    else {
+      let y = num(s.y) ? s.y : world.groundAt(s.x, s.z) + thing.lift;
+      if (!num(y)) y = o.position.y;
+      spot.set(s.x, y, s.z);
+    }
+    const snap = holder || world.isHost || !thing.seen || o.position.distanceToSquared(spot) > 64;
+    const k = snap ? 1 : 1 - Math.exp(-dt * 12);
+    const fromX = o.position.x, fromZ = o.position.z;
+    o.position.lerp(spot, k);
+    thing.seen = dt > 0;
+    // round things roll: a kit ball has a `skin` centred inside it, other round meshes are centred themselves
+    const ball = thing.spec.carry ? o.userData.skin ?? (thing.lift > thing.radius * 0.7 ? o : null) : null;
+    if (ball) {
+      const dx = o.position.x - fromX, dz = o.position.z - fromZ;
+      const d = Math.hypot(dx, dz);
+      if (holder || d <= 1e-4 || d >= 2) return;
+      axis.set(dz / d, 0, -dx / d);
+      if (ball !== o) axis.applyQuaternion(turned.copy(o.quaternion).invert());
+      ball.rotateOnWorldAxis(axis, d / thing.radius);
+    } else if (num(s.yaw)) {
+      o.rotation.y += Math.atan2(Math.sin(s.yaw - o.rotation.y), Math.cos(s.yaw - o.rotation.y)) * k;
+    }
+  }
+
+  function updateThings(dt) {
+    world.holding = null;
+    for (const thing of world.things.values()) {
+      if (world.isHost) {
+        try {
+          if (thing.spec.carry) physics(thing, dt);
+          thing.spec.update?.(thing, dt, world);
+        } catch (e) { report(e); }
+      }
+      try { drawThing(thing, dt); } catch (e) { report(e); }
+      if (thing.spec.carry && thing.state.by === me.id) world.holding = thing.id;
+      try { thing.spec.draw?.(thing, dt, world); } catch (e) { report(e); }
+    }
+    for (const fn of frameHooks) {
+      try { fn(dt, world); } catch (e) { report(e); }
+    }
+  }
+
+  // ---- prompts ----
+  function reach(entry) {
+    let object = entry.target;
+    if (typeof object === 'string') {
+      const thing = world.things.get(object);
+      if (!thing || thing.state.hidden || (entry.free && !entry.free())) return Infinity;
+      object = thing.object;
+    }
+    if (!object?.isObject3D || !object.parent || !object.visible) return Infinity;
+    object.updateWorldMatrix(true, true);
+    box3.setFromObject(object);
+    if (box3.isEmpty()) {
+      object.getWorldPosition(spot);
+      box3.min.copy(spot);
+      box3.max.copy(spot);
+    }
+    if (me.pos.y > box3.max.y + 2 || me.pos.y + HEIGHT < box3.min.y - 1) return Infinity;
+    return Math.hypot(Math.max(box3.min.x - me.pos.x, 0, me.pos.x - box3.max.x), Math.max(box3.min.z - me.pos.z, 0, me.pos.z - box3.max.z));
+  }
+  function prompts() {
+    let best = null;
+    let near = Infinity;
+    if (world.holding === null) {
+      for (const entry of uses.values()) {
+        const d = reach(entry);
+        if (d <= entry.range && d < near) { near = d; best = entry; }
+      }
+    }
+    const label = world.holding !== null ? 'Throw' : best?.label;
+    if (label === undefined) world.prompt = null;
+    else if (world.prompt?.label !== label) world.prompt = { label, code: 'KeyE' };
+    if (!input.pressed('KeyE')) return;
+    if (world.holding !== null) return world.throw();
+    if (!best) return;
+    const target = typeof best.target === 'string' ? world.things.get(best.target) : best.target;
+    try { best.onUse?.(world, target); } catch (e) { report(e); }
+  }
+
+  // ---- emotes ----
+  function emotes(dt) {
+    if (world.controller.emotes !== false) {
+      EMOTE_KEYS.forEach((name, i) => { if (input.pressed('Digit' + (i + 1))) world.emote(name); });
+    }
+    if (me.emote === null) return;
+    emoteLeft -= dt;
+    // walking off or jumping ends it
+    if (emoteLeft <= 0 || input.move.x || input.move.z || !me.onGround) world.emote(null);
+  }
+
+  // ---- avatars ----
+  function ensureAvatar(player) {
+    let a = avatars.get(player.id);
+    if (a && a.factory === world.avatarFactory) return a;
+    if (a) dropAvatar(player.id);
+    const root = new THREE.Group();
+    let body = null;
+    if (world.avatarFactory) {
+      try { body = world.avatarFactory(player); } catch (e) { report(e); }
+    }
+    body ??= world.kit.avatar(player); // the same player always looks the same
+    const pose = new THREE.Group(); // emotes and bounce move this, never the game's own body
+    pose.add(body);
+    root.add(pose);
+    if (player !== me && makeLabel) {
+      const label = makeLabel(player.name);
+      label.position.y = 2.25;
+      root.add(label);
+      root.userData.label = label;
+      label.userData.y = label.position.y;
+    }
+    root.position.copy(player.pos);
+    scene.add(root);
+    a = { root, pose, body, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
+    avatars.set(player.id, a);
+    return a;
+  }
+  function dropAvatar(id) {
+    const a = avatars.get(id);
+    if (a) a.root.removeFromParent();
+    avatars.delete(id);
+  }
+  function removePlayer(id) {
+    world.players.delete(id);
+    dropAvatar(id);
+  }
+  function animateAvatar(player, dt, visible) {
+    const a = ensureAvatar(player);
+    a.root.visible = visible;
+    a.root.position.copy(player.pos);
+    a.root.rotation.y = player.yaw;
+    if (player !== me) {
+      // someone standing between you and your camera would fill the screen with their name and back
+      const near = Math.hypot(player.pos.x - camera.position.x, player.pos.z - camera.position.z);
+      if (near < 1.5) a.root.visible = false;
+    }
+    const held = carrying(player.id);
+    const label = a.root.userData.label;
+    if (label) {
+      label.visible = Math.hypot(player.pos.x - camera.position.x, player.pos.z - camera.position.z) > 2.5;
+      label.position.y = label.userData.y + (held ? 1.3 : 0); // above what they carry
+    }
+    const moved = Math.hypot(player.pos.x - a.last.x, player.pos.z - a.last.z) / Math.max(dt, 1e-4);
+    const vy = (player.pos.y - a.last.y) / Math.max(dt, 1e-4);
+    if (a.vy < -5 && vy > -1) a.squash = 1; // landed
+    a.vy = vy;
+    a.last.copy(player.pos);
+    a.speed += (Math.min(moved, 12) - a.speed) * Math.min(1, dt * 10);
+    a.phase += dt * a.speed * 1.7;
+
+    if (a.emote !== player.emote) { a.emote = player.emote; a.t = 0; }
+    a.t += dt;
+    a.squash = Math.max(0, a.squash - dt * 5);
+    const t = a.t;
+    const run = Math.min(1, a.speed / 6);
+    let y = Math.abs(Math.sin(a.phase)) * run * 0.09, turn = 0;
+    if (a.emote === 'dance') { y = Math.abs(Math.sin(t * 8)) * 0.25; turn = Math.sin(t * 4) * 0.9; }
+    else if (a.emote === 'cheer') y = Math.abs(Math.sin(t * 9)) * 0.4;
+    else if (a.emote === 'sit') y = -0.36; // hips just above the grass
+    // sitting legs rise or fall with the ground in front, so they never sink into a slope
+    let sit = 1.62;
+    if (a.emote === 'sit') {
+      const ahead = world.groundAt(player.pos.x - Math.sin(player.yaw) * 0.55, player.pos.z - Math.cos(player.yaw) * 0.55);
+      const rise = ahead - world.groundAt(player.pos.x, player.pos.z);
+      if (num(rise)) sit = clamp(sit + Math.atan(rise / 0.55), 1.2, 2.3);
+    }
+    a.pose.position.y = y;
+    a.pose.rotation.y = turn;
+    const squash = 1 - Math.sin(a.squash * Math.PI) * 0.18;
+    a.pose.scale.set(2 - squash, squash, 2 - squash);
+
+    const limbs = a.body.userData.limbs;
+    if (!limbs) return;
+    const swing = Math.sin(a.phase) * run * 0.9;
+    for (const l of limbs) {
+      let leg = swing * l.side, armX = -swing * l.side * 0.8, armZ = 0.12;
+      if (a.emote === 'wave' && l.side > 0) armZ = 2.5 + Math.sin(t * 12) * 0.35;
+      else if (a.emote === 'dance') armZ = 1.6 + Math.sin(t * 8 + l.side) * 0.8;
+      else if (a.emote === 'cheer') armZ = 2.6 + Math.sin(t * 9) * 0.2;
+      else if (a.emote === 'sit') { leg = sit; armX = 0.3; armZ = 0.55; }
+      if (held) { armX = 0; armZ = 2.75; }
+      l.leg.rotation.x = leg;
+      // sitting legs splay, so they show on both sides of the body from behind
+      l.leg.rotation.z = a.emote === 'sit' ? l.side * 0.6 : 0;
+      l.arm.rotation.x = armX;
+      l.arm.rotation.z = l.side * armZ;
+    }
+  }
+
+  // ---- movement ----
+  function overlaps(box, x, z) {
+    return x + RADIUS > box.min.x && x - RADIUS < box.max.x && z + RADIUS > box.min.z && z - RADIUS < box.max.z;
+  }
+  function pushOut(axis) {
+    for (const box of solids.values()) {
+      if (!overlaps(box, me.pos.x, me.pos.z)) continue;
+      if (me.pos.y >= box.max.y - 1e-3 || me.pos.y + HEIGHT <= box.min.y) continue;
+      if (box.max.y - me.pos.y <= STEP_UP && me.vel.y <= 0.01) {
+        me.pos.y = box.max.y;
+        continue;
+      }
+      const lo = box.min[axis];
+      const hi = box.max[axis];
+      me.pos[axis] = me.pos[axis] < (lo + hi) / 2 ? lo - RADIUS : hi + RADIUS;
+      me.vel[axis] = 0;
+    }
+  }
+  function supportAt(prevY) {
+    let support = world.groundAt(me.pos.x, me.pos.z);
+    for (const box of solids.values()) {
+      if (overlaps(box, me.pos.x, me.pos.z) && box.max.y <= prevY + STEP_UP && box.max.y > support) support = box.max.y;
+    }
+    return support;
+  }
+  // ground that rises more than a step in one stride is a cliff, not a hill
+  function walk(axis, h) {
+    const before = me.pos[axis];
+    const low = world.groundAt(me.pos.x, me.pos.z);
+    me.pos[axis] += me.vel[axis] * h;
+    const high = world.groundAt(me.pos.x, me.pos.z);
+    if (high - me.pos.y > STEP_UP && high - low > Math.max(STEP_UP, Math.abs(me.pos[axis] - before) * 2.5)) {
+      me.pos[axis] = before;
+      me.vel[axis] = 0;
+    }
+  }
+  function move(dt) {
+    const c = world.controller;
+    if (c.mode === 'none') return;
+    const { x, z } = input.move;
+    let dx = x, dz = z;
+    if (c.mode !== 'top') {
+      const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
+      dx = x * cos + z * sin;
+      dz = -x * sin + z * cos;
+    } else if (x || z) {
+      me.yaw = Math.atan2(-x, -z);
+    }
+    const blend = Math.min(1, dt * (me.onGround ? 12 : 2.5));
+    me.vel.x += (dx * c.speed - me.vel.x) * blend;
+    me.vel.z += (dz * c.speed - me.vel.z) * blend;
+    if (me.onGround && c.jump > 0 && (input.pressed('Space') || input.down('Space')) && me.vel.y <= 0.01) {
+      me.vel.y = c.jump;
+      me.onGround = false;
+      world.sound('jump');
+    }
+    me.vel.y = Math.max(-60, me.vel.y - c.gravity * dt);
+
+    const far = Math.max(Math.abs(me.vel.x), Math.abs(me.vel.y), Math.abs(me.vel.z)) * dt;
+    const n = clamp(Math.ceil(far / 0.25), 1, 12);
+    const h = dt / n;
+    let grounded = false;
+    for (let i = 0; i < n; i++) {
+      walk('x', h);
+      pushOut('x');
+      walk('z', h);
+      pushOut('z');
+      const prevY = me.pos.y;
+      me.pos.y += me.vel.y * h;
+      if (me.vel.y > 0) {
+        for (const box of solids.values()) {
+          if (overlaps(box, me.pos.x, me.pos.z) && prevY + HEIGHT <= box.min.y + 1e-3 && me.pos.y + HEIGHT > box.min.y) {
+            me.pos.y = box.min.y - HEIGHT;
+            me.vel.y = 0;
+          }
+        }
+      }
+      const support = supportAt(prevY);
+      grounded = false;
+      // the second test keeps the player glued to ground that slopes downward
+      const snap = Math.max(0.25, Math.hypot(me.vel.x, me.vel.z) * h * 2);
+      if (me.vel.y <= 0 && (me.pos.y <= support || (me.onGround && me.pos.y - support < snap))) {
+        me.pos.y = support;
+        me.vel.y = 0;
+        grounded = true;
+      }
+    }
+    me.onGround = grounded;
+    if (me.pos.y < -40) { // fell off the world
+      me.pos.set(0, Math.max(0, world.groundAt(0, 0)) + 2, 0);
+      me.vel.set(0, 0, 0);
+    }
+  }
+
+  // ---- edge markers ----
+  const seenAt = new THREE.Vector3();
+  /** Where on the screen edge (-1..1) to point at something out of view, or null if it is in view. */
+  function offScreen(point) {
+    camera.updateMatrixWorld();
+    seenAt.copy(point).applyMatrix4(camera.matrixWorldInverse);
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    const front = seenAt.z < -0.1;
+    const depth = front ? -seenAt.z : 1;
+    let x = seenAt.x / (depth * tan * camera.aspect);
+    let y = seenAt.y / (depth * tan);
+    if (front && Math.abs(x) <= 1 && Math.abs(y) <= 1) return null;
+    if (!front) {
+      // behind you: point to the side it is on, low on the screen
+      x = seenAt.x;
+      y = -Math.max(Math.abs(seenAt.x) * 0.6, 1);
+    }
+    const k = 1 / Math.max(Math.abs(x), Math.abs(y), 1e-6);
+    return { x: x * k, y: y * k };
+  }
+  function mark() {
+    world.markers = [];
+    if (world.controller.markers === false || world.controller.mode === 'none') return;
+    const far = (p) => Math.hypot(p.x - me.pos.x, p.z - me.pos.z);
+    const add = (list, kind, limit) => {
+      for (const { id, label, pos } of list.filter((m) => far(m.pos) > MARK_FAR).sort((a, b) => far(a.pos) - far(b.pos))) {
+        const at = offScreen(pos);
+        if (at && limit-- > 0) world.markers.push({ id, kind, label, ...at });
+      }
+    };
+    if (world.controller.avatars !== false) {
+      add([...world.players.values()].filter((p) => p.seen).map((p) => ({ id: p.id, label: p.name, pos: p.pos })), 'friend', 6);
+    }
+    const balls = [...world.things.values()].filter((t) => t.spec.carry && t.object?.visible && !t.state.by);
+    add(balls.map((t) => ({ id: t.id, label: '', pos: t.object.position })), 'thing', 2);
+  }
+
+  // ---- camera ----
+  const eye = new THREE.Vector3();
+  const want = new THREE.Vector3();
+  const back = new THREE.Vector3();
+  const hit = new THREE.Vector3();
+  const ray = new THREE.Ray();
+  const nearBox = new THREE.Box3();
+  let camMode = '';
+  const followed = new THREE.Vector3();
+  function placeCamera(dt) {
+    const c = world.controller;
+    if (c.mode === 'first') {
+      camera.position.set(me.pos.x, Math.max(me.pos.y + EYE, world.groundAt(me.pos.x, me.pos.z) + 0.3), me.pos.z);
+      camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+    } else if (c.mode === 'third') {
+      eye.set(me.pos.x + Math.cos(me.yaw) * c.shoulder, me.pos.y + 2.1, me.pos.z - Math.sin(me.yaw) * c.shoulder);
+      world.aimDir(back).negate();
+      ray.origin.copy(eye);
+      ray.direction.copy(back);
+      let dist = c.distance;
+      // a hill between the player and the camera pulls the camera in
+      for (let i = 1; i <= 12; i++) {
+        const d = (c.distance * i) / 12;
+        want.copy(eye).addScaledVector(back, d);
+        const g = world.groundAt(want.x, want.z);
+        // shallow dips are fixed by lifting the camera below; only real hills shorten the view
+        if (g - want.y > 1.2) { dist = Math.max(1.2, d - c.distance / 12); break; }
+      }
+      for (const [mesh, solid] of solids) {
+        if (mesh.userData.camera === false) continue; // small props
+        // a little margin so a wall beside the camera does not fill the screen
+        if (nearBox.copy(solid).expandByScalar(0.4).containsPoint(eye)) nearBox.copy(solid);
+        if (ray.intersectBox(nearBox, hit)) dist = Math.min(dist, Math.max(0.8, hit.distanceTo(eye) - 0.3));
+      }
+      want.copy(eye).addScaledVector(back, dist);
+      const floor = world.groundAt(want.x, want.z) + 0.35;
+      if (want.y < floor) want.y = floor;
+      camera.position.copy(want);
+      camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+    } else if (c.mode === 'top') {
+      if (camMode !== 'top') followed.copy(me.pos);
+      followed.lerp(me.pos, Math.min(1, dt * 8));
+      camera.position.set(followed.x, followed.y + c.height, followed.z + c.height * 0.6);
+      camera.position.y = Math.max(camera.position.y, world.groundAt(camera.position.x, camera.position.z) + 1);
+      camera.lookAt(followed);
+    }
+    camMode = c.mode;
+  }
+
+  const shakeOffset = new THREE.Vector3();
+
+  world.step = (game, rawDt) => {
+    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT);
+    world.time += dt;
+    world.frame++;
+    camera.position.sub(shakeOffset);
+    shakeOffset.set(0, 0, 0);
+
+    const c = world.controller;
+    if (c.mode === 'first' || c.mode === 'third') {
+      const k = 0.0025 * c.sensitivity;
+      me.yaw -= input.mouse.dx * k;
+      me.pitch = clamp(me.pitch - input.mouse.dy * k, -1.35, 1.2);
+    }
+    input.readMove();
+
+    const smooth = 1 - Math.exp(-dt * 14);
+    for (const p of world.players.values()) {
+      if (p.pos.distanceToSquared(p.target) > 64) p.pos.copy(p.target);
+      else p.pos.lerp(p.target, smooth);
+      p.yaw += Math.atan2(Math.sin(p.targetYaw - p.yaw), Math.cos(p.targetYaw - p.yaw)) * smooth;
+    }
+
+    // a box is measured again only when its mesh moves (and now and then, for parts inside it)
+    let n = world.frame;
+    for (const [mesh, box] of solids) {
+      mesh.updateWorldMatrix(true, false);
+      if (++n % 30 && box.at.equals(mesh.matrixWorld)) continue;
+      mesh.updateWorldMatrix(false, true);
+      box.setFromObject(mesh);
+      box.at.copy(mesh.matrixWorld);
+    }
+    move(dt);
+    emotes(dt);
+
+    try {
+      game.update?.(world, dt);
+      updateThings(dt);
+      prompts();
+    } finally {
+      // runs even when update throws, so a broken game still shows and accepts input
+      placeCamera(dt);
+      if (shake > 0.001) {
+        shakeOffset.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake);
+        camera.position.add(shakeOffset);
+        shake *= Math.exp(-dt * 7);
+      }
+      mark();
+      if (world.skyMesh) world.skyMesh.position.copy(camera.position);
+      const showAll = c.avatars !== false;
+      animateAvatar(me, dt, showAll && (c.mode === 'third' || c.mode === 'top'));
+      for (const p of world.players.values()) animateAvatar(p, dt, showAll && p.seen);
+      particles.update(dt);
+      const toasts = world.hud.toasts;
+      while (toasts.length && toasts[0].until <= world.time) toasts.shift();
+      replicate();
+      input.endFrame();
+    }
+  };
+
+  world.kit = createKit(world);
+  return world;
+}
+
+/** Advance one frame. Call game.setup(world) once before the first step. */
+export function step(world, game, dt) {
+  world.step(game, dt);
+}

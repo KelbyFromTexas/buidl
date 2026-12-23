@@ -1,0 +1,111 @@
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { api } from './api.ts';
+import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { Home } from './pages/Home.tsx';
+import { Play } from './pages/Play.tsx';
+import { Studio } from './pages/Studio.tsx';
+import { Link, usePath } from './router.tsx';
+import { Lamp, Notice, SignInDialog } from './ui.tsx';
+
+const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
+
+class PrivyBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    privyFailed('Wallet sign-in could not load. You can still play as a guest.');
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/** Only the game origin (and Privy's own frames) may be framed, so a game cannot navigate elsewhere. */
+function restrictFrames(config: Config) {
+  const allowed = [new URL(config.gameOrigin).origin];
+  if (config.privyAppId)
+    allowed.push('https://auth.privy.io', 'https://verify.walletconnect.com', 'https://verify.walletconnect.org', 'https://challenges.cloudflare.com');
+  const meta = document.createElement('meta');
+  meta.httpEquiv = 'Content-Security-Policy';
+  meta.content = `frame-src ${allowed.join(' ')}`;
+  document.head.append(meta);
+}
+
+let boot: Promise<Config> | null = null;
+const start = () =>
+  (boot ??= api.config().then((config) => {
+    restrictFrames(config);
+    initAuth(config);
+    return config;
+  }));
+
+export function App() {
+  const path = usePath();
+  const { user, asking, privyWanted, restoring } = auth.use();
+  const [config, setConfig] = useState<Config | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    start().then(setConfig, (e) => {
+      boot = null;
+      setError(e.message);
+    });
+  }, []);
+
+  const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
+  return (
+    <>
+      <header>
+        <Link href="/" className="brand">
+          <Lamp />
+          Genie
+        </Link>
+        <span className="spacer" />
+        {user ? (
+          <>
+            <span className="who">{user.name}</span>
+            <button
+              className="quiet"
+              onClick={() => confirm('Sign out? A guest cannot get their games back afterwards.') && void signOut()}
+            >
+              Sign out
+            </button>
+          </>
+        ) : (
+          config && (
+            <button className="quiet" disabled={restoring} onClick={() => void requireUser().catch(() => {})}>
+              {restoring ? 'Signing in…' : 'Sign in'}
+            </button>
+          )
+        )}
+      </header>
+      {!config ? (
+        <main className="center">
+          {error ? <Notice bad>The lamp is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Lighting the lamp…</p>}
+        </main>
+      ) : path === '/' ? (
+        <Home />
+      ) : game?.[1] === 'g' ? (
+        <Studio key={game[2]} config={config} id={game[2]} />
+      ) : game ? (
+        <Play key={game[2]} config={config} id={game[2]} />
+      ) : (
+        <main className="center">
+          <Notice>There is nothing behind this door.</Notice>
+          <Link className="button" href="/">
+            Back home
+          </Link>
+        </main>
+      )}
+      {asking && <SignInDialog privy={!!config?.privyAppId} />}
+      {privyWanted && config?.privyAppId && (
+        <PrivyBoundary>
+          <Suspense fallback={null}>
+            <PrivyBridge appId={config.privyAppId} />
+          </Suspense>
+        </PrivyBoundary>
+      )}
+    </>
+  );
+}

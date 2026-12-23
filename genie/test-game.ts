@@ -1,0 +1,284 @@
+/**
+ * Runs an untrusted game.js inside headless Chrome (never in Node): sandboxed renderer, the same CSP and
+ * opaque origin as the real frame, and no network at all. Every request is either answered from disk here or aborted.
+ */
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import type { Browser, Route } from 'playwright-core';
+import { frameCsp } from '../server/csp.ts';
+import { MAX_CODE_CHARS } from './prompt.ts';
+
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer };
+
+const ROOT = path.join(import.meta.dirname, '..');
+const ENGINE = path.join(ROOT, 'engine');
+const THREE_DIR = path.join(ROOT, 'node_modules', 'three');
+// *.localhost is a secure context like the real 127.0.0.1 origins; nothing is ever actually connected to.
+const APP = 'http://app.localhost';
+const GAME = 'http://game.localhost';
+const GAME_PATH = '/game/testgame00/draft/game.js';
+
+const TIMEOUT_MS = 30_000; // from browser ready to verdict
+const BOOT_MS = 15_000;
+const MIN_FRAMES = 5;
+const MAX_ERRORS = 10;
+const MAX_PARALLEL = 2;
+
+let running = 0;
+const queue: (() => void)[] = [];
+async function acquire(): Promise<void> {
+  if (running < MAX_PARALLEL) running++;
+  else await new Promise<void>((resolve) => queue.push(resolve));
+}
+function release(): void {
+  const next = queue.shift();
+  if (next) next();
+  else running--;
+}
+
+/** Maps a URL path to a file under `base`, or null if it would escape it. */
+export function safeFile(base: string, rel: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rel);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) return null;
+  const file = path.resolve(base, decoded);
+  return file.startsWith(path.resolve(base) + path.sep) ? file : null;
+}
+
+const MIME: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+};
+
+async function serve(route: Route, code: string, frameHtml: string, blocked: (url: string) => void): Promise<void> {
+  const url = new URL(route.request().url());
+  if (url.origin === GAME) {
+    const cors = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
+    const p = url.pathname;
+    if (p === '/frame') {
+      const csp = frameCsp(frameHtml, GAME, APP);
+      const body = frameHtml
+        .replaceAll('__APP_ORIGIN__', APP)
+        .replaceAll('__GAME_URL__', `${GAME}${GAME_PATH}`);
+      return route.fulfill({ body, contentType: 'text/html; charset=utf-8', headers: { 'content-security-policy': csp } });
+    }
+    if (p === GAME_PATH) return route.fulfill({ body: code, contentType: MIME['.js']!, headers: cors });
+    if (p === '/favicon.ico') return route.fulfill({ status: 204 });
+    let file: string | null = null;
+    if (p.startsWith('/engine/')) file = safeFile(ENGINE, p.slice('/engine/'.length));
+    else if (p.startsWith('/vendor/three/build/') || p.startsWith('/vendor/three/examples/jsm/')) {
+      file = safeFile(THREE_DIR, p.slice('/vendor/three/'.length));
+    }
+    if (file) {
+      const body = await readFile(file).catch(() => null);
+      if (body) return route.fulfill({ body, contentType: MIME[path.extname(file)] ?? 'application/octet-stream', headers: cors });
+      blocked(`${p} (no such file)`);
+      return route.fulfill({ status: 404, body: '', headers: cors });
+    }
+  }
+  blocked(url.href);
+  return route.abort('blockedbyclient');
+}
+
+/** Chrome gets no server secrets in its environment. */
+function browserEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !/KEY|TOKEN|SECRET|PASSWORD|ANTHROPIC|CLAUDE|PRIVY/i.test(k)) env[k] = v;
+  }
+  return env;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Resolves or rejects with `work`, but never later than the deadline or the abort. */
+function bounded<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TimedOut()), ms);
+    const onAbort = () => reject(signal!.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    work.then(resolve, reject).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    });
+  });
+}
+class TimedOut extends Error {}
+
+type Probe = { status: string; errors: string[]; frames: number } | null;
+// Runs in every document before anything else, so the game cannot have replaced what it captures.
+// It removes WebRTC (a second layer behind engine/early.js: UDP ignores the proxy and request interception),
+// caps what console calls send to this process, and installs the probe. The probe returns one primitive
+// string joined by \x01, so no page-controlled method or toJSON shapes or inflates the answer.
+const GUARD = `(() => {
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport', 'RTCIceGatherer']) {
+    Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
+  }
+  const apply = Reflect.apply, slice = String.prototype.slice;
+  const cut = (v, n) => { try { return apply(slice, '' + v, [0, n]); } catch { return '?'; } };
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'table']) {
+    const original = console[name];
+    console[name] = (a, b) => apply(original, console, b === undefined ? [cut(a, 600)] : [cut(a, 600), cut(b, 600)]);
+  }
+  Object.defineProperty(window, '__probe', { configurable: false, writable: false, value: () => {
+    const g = window.__genie;
+    if (!g) return '';
+    let out = cut(g.status, 20) + '\\x01' + (+g.frames || 0);
+    const list = g.errors;
+    const n = list ? +list.length || 0 : 0;
+    for (let i = 0; i < n && i < 20; i++) {
+      const e = list[i];
+      const text = e && e.message ? cut(e.message, 600) + (e.stack ? '\\n' + cut(e.stack, 600) : '') : e;
+      out += '\\x01' + cut(text, 600);
+    }
+    return out;
+  } });
+})()`;
+
+function parseProbe(raw: unknown): Probe {
+  if (typeof raw !== 'string' || !raw) return null;
+  const [status = '', frames, ...errors] = raw.split('\x01');
+  return { status, frames: Number(frames) || 0, errors: errors.slice(0, 20) };
+}
+
+/**
+ * ok:false means the game is at fault. Failures of the tester itself (no Chrome, no engine) throw instead,
+ * so that nobody tries to "fix" a good game.
+ */
+export async function testGame(code: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TestResult> {
+  if (code.length > MAX_CODE_CHARS) return { ok: false, errors: [`game.js is over the ${MAX_CODE_CHARS} character limit`] };
+  const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
+  await acquire();
+  let browser: Browser | undefined;
+  try {
+    opts.signal?.throwIfAborted();
+    browser = await chromium.launch({
+      channel: 'chrome',
+      headless: true,
+      chromiumSandbox: true,
+      env: browserEnv(),
+      timeout: 30_000,
+      // A dead proxy and no DNS: even traffic that interception cannot see (WebRTC, prefetch) goes nowhere.
+      proxy: { server: 'http://127.0.0.1:9' },
+      args: [
+        '--host-resolver-rules=MAP * ~NOTFOUND',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--enable-unsafe-swiftshader', // WebGL on machines without a GPU
+        '--mute-audio',
+      ],
+    });
+    return await run(browser, code, frameHtml, opts);
+  } finally {
+    if (browser) await bounded(browser.close(), 10_000).catch(() => {});
+    release();
+  }
+}
+
+async function run(browser: Browser, code: string, frameHtml: string, opts: { signal?: AbortSignal; timeoutMs?: number }): Promise<TestResult> {
+  const errors = new Set<string>();
+  const note = (text: string) => {
+    if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
+  };
+
+  const context = await browser.newContext({
+    viewport: { width: 800, height: 450 },
+    serviceWorkers: 'block',
+    acceptDownloads: false,
+  });
+  await context.route('**/*', (route) =>
+    serve(route, code, frameHtml, (url) => note(`Blocked request (the game may not use the network or missing files): ${url}`))
+      .catch(() => {})); // the page closed underneath us
+  await context.routeWebSocket(/.*/, (ws) => {
+    note(`Blocked WebSocket (the game may not use the network): ${ws.url()}`);
+    void ws.close();
+  });
+  await context.addInitScript(GUARD);
+  const page = await context.newPage();
+  context.on('page', (p) => { if (p !== page) void p.close().catch(() => {}); });
+  page.on('pageerror', (err) => note(err.stack || err.message));
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    const { url, lineNumber } = msg.location();
+    note(`console.error: ${msg.text()}${url ? ` (${url.replace(GAME, '')}:${lineNumber + 1})` : ''}`);
+  });
+  page.on('crash', () => note('The page crashed (probably out of memory).'));
+
+  let screenshot: Buffer | undefined;
+  let probe: Probe = null;
+  const look = async () => (probe = parseProbe(await page.evaluate('window.__probe && window.__probe()')));
+
+  const play = async () => {
+    await page.goto(`${GAME}/frame?g=testgame00&v=draft&test=1`, { waitUntil: 'commit', timeout: BOOT_MS });
+    const bootBy = Date.now() + BOOT_MS;
+    for (;;) {
+      await look();
+      const state = probe as Probe;
+      if (state && (state.status === 'error' || (state.status === 'running' && state.frames > 0))) break;
+      if (errors.size && Date.now() > bootBy - BOOT_MS + 3000) break; // it is not going to start
+      if (Date.now() > bootBy) break;
+      await sleep(100);
+    }
+    const booted = probe as Probe;
+    if (booted?.status !== 'running') return;
+
+    // Play a little: move, jump, look around, click, press the usual action keys.
+    await sleep(500);
+    await page.mouse.click(400, 225);
+    for (const key of ['KeyW', 'KeyD', 'KeyS', 'KeyA']) {
+      await page.keyboard.down(key);
+      await sleep(350);
+      await page.keyboard.up(key);
+    }
+    await page.keyboard.press('Space', { delay: 80 });
+    await page.mouse.move(500, 200, { steps: 5 });
+    await page.mouse.down();
+    await page.mouse.move(300, 260, { steps: 5 });
+    await sleep(200);
+    await page.mouse.up();
+    for (const key of ['KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'ArrowUp']) await page.keyboard.press(key, { delay: 60 });
+    await page.keyboard.down('ArrowUp');
+    await sleep(600);
+    await page.keyboard.up('ArrowUp');
+    await page.mouse.click(400, 225);
+    await sleep(400);
+    await look();
+  };
+
+  let froze = false;
+  try {
+    await bounded(play(), opts.timeoutMs ?? TIMEOUT_MS, opts.signal);
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
+    else if (!errors.size) throw err; // the tester broke, not the game
+  }
+
+  if (!froze) {
+    try {
+      screenshot = await bounded(page.screenshot({ type: 'png' }), 8000, opts.signal);
+    } catch {
+      opts.signal?.throwIfAborted();
+    }
+  }
+
+  const state = probe as Probe;
+  for (const e of state?.errors ?? []) note(e);
+  if (froze) note('The game froze the browser: an infinite loop, or far too much work in setup or in a single frame.');
+  else if (!errors.size) {
+    if (!state) note('The game never started (window.__genie is missing).');
+    else if (state.status !== 'running') note(`The game did not reach the running state (status: ${state.status}).`);
+    else if (state.frames < MIN_FRAMES) note(`The game drew only ${state.frames} frames in several seconds: it is far too slow.`);
+  }
+  return { ok: errors.size === 0, errors: [...errors], screenshot };
+}

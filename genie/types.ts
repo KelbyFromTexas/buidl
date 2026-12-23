@@ -1,0 +1,25 @@
+import type { testGame } from './test-game.ts';
+
+export type GenieEvent =
+  | { type: 'status'; text: string }
+  | { type: 'say'; text: string }
+  | { type: 'test'; ok: boolean; errors: string[] }
+  | { type: 'done'; version?: number; summary: string }
+  | { type: 'error'; message: string };
+
+export type WishInput = {
+  gameId: string;
+  code: string;
+  wish: string;
+  history: { wish: string; summary: string }[];
+  onEvent: (e: GenieEvent) => void;
+  signal?: AbortSignal;
+};
+
+export type WishResult = { code: string; summary: string };
+
+/** The game tester. Providers take it as a dependency so they can be tested without Chrome. */
+export type Tester = typeof testGame;
+
+/** An error whose message is safe and useful to show to the player. */
+export class GenieError extends Error {}

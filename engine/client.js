@@ -1,0 +1,595 @@
+// Browser half of the engine: renderer, keyboard/mouse/touch, HUD, sound and the
+// postMessage bridge to the app. The simulation lives in runtime.js.
+import * as THREE from 'three';
+import { createWorld, step } from './runtime.js';
+import { createGenie } from './genie.js';
+
+const MAX_DT = 0.05;
+
+export async function boot({ appOrigin, gameUrl }) {
+  const status = window.__genie;
+  const test = new URLSearchParams(location.search).get('test') === '1';
+  const framed = window.parent !== window && !test;
+
+  const post = (type, extra) => {
+    if (!framed) return;
+    window.parent.postMessage({ genie: 1, type, ...extra }, appOrigin === 'null' ? '*' : appOrigin);
+  };
+
+  const seen = new Set();
+  const report = (e) => {
+    const message = String(e?.message ?? e).slice(0, 500);
+    const stack = String(e?.stack ?? '').slice(0, 2000);
+    status.status = 'error';
+    if (seen.has(message) || seen.size >= 20) return;
+    seen.add(message);
+    status.errors.push(message);
+    showError(message);
+    post('error', { message, stack });
+  };
+  status.report = report;
+  for (const early of status.early.splice(0)) report(early);
+
+  // ---- app messages ----
+  let world = null;
+  let paused = false;
+  let started = false;
+  let welcomed = false;
+  let player = null;
+  let onInit;
+  const inited = new Promise((resolve) => { onInit = resolve; });
+  const backlog = [];
+  let genie = null;
+  let words = null; // what the app last asked him to say
+
+  window.addEventListener('message', (ev) => {
+    if (!framed || ev.source !== window.parent) return;
+    if (appOrigin.startsWith('http') && ev.origin !== appOrigin) return;
+    const m = ev.data;
+    if (!m || m.genie !== 1) return;
+    if (m.type === 'init' && m.player) {
+      const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24) };
+      if (!player) onInit((player = p));
+      else if (started) hello(); // the app reconnected its socket
+    } else if (m.type === 'net' && m.msg) {
+      if (m.msg.t === 'welcome') welcomed = true;
+      if (started) world.receive(m.msg);
+      else backlog.push(m.msg);
+    } else if (m.type === 'genie') {
+      words = [String(m.text ?? '').slice(0, 240), ['work', 'happy', 'sad'].includes(m.mood) ? m.mood : 'idle'];
+      genie?.say(...words);
+    } else if (m.type === 'pause') {
+      paused = !!m.paused;
+      if (paused) world?.input.releaseAll();
+    }
+  });
+  const hello = () => post('net', { msg: { t: 'hello', name: player.name } });
+
+  if (framed) {
+    post('ready');
+    await Promise.race([inited, new Promise((r) => setTimeout(r, 4000))]);
+  }
+  const online = framed && !!player;
+
+  // ---- renderer ----
+  const canvas = document.getElementById('view');
+  let renderer = null;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  } catch (e) {
+    report(e);
+    return;
+  }
+
+  world = createWorld({
+    THREE,
+    renderer,
+    player: player ?? { id: 'test', name: test ? 'Tester' : 'Player' },
+    transport: online ? (msg) => post('net', { msg }) : undefined,
+    now: () => performance.now() / 1000,
+    onError: report,
+    makeLabel: nameTag,
+  });
+  if (test) status.world = world;
+  // friends arrive side by side, not inside each other
+  if (online) {
+    const a = Math.random() * Math.PI * 2;
+    world.me.pos.set(Math.cos(a) * 2.5, 0, Math.sin(a) * 2.5);
+  }
+
+  const resize = () => {
+    const w = window.innerWidth || 1, h = window.innerHeight || 1;
+    renderer.setSize(w, h, false);
+    world.camera.aspect = w / h;
+    // on tall phone screens keep a usable horizontal view
+    world.camera.fov = w < h ? 85 : 70;
+    world.camera.updateProjectionMatrix();
+  };
+  window.addEventListener('resize', resize);
+  resize();
+
+  const ui = createUi(world);
+  // Enter calls the genie: the app moves typing to its wish line, outside the game.
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Enter' || e.repeat) return;
+    document.exitPointerLock?.();
+    post('summon');
+  });
+
+  // ---- game ----
+  let game;
+  try {
+    game = (await import(gameUrl)).default;
+    if (!game || typeof game !== 'object') throw new Error('game.js must `export default { title, setup(world), update(world, dt) }`');
+    await game.setup?.(world);
+  } catch (e) {
+    report(e);
+    return;
+  }
+  ensureLights(world.scene);
+  document.title = String(game.title ?? 'Genie game').slice(0, 80);
+
+  genie = createGenie(world, document.getElementById('genie'));
+  if (words) genie.say(...words);
+  started = true;
+  if (online) {
+    hello();
+    for (const msg of backlog.splice(0)) world.receive(msg);
+    let tries = 0;
+    const retry = setInterval(() => {
+      if (welcomed) return clearInterval(retry);
+      if (++tries > 3) {
+        clearInterval(retry);
+        if (world.hostId === null) { // no room server: play alone
+          world.isHost = true;
+          world.hostId = world.me.id;
+          world.hud.toast('Playing solo (no connection)');
+        }
+        return;
+      }
+      hello();
+    }, 2000);
+  }
+
+  // ---- loop ----
+  let last = performance.now();
+  const advance = (dt) => {
+    try { step(world, game, dt); } catch (e) { report(e); }
+  };
+  const draw = () => {
+    try {
+      renderer.render(world.scene, world.camera);
+      genie.render(renderer);
+    } catch (e) { report(e); }
+  };
+  const frame = (t) => {
+    requestAnimationFrame(frame);
+    const dt = Math.min(MAX_DT, Math.max(0, (t - last) / 1000));
+    last = Math.max(last, t);
+    if (!paused) {
+      advance(dt);
+      try { genie.update(dt); } catch (e) { report(e); }
+    }
+    draw();
+    ui.render();
+    status.frames++;
+    if (!status.ready) {
+      status.ready = true;
+      if (status.status === 'loading') status.status = 'running';
+    }
+  };
+  requestAnimationFrame(frame);
+
+  // Browsers stop animation frames in hidden tabs; a hidden host must keep the room running.
+  setInterval(() => {
+    if (!document.hidden || paused) return;
+    const now = performance.now();
+    let behind = Math.min(1, (now - last) / 1000);
+    last = now;
+    for (; behind > 0.001; behind -= MAX_DT) advance(Math.min(MAX_DT, behind));
+  }, 250);
+}
+
+function nameTag(full) {
+  const name = full.length > 16 ? full.slice(0, 15) + '\u2026' : full;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const g = canvas.getContext('2d');
+  g.font = 'bold 34px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 6;
+  g.strokeStyle = '#14102bcc';
+  g.strokeText(name, 128, 32, 248);
+  g.fillStyle = '#fff';
+  g.fillText(name, 128, 32, 248);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, fog: false, toneMapped: false, sizeAttenuation: false }));
+  sprite.scale.set(0.2, 0.05, 1);
+  // 30 pixels tall on any screen (the text is about half of that)
+  sprite.onBeforeRender = (renderer, scene, camera) => {
+    const s = (60 * Math.tan((camera.fov * Math.PI) / 360)) / (window.innerHeight || 720);
+    sprite.scale.set(s * 4, s, 1);
+  };
+  return sprite;
+}
+
+function ensureLights(scene) {
+  let lit = false;
+  scene.traverse((o) => { if (o.isLight) lit = true; });
+  if (lit) return;
+  const sun = new THREE.DirectionalLight(0xfff1dd, 2);
+  sun.position.set(10, 20, 8);
+  scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x403a30, 1.4), sun);
+}
+
+function showError(message) {
+  const box = document.getElementById('errors');
+  if (!box) return;
+  box.hidden = false;
+  const line = document.createElement('div');
+  line.textContent = message;
+  box.append(line);
+  while (box.children.length > 3) box.firstChild.remove();
+}
+
+// ---------------- sound ----------------
+function createAudio() {
+  let ctx = null;
+  let noise = null;
+  const unlock = () => {
+    try {
+      ctx ??= new AudioContext();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    } catch { /* no audio device */ }
+  };
+  const tone = (type, from, to, dur, gain, at = 0) => {
+    const t = ctx.currentTime + at;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + dur);
+  };
+  const hiss = (dur, cutoff, gain) => {
+    if (!noise) {
+      noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noise;
+    f.type = 'lowpass';
+    f.frequency.value = cutoff;
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    s.connect(f).connect(g).connect(ctx.destination);
+    s.start();
+    s.stop(ctx.currentTime + dur);
+  };
+  const sounds = {
+    hit: () => { tone('square', 240, 80, 0.12, 0.08); hiss(0.08, 2400, 0.08); },
+    jump: () => tone('sine', 220, 520, 0.14, 0.07),
+    coin: () => { tone('square', 988, 988, 0.07, 0.05); tone('square', 1319, 1319, 0.18, 0.05, 0.07); },
+    boom: () => { hiss(0.6, 500, 0.35); tone('sine', 110, 35, 0.5, 0.25); },
+    win: () => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.3, 0.12, i * 0.13)),
+    lose: () => [392, 330, 262, 196].forEach((f, i) => tone('triangle', f, f * 0.96, 0.35, 0.12, i * 0.18)),
+  };
+  return {
+    unlock,
+    play(name) {
+      if (ctx?.state === 'running') sounds[name]?.();
+    },
+  };
+}
+
+// ---------------- input + HUD ----------------
+function createUi(world) {
+  const input = world.input;
+  const canvas = document.getElementById('view');
+  const layer = document.getElementById('hud');
+  const touchLayer = document.getElementById('touch');
+  const stick = document.getElementById('stick');
+  const knob = stick.firstElementChild;
+  const buttons = document.getElementById('buttons');
+  const crosshair = document.getElementById('crosshair');
+  const toastBox = document.getElementById('toasts');
+  const audio = createAudio();
+  let touch = matchMedia('(pointer: coarse)').matches;
+
+  const gameKeys = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
+  window.addEventListener('keydown', (e) => {
+    if (gameKeys.has(e.code)) e.preventDefault();
+    audio.unlock();
+    if (e.repeat) return;
+    input.keyDown(e.code);
+  });
+  window.addEventListener('keyup', (e) => input.keyUp(e.code));
+  window.addEventListener('blur', () => input.releaseAll());
+  window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const ndc = (e) => {
+    input.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+    input.mouse.y = 1 - (e.clientY / window.innerHeight) * 2;
+  };
+  const looks = () => world.controller.mode === 'first' || world.controller.mode === 'third';
+  const fingers = new Map(); // pointerId -> {kind, x, y, sx, sy, moved, at}
+
+  canvas.addEventListener('pointerdown', (e) => {
+    window.focus();
+    audio.unlock();
+    ndc(e);
+    if (e.pointerType === 'touch') {
+      showTouch();
+      const kind = e.clientX < window.innerWidth * 0.45 && world.controller.mode !== 'none' ? 'stick' : 'look';
+      fingers.set(e.pointerId, { kind, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0, at: performance.now() });
+      if (kind === 'stick') {
+        stick.style.left = e.clientX + 'px';
+        stick.style.top = e.clientY + 'px';
+        stick.classList.add('on');
+      }
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (looks() && !document.pointerLockElement) {
+      canvas.requestPointerLock?.()?.catch?.(() => {});
+      fingers.set(e.pointerId, { kind: 'drag', x: e.clientX, y: e.clientY });
+    }
+    input.mouseDown();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (e.pointerType === 'touch') {
+      if (!f) return;
+      const dx = e.clientX - f.x, dy = e.clientY - f.y;
+      f.x = e.clientX;
+      f.y = e.clientY;
+      f.moved += Math.abs(dx) + Math.abs(dy);
+      if (f.kind === 'stick') {
+        let x = (e.clientX - f.sx) / 50, z = (e.clientY - f.sy) / 50;
+        const len = Math.hypot(x, z);
+        if (len > 1) { x /= len; z /= len; }
+        input.stick.x = x;
+        input.stick.z = z;
+        knob.style.transform = `translate(${x * 40}px, ${z * 40}px)`;
+      } else {
+        ndc(e);
+        input.mouse.dx += dx * 2.2;
+        input.mouse.dy += dy * 2.2;
+      }
+      return;
+    }
+    ndc(e);
+    if (document.pointerLockElement) {
+      input.mouse.x = input.mouse.y = 0;
+      input.mouse.dx += e.movementX;
+      input.mouse.dy += e.movementY;
+    } else if (f) {
+      input.mouse.dx += e.clientX - f.x;
+      input.mouse.dy += e.clientY - f.y;
+      f.x = e.clientX;
+      f.y = e.clientY;
+    }
+  });
+
+  const lift = (e) => {
+    const f = fingers.get(e.pointerId);
+    fingers.delete(e.pointerId);
+    if (e.pointerType !== 'touch') return input.mouseUp();
+    if (!f) return;
+    if (f.kind === 'stick') {
+      input.stick.x = input.stick.z = 0;
+      knob.style.transform = '';
+      stick.classList.remove('on');
+    } else if (e.type === 'pointerup' && f.moved < 12 && performance.now() - f.at < 300) {
+      // a tap is a click (boards, menus, top-down games)
+      ndc(e);
+      input.mouseDown();
+      setTimeout(() => input.mouseUp(), 60);
+    }
+  };
+  window.addEventListener('pointerup', lift);
+  window.addEventListener('pointercancel', lift);
+
+  const holdButton = (label, press, release, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ' + (cls ?? '');
+    b.textContent = label;
+    const end = () => { release(); b.classList.remove('on'); };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      audio.unlock();
+      b.setPointerCapture(e.pointerId);
+      b.classList.add('on');
+      press();
+    });
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', end);
+    buttons.append(b);
+    return b;
+  };
+  // "something in reach": a button with the label, tappable, E on a keyboard
+  const promptButton = document.getElementById('prompt');
+  const promptKey = promptButton.firstElementChild;
+  const promptLabel = promptButton.lastElementChild;
+  let promptSig = '';
+  // On touch the big action button does the prompt, unless the game has named an action of its own for it.
+  const actsOnPrompt = () => touch && !!world.prompt && !world.controller.actionLabel;
+  const use = () => {
+    input.keyDown('KeyE');
+    input.keyUp('KeyE');
+  };
+  function showPrompt(prompt) {
+    const floating = !!prompt && !actsOnPrompt();
+    const sig = floating ? prompt.label + touch : '';
+    if (sig === promptSig) return;
+    promptSig = sig;
+    promptButton.hidden = !floating;
+    if (!floating) return;
+    promptKey.hidden = touch;
+    promptLabel.textContent = prompt.label;
+  }
+  promptButton.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    use();
+  });
+
+  // touch players open a little row of emotes; keyboards use 1 to 4
+  let emoteButton = null;
+  const emoteRow = document.getElementById('emotes');
+  for (const [i, name] of ['Wave', 'Dance', 'Cheer', 'Sit'].entries()) {
+    const b = document.createElement('button');
+    b.className = 'btn small';
+    b.textContent = name;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      audio.unlock();
+      world.emote(['wave', 'dance', 'cheer', 'sit'][i]);
+      emoteRow.hidden = true;
+    });
+    emoteRow.append(b);
+  }
+
+  let actButton = null, jumpButton = null;
+  function showTouch() {
+    if (actButton) return;
+    touch = true;
+    input.touch = true;
+    touchLayer.hidden = false;
+    document.body.classList.add('touch');
+    let clicking = false;
+    actButton = holdButton('ACT', () => {
+      if (actsOnPrompt()) return use();
+      clicking = true;
+      input.mouseDown();
+    }, () => {
+      if (clicking) input.mouseUp();
+      clicking = false;
+    }, 'act');
+    jumpButton = holdButton('JUMP', () => input.keyDown('Space'), () => input.keyUp('Space'), 'jump');
+    emoteButton = holdButton('EMOTE', () => { emoteRow.hidden = !emoteRow.hidden; }, () => {}, 'emote');
+  }
+  if (touch) showTouch();
+
+  const made = new Map(); // key -> {node, sig}
+  const corners = {};
+  for (const node of layer.querySelectorAll('[data-pos]')) corners[node.dataset.pos] = node;
+
+  function renderItem(key, item) {
+    const sig = JSON.stringify(item);
+    let entry = made.get(key);
+    if (entry?.sig === sig) return;
+    if (entry && (entry.type !== item.type || entry.pos !== item.pos)) {
+      entry.node.remove();
+      entry = null;
+    }
+    if (!entry) {
+      let node;
+      if (item.type === 'button') {
+        node = holdButton(item.label, () => input.keyDown(item.code), () => input.keyUp(item.code));
+        node.hidden = !touch;
+      } else {
+        node = document.createElement('div');
+        node.className = item.type;
+        if (item.type === 'bar') node.append(document.createElement('i'), document.createElement('span'));
+        (corners[item.pos] ?? corners['top-left']).append(node);
+      }
+      entry = { node, type: item.type, pos: item.pos };
+      made.set(key, entry);
+    }
+    entry.sig = sig;
+    if (item.type === 'text') entry.node.textContent = item.text;
+    else if (item.type === 'bar') {
+      entry.node.firstChild.style.width = item.value * 100 + '%';
+      entry.node.lastChild.textContent = item.label;
+    } else entry.node.textContent = item.label;
+  }
+
+  // arrows on the screen edge toward friends and balls that are out of view
+  const markerBox = document.getElementById('markers');
+  const pins = new Map(); // id -> node
+  function showMarkers(markers) {
+    const live = new Set();
+    const placed = [];
+    const w = window.innerWidth, h = window.innerHeight;
+    for (const m of markers) {
+      const key = m.kind + m.id;
+      live.add(key);
+      let node = pins.get(key);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = m.kind;
+        node.append(document.createElement('i'), document.createElement('span'));
+        markerBox.append(node);
+        pins.set(key, node);
+      }
+      const x = ((m.x + 1) / 2) * w, y = ((1 - m.y) / 2) * h;
+      // room for the name at the sides, and two pointing the same way sit one above the other
+      const left = Math.max(44, Math.min(w - 44, x));
+      // and clear of the thumb controls along the bottom of a touch screen
+      let top = Math.max(64, Math.min(h - (touch ? 210 : 30), y));
+      while (top > 64 && placed.some(([px, py]) => Math.abs(px - left) < 70 && Math.abs(py - top) < 34)) top -= 34;
+      placed.push([left, top]);
+      node.style.left = left + 'px';
+      node.style.top = top + 'px';
+      node.firstChild.style.transform = `rotate(${Math.atan2(-m.y, m.x)}rad)`;
+      const name = m.label.length > 10 ? m.label.slice(0, 9) + '\u2026' : m.label;
+      if (node.lastChild.textContent !== name) node.lastChild.textContent = name;
+    }
+    for (const [key, node] of pins) {
+      if (live.has(key)) continue;
+      node.remove();
+      pins.delete(key);
+    }
+  }
+
+  let toastSig = '';
+  return {
+    render() {
+      for (const [key, item] of world.hud.items) renderItem(key, item);
+      for (const [key, entry] of made) {
+        if (!world.hud.items.has(key)) {
+          entry.node.remove();
+          made.delete(key);
+        } else if (entry.type === 'button') entry.node.hidden = !touch;
+      }
+      const ids = world.hud.toasts.map((t) => t.id).join();
+      if (ids !== toastSig) {
+        toastSig = ids;
+        toastBox.replaceChildren(...world.hud.toasts.map((t) => {
+          const d = document.createElement('div');
+          d.textContent = t.text;
+          return d;
+        }));
+      }
+      const c = world.controller;
+      crosshair.hidden = !(c.crosshair ?? c.mode === 'first');
+      if (jumpButton) {
+        jumpButton.hidden = c.mode === 'none' || !(c.jump > 0);
+        const prompting = actsOnPrompt();
+        actButton.hidden = c.action === false && !prompting;
+        const label = prompting ? world.prompt.label : c.actionLabel ?? 'ACT';
+        if (actButton.textContent !== label) actButton.textContent = label;
+        emoteButton.hidden = c.emotes === false;
+        if (emoteButton.hidden) emoteRow.hidden = true;
+      }
+      showPrompt(world.prompt);
+      showMarkers(world.markers);
+      for (const name of world.sounds.splice(0)) audio.play(name);
+    },
+  };
+}

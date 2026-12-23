@@ -1,0 +1,91 @@
+# Genie
+
+Wish for a change, the Genie rewrites your three.js game, friends join by link.
+
+## Run it
+
+Needs Node 24 or newer and Google Chrome (the Genie play-tests every change in headless Chrome).
+
+```sh
+npm install
+npm run build
+npm run dev          # app: http://localhost:8787   game sandbox: http://127.0.0.1:8788
+```
+
+With no model configured the Genie is off; everything else works. To turn it on, copy
+`.env.example` to `.env` and set `ANTHROPIC_API_KEY`, or on your own machine `GENIE_LOCAL_CLI=1`
+to use your logged-in `claude` CLI (this spends your account: never do it on a server others reach; the Genie
+stays off with it if `HOST` or `APP_ORIGIN` is not a loopback address).
+
+For web app development, set `APP_ORIGIN=http://localhost:5173`, then run `npm run dev` and
+`npx vite web` side by side.
+
+```sh
+npm test             # server, genie and browser end-to-end tests; no model calls
+```
+
+The end-to-end test needs Chrome and a built web app, and skips itself without them.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_PROFILE` | unset | Turns the Genie on through the API |
+| `GENIE_LOCAL_CLI` | unset | `1` uses the local `claude` CLI instead (developer machine only) |
+| `GENIE_CLI_PATH` | `claude` | The CLI executable (on Windows it must be an `.exe`, not a `.cmd` shim) |
+| `GENIE_MODEL` | `claude-opus-5-6` | Model |
+| `GENIE_EFFORT` | `high` | `low` to `max` |
+| `GENIE_DAILY_LIMIT` | `50` | Wishes per user per day |
+| `GENIE_GLOBAL_DAILY_LIMIT` | `200` | Wishes per day in total (guest accounts are free to make) |
+| `GENIE_CONCURRENCY` | `4` | Wishes running at once |
+| `GENIE_IP_DAILY_LIMIT` / `GENIE_IP_CONCURRENCY` | `50` / `1` | Wishes per day and at once, per network address |
+| `GENIE_REQUIRE_LOGIN` | unset | `1` stops guests from wishing (needs Privy); recommended on a public server |
+| `TRUST_PROXY` | unset | `1` behind a reverse proxy, so limits use `X-Forwarded-For` |
+| `SOCKETS_PER_IP` / `SOCKETS_PER_IP_PER_ROOM` | `16` / `6` | Multiplayer connections per network address |
+| `PORT` / `GAME_PORT` | `8787` / `8788` | Listening ports |
+| `HOST` | `127.0.0.1` | Listening address |
+| `APP_ORIGIN` / `GAME_ORIGIN` | from the ports | Public URLs; they must be different origins |
+| `PRIVY_APP_ID` + `PRIVY_VERIFICATION_KEY` | unset | Email login with a Solana embedded wallet |
+| `DATA_DIR` | `data` | Games, wishes, limits and the token secret |
+| `TEMPLATES_DIR` | `games-templates` | Starting games |
+
+## Layout
+
+`engine/` (in-frame runtime, `API.md` is what the Genie reads), `games-templates/` (open field, the default; blank arena,
+colossus boss fight), `server/`, `genie/`, `web/`. `CONTRACT.md` describes how they fit.
+
+## What is included
+
+- Guest sign-in; new game from a template; live 3D draft in the studio.
+- Wishes streamed from the Genie, play-tested before they are saved; version history and undo.
+- Publish, share link, remix, and a per-game wish board (pitch, vote, owner grants).
+- Multiplayer rooms (up to 24) with host-run shared state.
+- Keyboard, mouse and touch controls.
+- Game code runs in a sandboxed iframe on a separate origin with no network access. Drafts and
+  old versions need the owner's signed key; only the published version is public.
+
+## What is not included
+
+- **No coin, token, payments or transactions.** Privy only signs people in.
+- No pump.fun or livestream integration.
+- No uploaded art, models or audio: games are built from code and synth sounds.
+- No moderation of wishes or game content beyond the model's instructions.
+- No admin tools, game deletion or account recovery. Signing out as a guest loses that guest's games.
+- No deployment setup, TLS, database or multi-server support.
+
+## Before putting it on the internet
+
+This has only been run on one Windows machine. At least these need attention:
+
+- Cheating: each browser is trusted for its own health, position and hits, and the host browser
+  runs the boss. Do not attach prizes or money to scores.
+- Game code can draw anything inside its frame, including a fake login or seed-phrase prompt.
+- Limits are counted per network address. Behind a reverse proxy set `TRUST_PROXY=1`, or everyone shares one
+  limit (including one wish at a time). Set `GENIE_REQUIRE_LOGIN=1`, since guest accounts are free.
+- A wish has no per-wish token or cost cap, only the daily run limits.
+- Give the two origins separate hostnames (ideally separate domains) with HTTPS.
+
+## Never tried
+
+A real Privy login, the `api` Genie provider against the real API, a physical phone, iOS Safari,
+pointer-lock mouse look, and sound output.

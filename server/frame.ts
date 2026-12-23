@@ -1,0 +1,99 @@
+// The game origin: the sandbox page, engine, three and game code. Only the published version is public;
+// drafts and old versions need the owner's signed key (?k=).
+import { readFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { frameCsp } from './csp.ts';
+import { isId } from './files.ts';
+import { safeJoin, sendFile } from './static.ts';
+import { getGame, readCode, resolveVersion } from './store.ts';
+
+export type FrameOptions = {
+  appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string;
+  checkDraftKey(gameId: string, key: string | null): boolean;
+};
+
+export function parseVersion(v: string | null | undefined): 'draft' | 'live' | number | null {
+  if (v === 'draft' || v === 'live') return v;
+  return v && /^[1-9][0-9]{0,8}$/.test(v) ? Number(v) : null;
+}
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' };
+
+function notFound(res: ServerResponse, status = 404): void {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...CORS });
+  res.end(status === 404 ? 'Not found' : status === 403 ? 'This page only runs inside the app' : 'Error');
+}
+
+async function existing(id: string, v: string | null | undefined, key: string | null, o: FrameOptions) {
+  const version = parseVersion(v);
+  if (!isId(id) || version === null) return null;
+  const game = await getGame(id);
+  if (!game) return null;
+  const n = await resolveVersion(game, version);
+  if (n === null) return null;
+  const published = version !== 'draft' && n === game.live;
+  if (!published && !o.checkDraftKey(id, key)) return null;
+  return { id, version, query: published ? '' : `?k=${key}` };
+}
+
+export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse, o: FrameOptions): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return notFound(res, 405);
+  const url = new URL(req.url ?? '/', 'http://game.invalid');
+  const p = url.pathname;
+
+  if (p === '/frame') {
+    // The sandbox cannot stop a page from navigating itself, so untrusted game code never gets a whole tab.
+    // Browsers name the destination on HTTPS and loopback; other clients send nothing.
+    const dest = req.headers['sec-fetch-dest'];
+    if (dest !== undefined && dest !== 'iframe') return notFound(res, 403);
+    const hit = await existing(url.searchParams.get('g') ?? '', url.searchParams.get('v'), url.searchParams.get('k'), o);
+    if (!hit) return notFound(res);
+    let html: string;
+    try {
+      html = await readFile(path.join(o.engineDir, 'frame.html'), 'utf8');
+    } catch {
+      return notFound(res, 503);
+    }
+    const values: Record<string, string> = {
+      __APP_ORIGIN__: o.appOrigin,
+      __GAME_URL__: `${o.gameOrigin}/game/${hit.id}/${hit.version}/game.js${hit.query}`,
+    };
+    html = html.replace(/__APP_ORIGIN__|__GAME_URL__/g, (m) => values[m]!);
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': frameCsp(html, o.gameOrigin, o.appOrigin),
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(req.method === 'HEAD' ? undefined : html);
+    return;
+  }
+
+  const game = /^\/game\/([^/]+)\/([^/]+)\/game\.js$/.exec(p);
+  if (game) {
+    const hit = await existing(game[1]!, game[2], url.searchParams.get('k'), o);
+    if (!hit) return notFound(res);
+    const code = await readCode(hit.id, hit.version);
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...CORS,
+    });
+    res.end(req.method === 'HEAD' ? undefined : code);
+    return;
+  }
+
+  let file: string | null = null;
+  if (p.startsWith('/engine/')) {
+    file = safeJoin(o.engineDir, p.slice('/engine/'.length));
+    if (file && !/\.(m?js|css|json|png|jpe?g|webp|svg|wasm|glb|woff2?)$/i.test(file)) file = null;
+  } else {
+    const three = /^\/vendor\/three\/((?:build|examples\/jsm)\/.+)$/.exec(p);
+    if (three) file = safeJoin(o.threeDir, three[1]!);
+  }
+  if (file && (await sendFile(res, file, { ...CORS, 'Cache-Control': 'no-cache' }))) return;
+  notFound(res);
+}

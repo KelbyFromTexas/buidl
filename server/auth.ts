@@ -1,0 +1,96 @@
+// Guest tokens (HMAC, secret kept in the data folder) and optional Privy access tokens.
+import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { newId } from './files.ts';
+import { cleanText } from './store.ts';
+
+export type User = { id: string; name: string };
+const GUEST_TTL = 365 * 24 * 3600; // seconds
+
+async function loadSecret(dir: string): Promise<Buffer> {
+  const file = path.join(dir, 'secret');
+  await mkdir(dir, { recursive: true });
+  try {
+    await writeFile(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+  const secret = Buffer.from((await readFile(file, 'utf8')).trim(), 'hex');
+  if (secret.length < 32) throw new Error(`Token secret in ${file} is damaged`);
+  return secret;
+}
+
+const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+
+export async function createAuth(o: { dataDir: string; privyAppId?: string; privyKey?: string }) {
+  const secret = await loadSecret(o.dataDir);
+  let privy: { appId: string; key: KeyObject } | null = null;
+  if (o.privyAppId && o.privyKey) {
+    privy = { appId: o.privyAppId, key: createPublicKey(o.privyKey.replace(/\\n/g, '\n')) };
+  }
+  const sign = (body: string) => createHmac('sha256', secret).update(body).digest();
+
+  function guestUser(token: string): User | null {
+    const [body, mac, extra] = token.split('.');
+    if (!body || !mac || extra !== undefined) return null;
+    const given = Buffer.from(mac, 'base64url');
+    const want = sign(body);
+    if (given.length !== want.length || !timingSafeEqual(given, want)) return null;
+    const p = decode(body);
+    if (!(p.exp > Date.now() / 1000)) return null;
+    return { id: p.id, name: p.name };
+  }
+
+  function privyUser(token: string): User | null {
+    if (!privy) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [h, p, s] = parts as [string, string, string];
+    if (decode(h).alg !== 'ES256') return null;
+    const ok = verify('sha256', Buffer.from(`${h}.${p}`), { key: privy.key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url'));
+    if (!ok) return null;
+    const c = decode(p);
+    const now = Date.now() / 1000;
+    const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
+    if (c.iss !== 'privy.io' || !aud.includes(privy.appId)) return null;
+    if (!(typeof c.exp === 'number' && c.exp > now)) return null;
+    if (typeof c.nbf === 'number' && c.nbf > now + 60) return null;
+    // Guest ids start with "g_"; a Privy subject must never be able to take one over.
+    if (typeof c.sub !== 'string' || !c.sub || c.sub.startsWith('g_')) return null;
+    return { id: c.sub, name: `player-${c.sub.slice(-4)}` };
+  }
+
+  const KEY_TTL = 7 * 24 * 3600;
+  // Lets the owner's sandboxed frame and socket reach unpublished versions; a frame cannot send headers.
+  const gameMac = (gameId: string, exp: number) => sign(`draft:${gameId}:${exp}`).toString('base64url');
+
+  return {
+    draftKey(gameId: string): string {
+      const exp = Math.floor(Date.now() / 1000) + KEY_TTL;
+      return `${exp}.${gameMac(gameId, exp)}`;
+    },
+    checkDraftKey(gameId: string, key: string | null): boolean {
+      const [exp, mac, extra] = (key ?? '').split('.');
+      if (!exp || !mac || extra !== undefined || !(Number(exp) > Date.now() / 1000)) return false;
+      const given = Buffer.from(mac);
+      const want = Buffer.from(gameMac(gameId, Number(exp)));
+      return given.length === want.length && timingSafeEqual(given, want);
+    },
+    privyAppId: privy?.appId ?? null,
+    issueGuest(name: unknown): { token: string; user: User } {
+      const user = { id: `g_${newId()}`, name: cleanText(name, 24) || 'Guest' };
+      const body = Buffer.from(JSON.stringify({ ...user, exp: Math.floor(Date.now() / 1000) + GUEST_TTL })).toString('base64url');
+      return { token: `${body}.${sign(body).toString('base64url')}`, user };
+    },
+    verifyToken(token: string): User | null {
+      try {
+        return guestUser(token) ?? privyUser(token);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+export type Auth = Awaited<ReturnType<typeof createAuth>>;

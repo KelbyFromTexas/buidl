@@ -1,0 +1,132 @@
+// Builds and starts both listeners. main.ts uses the environment; tests pass options.
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { createApi } from './api.ts';
+import { createAuth } from './auth.ts';
+import { dataDir, ROOT } from './files.ts';
+import { handleGameOrigin } from './frame.ts';
+import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { createWisher, loadGenieModule } from './wish.ts';
+import type { GenieLoader } from './wish.ts';
+
+export type ServerOptions = {
+  port?: number; gamePort?: number; host?: string;
+  appOrigin?: string; gameOrigin?: string;
+  engineDir?: string; threeDir?: string; webDir?: string;
+  privyAppId?: string; privyKey?: string;
+  loadGenie?: GenieLoader;
+  dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
+  writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
+  helloTimeoutMs?: number; idleTimeoutMs?: number;
+  ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
+  socketsPerIp?: number; socketsPerIpPerRoom?: number;
+  trustProxy?: boolean; requireLoginToWish?: boolean;
+};
+
+const num = (value: string | undefined, fallback: number) => {
+  const n = Number(value);
+  return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+function listen(server: Server, port: number, host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+}
+
+export async function startServers(o: ServerOptions = {}) {
+  const env = process.env;
+  const host = o.host ?? (env.HOST || '127.0.0.1');
+  const appServer = createServer();
+  const gameServer = createServer();
+  const port = await listen(appServer, o.port ?? num(env.PORT, 8787), host);
+  let gamePort: number;
+  try {
+    gamePort = await listen(gameServer, o.gamePort ?? num(env.GAME_PORT, 8788), host);
+  } catch (err) {
+    appServer.close();
+    throw err;
+  }
+
+  const origin = (s: string) => new URL(s).origin;
+  const appOrigin = origin(o.appOrigin ?? (env.APP_ORIGIN || `http://localhost:${port}`));
+  const gameOrigin = origin(o.gameOrigin ?? (env.GAME_ORIGIN || `http://127.0.0.1:${gamePort}`));
+  if (appOrigin === gameOrigin) {
+    appServer.close();
+    gameServer.close();
+    throw new Error('APP_ORIGIN and GAME_ORIGIN must differ: game code is untrusted');
+  }
+  const allowedOrigins = new Set([appOrigin]);
+  // On a developer's machine APP_ORIGIN may name the Vite server, whose proxy presents this port as Origin.
+  if (['localhost', '127.0.0.1'].includes(new URL(appOrigin).hostname)) allowedOrigins.add(`http://localhost:${port}`);
+
+  const auth = await createAuth({
+    dataDir: dataDir(),
+    privyAppId: o.privyAppId ?? env.PRIVY_APP_ID,
+    privyKey: o.privyKey ?? env.PRIVY_VERIFICATION_KEY,
+  });
+  const trustProxy = o.trustProxy ?? env.TRUST_PROXY === '1';
+  const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
+    perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
+    perIp: o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50),
+    ipConcurrency: o.ipConcurrency ?? num(env.GENIE_IP_CONCURRENCY, 1),
+    overall: o.globalDailyLimit ?? num(env.GENIE_GLOBAL_DAILY_LIMIT, 200),
+    concurrency: o.genieConcurrency ?? num(env.GENIE_CONCURRENCY, 4),
+    timeoutMs: o.genieTimeoutMs ?? 21 * 60_000, // past the genie's own 20 minute limit, which says more
+  });
+  const api = createApi({
+    auth, wisher, appOrigin, gameOrigin, allowedOrigins,
+    webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
+    writesPerMinute: o.writesPerMinute ?? 240,
+    readsPerMinute: o.readsPerMinute ?? 1200,
+    trustProxy,
+    requireLoginToWish: o.requireLoginToWish ?? env.GENIE_REQUIRE_LOGIN === '1',
+    guestsPerMinute: o.guestsPerMinute ?? 30,
+    maxGamesPerUser: o.maxGamesPerUser ?? 100,
+  });
+  const frame = {
+    appOrigin, gameOrigin,
+    engineDir: o.engineDir ?? path.join(ROOT, 'engine'),
+    threeDir: o.threeDir ?? path.join(ROOT, 'node_modules', 'three'),
+    checkDraftKey: auth.checkDraftKey,
+  };
+  const rooms = createRooms({
+    allowedOrigins, checkDraftKey: auth.checkDraftKey, trustProxy,
+    helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
+    socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
+    socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
+  });
+
+  appServer.on('request', (req, res) => void api(req, res));
+  appServer.on('upgrade', (req, socket, head) => {
+    rooms.upgrade(req, socket, head).catch((err) => {
+      console.error(err);
+      socket.destroy();
+    });
+  });
+  gameServer.on('request', (req, res) => {
+    handleGameOrigin(req, res, frame).catch((err) => {
+      console.error(err);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  });
+
+  return {
+    appOrigin, gameOrigin, port, gamePort,
+    async close(): Promise<void> {
+      wisher.abortAll();
+      rooms.close();
+      const closed = [appServer, gameServer].map((s) => new Promise<void>((r) => s.close(() => r())));
+      appServer.closeAllConnections();
+      gameServer.closeAllConnections();
+      await Promise.all(closed);
+    },
+  };
+}

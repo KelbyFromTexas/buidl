@@ -1,0 +1,261 @@
+# Genie engine reference
+
+A game is one ES module, `game.js`. The only imports are `three` and `three/addons/...`.
+There is no network, no DOM UI and no asset loading: build shapes from three.js geometry,
+text from `world.hud`, sound from `world.sound`.
+`world.kit` (below) has ready-made cartoon scenery, animals and toys: use it before hand-building meshes.
+Build on what the game already has; anything others should see must be `shared`, a thing or an event.
+
+```js
+import * as THREE from 'three';
+
+let gem; // module variables: reset them in setup()
+
+export default {
+  title: 'Gem hunt',
+  setup(world) {                       // once, before the first frame (may be async)
+    world.sky(0x1b1b4b, 0xff9e7a);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(40, 1, 40), new THREE.MeshStandardMaterial({ color: 0x556b8a }));
+    floor.position.y = -0.5;           // its top is at y = 0, the default ground height
+    floor.receiveShadow = true;
+    world.add(floor);
+    gem = world.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.5), new THREE.MeshStandardMaterial({ color: 0xffd166 })));
+    world.on('take', () => {           // only the host changes shared state
+      if (world.isHost) { world.shared.score = (world.shared.score ?? 0) + 1; world.shared.x = Math.random() * 30 - 15; }
+    });
+  },
+  update(world, dt) {                  // every frame, dt in seconds, never above 0.05
+    if (world.isHost) world.shared.x ??= 5;
+    gem.position.set(world.shared.x ?? 5, 1, 0);
+    gem.rotation.y += dt * 2;
+    if (world.me.pos.distanceTo(gem.position) < 1.5 && !world.me.data.waiting) world.send('take');
+    world.me.data.waiting = world.me.pos.distanceTo(gem.position) < 1.5;
+    world.hud.text('score', `Gems: ${world.shared.score ?? 0}`, 'top');
+  },
+};
+```
+
+## world
+
+`THREE`, `scene`, `camera` (PerspectiveCamera), `renderer` (null in headless tests), `time` (seconds since
+start, different on every player), `frame`.
+
+Conventions: y is up. Yaw 0 looks toward -z; forward is `(-sin yaw, 0, -cos yaw)`. Pitch is positive looking up.
+`me.pos` is at the player's **feet**. A player is about 1.8 tall with radius 0.4. Everyone starts near `(0, 0)`.
+
+## You: `world.me`
+`{ id, name, pos: Vector3, vel: Vector3, yaw, pitch, onGround, data: {}, emote }`
+- Set `pos` to teleport. Add to `vel` for knockback or launch pads (`vel.y = 15`); control eases it back.
+- `data` is sent to the other players (hp, team, what you hold). Keep it small and JSON only.
+- `id` changes once when the room connects, so read `world.me.id` when you need it; do not cache it in setup.
+
+## Others: `world.players`
+`Map<id, { id, name, pos, yaw, data, emote }>`, not including you. Read only; positions are smoothed.
+Everyone: `[world.me, ...world.players.values()]`.
+
+## Movement and camera: `world.controller`
+Set fields in setup or any time.
+
+| field | default | meaning |
+|---|---|---|
+| `mode` | `'third'` | `'first'`, `'third'` (behind you), `'top'` (from above, world-aligned movement), `'none'` (you drive `camera` and `me.pos` yourself) |
+| `speed` | 7 | run speed (0 freezes you) |
+| `jump` | 8.5 | jump velocity, 0 disables jumping |
+| `gravity` | 22 | |
+| `distance` | 7 | third person camera distance |
+| `shoulder` | 0 | third person sideways offset (about 1 for shooters) |
+| `height` | 18 | top view camera height |
+| `sensitivity` | 1 | mouse look |
+| `crosshair` | first person only | `true`/`false` to force |
+| `action` | `true` | `false` hides the touch action button |
+| `actionLabel` | `'ACT'` | its label, e.g. `'FIRE'` |
+| `markers` | `true` | arrows on the screen edge toward far friends and balls out of view |
+| `avatars` | `true` | `false` hides all player avatars |
+| `emotes` | `true` | `false` turns off keys 1-4 and the touch emote button |
+
+Movement: WASD or arrows, Space jumps, mouse looks (click locks the pointer; dragging also works).
+Touch: left stick moves, dragging the right side looks, a tap is a click, buttons for jump and action.
+Falling below y = -40 respawns the player near the origin. There is no fence around the world: add one if needed.
+
+**What a player sees** without touching the mouse (third person): the camera looks slightly down, from about 4 up
+and 7 behind. Something `d` in front of a player is on screen only if it is lower than about `6 + 0.35 * d`, and
+nothing straight overhead is. So things meant to be seen in the sky (balloons, kites, fireworks, signs) belong low
+and far: height 8 to 14 at 20 to 45 away. Phones are narrow, so keep the main attraction of a new feature close to
+straight ahead of the start (toward -z), 8 to 25 away.
+
+## Level
+- `add(obj)`, `remove(obj)` (removes from the scene, does not dispose).
+- `addSolid(mesh)`: collide with the mesh's axis-aligned bounding box (adds it to the scene if needed). Moving the
+  mesh moves the collider, but it does not carry players. Ledges up to 0.45 high are stepped onto. A rotated mesh
+  gets the bigger box around it, so build ramps with `ground(fn)` instead. `removeSolid(mesh)`.
+- `ground(y)` or `ground((x, z) => y)`: the floor for players (default 0). Return `-Infinity` for a pit or the void.
+  It draws nothing (`kit.terrain` draws and registers one). `groundAt(x, z)` reads it.
+  Walking follows hills smoothly; a sudden rise over 0.45 blocks like a wall. Set the ground before placing things.
+- `sky(topColor, horizonColor)`: gradient sky. Add fog yourself with `world.scene.fog = new THREE.Fog(color, near, far)`.
+- Lights: add your own. If the scene has none after setup, the engine adds a sun and sky light.
+- Shadows are on: set `castShadow` / `receiveShadow` on meshes and `castShadow` on one DirectionalLight
+  (then widen `light.shadow.camera` left/right/top/bottom to cover the level).
+
+## Avatars
+While a prompt shows (see Interact and Carry), the touch action button becomes it, even with `action: false`.
+A game that sets `actionLabel` keeps its button, and the prompt gets a button of its own.
+`world.input.touch` is true on touch screens: word your hints for it.
+
+The engine draws every player as `kit.avatar(player)`, with a name tag (you are hidden in first person).
+- `avatar(id = me.id)`: the Object3D for that player, or null. Add children to give them a sword or a hat.
+  Position and yaw are set by the engine; `visible` too.
+- `avatarFactory = (player) => object3d`: replace the look. Model it standing on y = 0, facing -z, about 1.8 tall.
+  Set it in setup. `player` has `id`, `name`, `data`. It runs when players arrive, so do not use
+  `world.rand()` in it (with `kit.character` pass `seed` and `add: false`). Put limbs in
+  `userData.limbs = [{leg, arm, side: -1 | 1}]` to have them animated.
+
+## Emotes
+`emote('wave' | 'dance' | 'cheer' | 'sit' | null)`; players use keys 1-4 or the touch button. Everyone sees it;
+walking or jumping ends it. `on('emote', ({ name }, id) => {})` hears all of them, your own included.
+
+## Input: `world.input`
+- `down(code)`, `pressed(code)` (true on the frame it went down). Codes are `KeyboardEvent.code`
+  (`'KeyE'`, `'ShiftLeft'`, `'Digit1'`); `'e'`, `'space'`, `'shift'` also work.
+- `mouse`: `{ down, clicked, dx, dy, x, y }`. `clicked` is true for one frame. `x`,`y` are -1..1 screen
+  coordinates for picking (0,0 while the pointer is locked): `raycaster.setFromCamera(world.input.mouse, world.camera)`.
+- `move`: `{ x, z }` from keys or stick, each -1..1 (x right, z = -1 forward).
+- Touch players have no keyboard. Use the action button (it is `mouse.down`/`clicked`), or add buttons with
+  `hud.button('KeyF', 'DASH')`, which act as that key. Keys E (interact) and 1-4 (emotes) are taken.
+- `aimDir(outVector3?)`: unit vector where you are looking (first/third person).
+
+## Multiplayer
+Each player runs the whole game. One player is the **host** (`world.isHost`; `world.hostId`). Alone, you are host.
+
+- `world.shared`: the common truth (score, boss health, round, item positions). **Only the host writes it**; it is
+  copied to everyone about 10 times a second. It may be empty at first on every machine: initialise it in `update`
+  under `if (world.isHost)`, and read it defensively. Do not keep references to objects inside it; they are replaced.
+  The host can change at any moment, so keep everything the next host needs in `shared`, and keep timers as
+  countdowns or elapsed seconds, never as `world.time` values.
+- `send(name, data, to?)`: an event to everyone including yourself, or only to player `to`
+  (`to` = your own id stays local). Typical: a client sends `'hit'`, the host applies it to `shared`.
+- `on(name, (data, fromId) => {})`: register in setup. Built-in names: `'join'` / `'leave'` (`{id, name}`),
+  `'welcome'` (connected).
+- Each player decides their own health and position; the host decides everything common.
+- Limits: a message is at most 8 KB (so all of `shared` must stay well under that), about 14 events per second per
+  player (more are queued, the oldest dropped). Send events for things that happen, never every frame.
+- Other players' data comes from their machines: check types before using it.
+
+## Shared things: `world.thing(id, spec)`
+Use for anything that moves or changes and must look the same to everyone: balls, pets, doors, pickups, cars.
+Call it with the same `id` on every player, usually in setup. It returns `{ id, object, state }` (the existing one
+if the id is taken). `world.things` is the Map of them.
+
+| spec | |
+|---|---|
+| `make(world)` | returns the Object3D (added to the scene for you); runs on every player |
+| `state` | small JSON object, copied to everyone: `x, y, z, yaw, hidden` and your own fields |
+| `update(thing, dt, world)` | **host only**: change `thing.state` here |
+| `onAct(thing, action, data, fromId, world)` | **host only**: a player asked with `act` |
+| `draw(thing, dt, world)` | every player, every frame: looks only (spin, color from state) |
+| `carry` | `true` or `{ label, range = 1.8, radius, bounce = 0.7, power = 11 }`: can be picked up and thrown |
+
+The engine moves `object` from `state.x/y/z/yaw` (smoothly for non-hosts) and hides it when `state.hidden`, so move a
+thing by changing state, never its object. Without `state.y` it stays on the ground at the height it was made.
+- `act(id, action, data)`: any player asks the host to do something to a thing (`onAct`). The host takes at most
+  8 a second from each other player (short bursts aside). Check in `onAct` that `fromId` is close enough and not too
+  soon again. What `onAct` sends for another player goes out after the game's own events.
+- `removeThing(id)`: removes it on this machine only, so call it on every player (or set `state.hidden`).
+- Things made during play must be made by every player, from something in `shared` (check in `update`).
+- State survives a host change. One thing's state is at most 2 KB; keep it far smaller, and have a few hundred
+  things at most. Do not put functions or objects with methods in it.
+
+### Carry and throw
+A `carry` thing has physics on the host (`state.vx, vy, vz`, holder `state.by`): it falls, bounces, rolls down
+hills, hits solids, and gets kicked when a player walks into it. Players get a "Pick up" prompt, then E throws
+where they look. It rides on top of the holder's head. Code: `carry(id)`, `throw(power?)`, `world.holding` (id in your hands, or null).
+To launch one, set its `vx, vy, vz` in `update` or `onAct`. A goal is a host check of `state.x/z` in `update`.
+
+## Interact
+`interact(objectOrThingId, { label, range = 2.5, onUse(world, target) })`: shows a prompt when you are near; E or
+tapping it calls `onUse` **on that player's machine** (to change something shared, call `act` or `send` there).
+`target` is the object, or the thing for an id. Returns `{ remove() }`; one per target.
+
+```js
+// in setup: a door anyone can open
+world.thing('door', {
+  make: () => new THREE.Mesh(new THREE.BoxGeometry(2, 3, 0.2), world.kit.toon(0xb5763f)),
+  state: { x: 0, y: 1.5, z: -8, open: false },
+  onAct(thing) { thing.state.open = !thing.state.open; thing.state.y = thing.state.open ? 4.5 : 1.5; },
+});
+world.interact('door', { label: 'Open / close', onUse: () => world.act('door', 'toggle') });
+```
+
+## HUD, sound, effects
+- `hud.text(key, text, pos = 'top-left')` (newlines allowed), `hud.bar(key, 0..1, label, pos = 'top')`,
+  `hud.toast(text)`, `hud.clear(key)`. Calling every frame with the same key is fine.
+  Positions: `top-left, top, top-right, center, bottom-left, bottom, bottom-right`.
+- `sound(name)`: `'hit' 'jump' 'coin' 'boom' 'win' 'lose'`.
+- `burst(vector3, { color, count = 16, speed = 6, life = 0.7, size = 0.15, gravity = 14 })`: particles.
+- `shake(amount)`: camera shake, 0.3 small, 1 big.
+- `rand()`: seeded 0..1, the same sequence for every player. Use it in setup for level layout. Use `Math.random()`
+  for things that happen during play (the host shares the result) and for spawn points.
+
+## `world.kit`: ready-made cartoon things
+
+Everything is built from code (no textures, no canvas) and works headless. Use it before hand-building meshes.
+
+**Placing.** Most factories take `o = {at:[x,z], scale, rot, solid, add}` and return an Object3D that already
+stands on the ground and is in the scene. Without `at` a free spot is picked (`area` says where).
+`solid:false` removes collision; `add:false` returns the object unplaced (for a `world.thing` `make`).
+`world.remove(obj)` also removes its collision. Randomness comes from `world.rand()`, so every player
+builds the same world: make the same kit calls in the same order on every player (in `setup`, never only
+on the host or only after a local input).
+
+**Areas** (`area`): a radius, `{at:[x,z], radius}`, `{x,z,w,d}` or `[minX,minZ,maxX,maxZ]`.
+**avoid**: list of `[x,z,radius]`, `{at:[x,z], radius}` or kit objects.
+
+### Scenery
+- `kit.sky({top, bottom, clouds})`: gradient sky, sun, drifting clouds, fog and the lights with shadows.
+  `clouds`: number or `false`. Call it once; you need no lights of your own.
+- `kit.terrain({size=110, hills=1, color, flat=16, woods, paths})`: rolling grass field, registers
+  `world.ground`. `flat` is the radius of the level middle, `hills:0` is flat, `woods:false` drops the far
+  ring of trees, `paths: [[[x,z],...]]`. Calling it again replaces the land (do it before placing things).
+- `kit.path(points, {width=2.4, color})`
+- `kit.grass({count=900, area, avoid, color, scale})`, `kit.flowers({count=150, area, avoid, colors, scale})` -
+  instanced, sway. Ponds, paths and buildings added later clear them.
+- `kit.tree({kind:'round'|'apple'|'pine'|'blossom'|'autumn'})`, `kit.bush({berries})`, `kit.rock()`
+- `kit.pond({at, radius=6, depth, color})`: digs the terrain and fills it. `kit.waterAt(x,z)` is the water
+  height there, or `-Infinity`.
+- `kit.fence(points, {closed, color, height=1})`: `points` are `[x,z]`, at least two.
+- `kit.barn({color})`, `kit.house({color, roof})`, `kit.windmill({speed})`: level the ground under them.
+- `kit.sign('text', {color, ink})`: up to 4 lines of 12 characters (A-Z, 0-9, simple punctuation).
+- `kit.butterflies({count=14, area, colors})`
+
+### Creatures and toys
+- `kit.animal('sheep'|'cow'|'chicken'|'pig'|'duck', {color})`: faces -z. It walks, grazes and bounces by
+  itself when you move it; `obj.userData.hop()` makes it jump. Moving a bare animal is not shared:
+  for animals that wander use `herd`, or wrap one in `world.thing`.
+- `kit.herd(kind, {count=5, area=10, at, follow, flee, followFor=12, scale, id})`: shared, host-driven
+  animals with a "Pet" prompt; a petted one follows that player for `followFor` seconds. Returns thing ids.
+- `kit.character({color, skin, hair, hat:'straw'|'cap'|'bow'|'none', pants, seed})`: a chunky little person.
+  `kit.avatar(player)` is the same figure chosen from the player id (the default player avatar).
+- `kit.ball({radius=0.55})`: beach ball. To kick it around together:
+  ```js
+  world.thing('ball', { make: () => kit.ball({ add: false }), state: { x: 3, z: -3 }, carry: {} });
+  ```
+
+### Helpers
+- `kit.scatter(factory, {count=10, area, avoid, gap=1.6, opts})`: `factory` is a kit function or its name:
+  `kit.scatter('tree', {count: 20, area: 40})`. Returns the objects.
+- `kit.toon(color, opts)`: the kit's cel shaded material; use it for your own meshes so they match.
+- `kit.isFree(x, z, radius)`: true when nothing the kit placed is that close.
+
+## Rules that keep a game working
+- Move things by `dt`, not per frame.
+- `onFrame((dt, world) => {})`: runs every frame on every player, for looks.
+- A message is at most 8 KB and a player sends at most 40 a second; the engine spaces its own, so never
+  build your own networking loop on `send`.
+- Create geometry and materials once and reuse them; remove what you spawn (bullets, enemies).
+- Never loop without an end; keep lights under about 8 and meshes under about 1500 (use `InstancedMesh` for more).
+- No `document`, `window`, `fetch`, images or fonts. WebRTC is removed, and parsing HTML or SVG from a string
+  (`innerHTML`, `DOMParser`, `SVGLoader.parse`) is blocked: build shapes with `THREE.Shape` and geometry.
+
+## Testing without a browser (engine developers)
+`createWorld({ THREE, headless: true })` from `engine/runtime.js`, then `await game.setup(world)` and
+`step(world, game, dt)`. Drive it with `world.input.keyDown('KeyW')`, `keyUp`, `mouseDown`, `mouseUp`.
+In the frame, `?test=1` runs solo and exposes `__genie.world`.

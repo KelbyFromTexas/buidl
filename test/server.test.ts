@@ -1,0 +1,723 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import WebSocket from 'ws';
+import { startServers } from '../server/app.ts';
+import type { ServerOptions } from '../server/app.ts';
+import { safeJoin } from '../server/static.ts';
+import * as store from '../server/store.ts';
+import type { GenieModule } from '../server/wish.ts';
+
+const root = path.resolve(import.meta.dirname, '..');
+let tmp: string;
+let s: Awaited<ReturnType<typeof startServers>>;
+
+const privyKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const APP_ID = 'test-app';
+
+// A stand-in genie. The wish text picks how it behaves.
+let release: (() => void) | null = null;
+const seen: { history: { wish: string; summary: string }[]; code: string }[] = [];
+const fakeGenie: GenieModule = {
+  genieMode: () => 'api',
+  async grantWish({ wish, code, history, onEvent, signal }) {
+    seen.push({ history, code });
+    onEvent({ type: 'status', text: 'thinking' });
+    onEvent({ type: 'done', summary: 'forged by the genie module' });
+    if (wish.startsWith('fail')) throw new Error('could not make it work');
+    if (wish.startsWith('slow')) {
+      await new Promise<void>((resolve, reject) => {
+        release = resolve;
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      });
+    }
+    return { code: `${code}\n// ${wish}`, summary: `did ${wish}` };
+  },
+};
+
+async function options(extra: ServerOptions = {}): Promise<ServerOptions> {
+  return {
+    port: 0, gamePort: 0, host: '127.0.0.1',
+    engineDir: path.join(tmp, 'engine'), webDir: path.join(tmp, 'web'),
+    privyAppId: APP_ID, privyKey: privyKeys.publicKey.export({ type: 'spki', format: 'pem' }) as string,
+    loadGenie: async () => fakeGenie,
+    writesPerMinute: 10_000, guestsPerMinute: 10_000,
+    // Every test client is 127.0.0.1; the per-address caps have tests of their own.
+    socketsPerIp: 1000, socketsPerIpPerRoom: 1000,
+    ...extra,
+  };
+}
+
+before(async () => {
+  await mkdir(path.join(root, 'data', 'scratch'), { recursive: true });
+  tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'server-test-'));
+  process.env.DATA_DIR = path.join(tmp, 'data');
+  process.env.TEMPLATES_DIR = path.join(tmp, 'templates');
+  const files: Record<string, string> = {
+    'templates/blank/game.js': "export default { title: 'blank', setup() {}, update() {} };",
+    'templates/blank/meta.json': JSON.stringify({ title: 'Blank arena', blurb: 'Flat' }),
+    'engine/frame.html': '<script type="importmap">{}</script><body data-app-origin="__APP_ORIGIN__" data-game-url="__GAME_URL__">',
+    'engine/runtime.js': 'export const x = 1;',
+    'engine/API.md': 'docs',
+    'web/index.html': '<!doctype html>app',
+    'web/assets/a.js': 'asset',
+    'secret.js': 'outside',
+  };
+  for (const [name, body] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(tmp, name)), { recursive: true });
+    await writeFile(path.join(tmp, name), body);
+  }
+  s = await startServers(await options());
+});
+
+after(async () => {
+  await s?.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const appUrl = () => `http://127.0.0.1:${s.port}`;
+const gameUrl = () => `http://127.0.0.1:${s.gamePort}`;
+
+type Opts = { method?: string; token?: string; body?: unknown; origin?: string; base?: string };
+async function api(p: string, o: Opts = {}) {
+  const res = await fetch((o.base ?? appUrl()) + p, {
+    method: o.method ?? (o.body === undefined ? 'GET' : 'POST'),
+    headers: {
+      ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}),
+      ...(o.origin ? { Origin: o.origin } : {}),
+    },
+    body: o.body === undefined ? undefined : typeof o.body === 'string' ? o.body : JSON.stringify(o.body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, headers: res.headers, text, json };
+}
+const guest = async (name: string) => (await api('/api/guest', { body: { name } })).json as { token: string; user: { id: string; name: string } };
+const newGame = async (token: string, title = 'Mine') => (await api('/api/games', { token, body: { title, template: 'blank' } })).json;
+const keyFor = async (id: string, token: string) => (await api(`/api/games/${id}/key`, { token })).json.key as string;
+const events = (text: string) => text.split('\n\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
+const until = async (cond: () => unknown) => {
+  for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(cond(), 'timed out');
+};
+
+/** fetch() normalises "..", so send the path as written. */
+function raw(port: number, p: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path: p }, (res) => { res.resume(); resolve(res.statusCode!); }).on('error', reject).end();
+  });
+}
+
+describe('auth', () => {
+  test('config and guest tokens', async () => {
+    const config = (await api('/api/config')).json;
+    assert.deepEqual(config, { gameOrigin: s.gameOrigin, privyAppId: APP_ID, genie: 'api' });
+    const g = await guest('  Ali\u0000ce \u202e ' + 'x'.repeat(50));
+    assert.match(g.user.id, /^g_[a-z0-9]{10}$/);
+    assert.ok(g.user.name.length <= 24 && !/[\u0000\u202e]/.test(g.user.name));
+    assert.equal((await api('/api/games?mine=1', { token: g.token })).status, 200);
+  });
+
+  test('missing, forged and tampered tokens are refused', async () => {
+    const g = await guest('a');
+    const [body, mac] = g.token.split('.') as [string, string];
+    const other = Buffer.from(JSON.stringify({ id: 'g_aaaaaaaaaa', name: 'x', exp: 4e9 })).toString('base64url');
+    assert.equal((await api('/api/games?mine=1')).status, 401);
+    for (const token of ['junk', `${other}.${mac}`, `${body}.AAAA`, `${g.token}.x`]) {
+      assert.equal((await api('/api/games?mine=1', { token })).status, 401, token);
+    }
+  });
+
+  test('Privy access tokens', async () => {
+    const make = (claims: object, key = privyKeys.privateKey) => {
+      const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      const data = `${part({ alg: 'ES256', typ: 'JWT' })}.${part({ iss: 'privy.io', aud: APP_ID, sub: 'did:privy:abc', exp: Date.now() / 1000 + 60, ...claims })}`;
+      return `${data}.${sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+    };
+    const ok = await api('/api/games', { token: make({}), body: { title: 'p', template: 'blank' } });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.json.ownerId, 'did:privy:abc');
+    const wrongKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+    const bad = [make({ exp: 1 }), make({ aud: 'other' }), make({ iss: 'evil' }), make({}, wrongKey), make({ sub: 'g_aaaaaaaaaa' })];
+    for (const token of bad) assert.equal((await api('/api/games?mine=1', { token })).status, 401);
+  });
+});
+
+describe('requests', () => {
+  test('cross-origin writes are refused', async () => {
+    for (const origin of ['http://evil.example', 'null', s.gameOrigin]) {
+      assert.equal((await api('/api/guest', { body: {}, origin })).status, 403, origin);
+    }
+    assert.equal((await api('/api/guest', { body: {}, origin: s.appOrigin })).status, 200);
+  });
+
+  test('a local dev APP_ORIGIN still accepts the proxied origin; a public one does not', async () => {
+    for (const [appOrigin, proxied] of [['http://localhost:5173', 200], ['https://genie.example', 403]] as const) {
+      const srv = await startServers(await options({ appOrigin }));
+      try {
+        const base = `http://127.0.0.1:${srv.port}`;
+        assert.equal((await api('/api/guest', { base, body: {}, origin: appOrigin })).status, 200);
+        assert.equal((await api('/api/guest', { base, body: {}, origin: `http://localhost:${srv.port}` })).status, proxied);
+      } finally {
+        await srv.close();
+      }
+    }
+  });
+
+  test('bodies are capped and must be JSON objects', async () => {
+    assert.equal((await api('/api/guest', { body: { name: 'x'.repeat(70_000) } })).status, 413);
+    assert.equal((await api('/api/guest', { body: '{nope' })).status, 400);
+    assert.equal((await api('/api/guest', { body: '[1]' })).status, 400);
+  });
+
+  test('rate limits for guests', async () => {
+    const limited = await startServers(await options({ guestsPerMinute: 2 }));
+    try {
+      const base = `http://127.0.0.1:${limited.port}`;
+      const codes = [];
+      for (let i = 0; i < 3; i++) codes.push((await api('/api/guest', { base, body: {} })).status);
+      assert.deepEqual(codes, [200, 200, 429]);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  test('web app with SPA fallback, without escaping the folder', async () => {
+    assert.match((await api('/g/abcdefghij')).text, /app/);
+    assert.equal((await api('/assets/a.js')).text, 'asset');
+    assert.equal((await api('/assets/missing.js')).status, 404);
+    assert.equal((await api('/api/nothing')).status, 404);
+    assert.equal((await api('/')).headers.get('x-frame-options'), 'DENY');
+    for (const p of ['/..%2fsecret.js', '/%2e%2e%2fsecret.js', '/..%5csecret.js']) {
+      assert.doesNotMatch((await api(p)).text, /outside/);
+    }
+  });
+});
+
+describe('games and ownership', () => {
+  test('templates, create, list', async () => {
+    assert.deepEqual((await api('/api/templates')).json, [{ name: 'blank', title: 'Blank arena', blurb: 'Flat' }]);
+    const g = await guest('owner');
+    const game = await newGame(g.token, 'My <b>game</b>');
+    assert.match(game.id, /^[a-z0-9]{10}$/);
+    assert.deepEqual([game.draft, game.live, game.ownerId], [1, null, g.user.id]);
+    assert.deepEqual((await api('/api/games?mine=1', { token: g.token })).json.map((x: any) => x.id), [game.id]);
+    assert.ok(!(await api('/api/games')).json.some((x: any) => x.id === game.id));
+    for (const template of ['../blank', 'nope', 5]) {
+      assert.equal((await api('/api/games', { token: g.token, body: { title: 't', template } })).status, 400);
+    }
+    assert.equal((await api('/api/games', { body: { title: 't' } })).status, 401);
+  });
+
+  test('a stranger cannot see an unpublished game or change a published one', async () => {
+    const owner = await guest('o');
+    const other = await guest('x');
+    const { id } = await newGame(owner.token);
+    const token = other.token;
+    assert.equal((await api(`/api/games/${id}`, { token })).status, 404);
+    assert.equal((await api(`/api/games/${id}`)).status, 404);
+    assert.equal((await api(`/api/games/${id}/remix`, { token, body: {} })).status, 404);
+    assert.equal((await api(`/api/games/${id}/publish`, { token, body: {} })).status, 404);
+
+    assert.equal((await api(`/api/games/${id}/publish`, { token: owner.token, body: {} })).json.live, 1);
+    assert.equal((await api(`/api/games/${id}`)).status, 200);
+    assert.equal((await api(`/api/games/${id}/versions`, { token })).status, 403);
+    assert.equal((await api(`/api/games/${id}/publish`, { token, body: {} })).status, 403);
+    assert.equal((await api(`/api/games/${id}/undo`, { token, body: { version: 1 } })).status, 403);
+    assert.equal((await api(`/api/games/${id}/wish`, { token, body: { text: 'hi' } })).status, 403);
+    assert.equal((await api(`/api/games/${id}/versions`)).status, 401);
+  });
+
+  test('remix copies the live code for strangers and the draft for the owner', async () => {
+    const owner = await guest('o');
+    const other = await guest('x');
+    const { id } = await newGame(owner.token);
+    await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
+    await store.saveVersion(id, 'unpublished draft', 'edit');
+    const theirs = (await api(`/api/games/${id}/remix`, { token: other.token, body: {} })).json;
+    assert.deepEqual([theirs.ownerId, theirs.remixOf, theirs.live], [other.user.id, id, null]);
+    assert.doesNotMatch(await store.readCode(theirs.id, 'draft'), /unpublished/);
+    const mine = (await api(`/api/games/${id}/remix`, { token: owner.token, body: {} })).json;
+    assert.equal(await store.readCode(mine.id, 'draft'), 'unpublished draft');
+  });
+
+  test('versions, undo and publish', async () => {
+    const owner = await guest('o');
+    const { id } = await newGame(owner.token);
+    const token = owner.token;
+    const n = await Promise.all([1, 2, 3].map((i) => store.saveVersion(id, `v${i}`, `note ${i}`)));
+    assert.deepEqual(n.sort(), [2, 3, 4]);
+    assert.equal((await api(`/api/games/${id}/versions`, { token })).json.length, 4);
+    assert.equal((await api(`/api/games/${id}/undo`, { token, body: { version: 2 } })).json.draft, 2);
+    assert.equal((await api(`/api/games/${id}/publish`, { token, body: {} })).json.live, 2);
+    for (const version of [0, 99, -1, '2', 1.5, null]) {
+      assert.ok([400, 404].includes((await api(`/api/games/${id}/undo`, { token, body: { version } })).status), String(version));
+    }
+  });
+
+  test('ids and versions are validated before touching files', async () => {
+    for (const id of ['..', '../../secret', 'ABCDEFGHIJ', 'abc', 'abcdefghij']) {
+      assert.equal(await store.getGame(id), null);
+      await assert.rejects(store.readCode(id, 'draft'), /No such game/);
+      await assert.rejects(store.saveVersion(id, 'x', 'n'), /No such game/);
+    }
+    assert.equal((await api('/api/games/%2e%2e%2fsecret')).status, 404);
+    const root = path.join(tmp, 'web');
+    for (const p of ['../x', '%2e%2e/x', 'a/../../x', 'a\\..\\x', 'C:/x', 'a//b', '.env', 'a./b', '%00', '%zz']) {
+      assert.equal(safeJoin(root, p), null, p);
+    }
+    assert.equal(safeJoin(root, 'assets/a.js'), path.join(root, 'assets', 'a.js'));
+  });
+});
+
+describe('game origin', () => {
+  test('frame with a nonce-free CSP, game code, engine and three', async () => {
+    const owner = await guest('o');
+    const { id } = await newGame(owner.token);
+    const k = await keyFor(id, owner.token);
+    const base = gameUrl();
+    const frame = await api(`/frame?g=${id}&v=draft&k=${k}`, { base });
+    assert.equal(frame.status, 200);
+    const csp = frame.headers.get('content-security-policy')!;
+    assert.doesNotMatch(csp, /nonce|unsafe-eval|strict-dynamic/);
+    assert.match(csp, new RegExp(`script-src ${s.gameOrigin} 'sha256-[A-Za-z0-9+/]+=*';`));
+    assert.ok(frame.text.includes(`data-app-origin="${s.appOrigin}"`));
+    assert.ok(frame.text.includes(`data-game-url="${s.gameOrigin}/game/${id}/draft/game.js?k=${k}"`));
+    for (const d of ["default-src 'none'", "connect-src 'none'", `frame-ancestors ${s.appOrigin}`]) assert.ok(csp.includes(d), d);
+    for (const p of [`/game/${id}/draft/game.js?k=${k}`, `/game/${id}/1/game.js?k=${k}`, '/engine/runtime.js', '/vendor/three/build/three.module.js']) {
+      const res = await api(p, { base });
+      assert.equal(res.status, 200, p);
+      assert.equal(res.headers.get('access-control-allow-origin'), '*', p);
+    }
+    assert.equal((await api(`/game/${id}/live/game.js`, { base })).status, 404);
+  });
+
+  test('unpublished code needs the owner key; the published version does not', async () => {
+    const owner = await guest('o');
+    const stranger = await guest('s');
+    const { id } = await newGame(owner.token);
+    const other = await newGame(owner.token);
+    const base = gameUrl();
+    assert.equal((await api(`/api/games/${id}/key`, { token: stranger.token })).status, 404);
+    const foreign = await keyFor(other.id, owner.token);
+    const good = await keyFor(id, owner.token);
+    for (const k of ['', 'x', foreign, `9999999999.${good.split('.')[1]}`]) {
+      for (const p of [`/frame?g=${id}&v=draft`, `/game/${id}/draft/game.js?`, `/game/${id}/1/game.js?`]) {
+        assert.equal((await api(`${p}&k=${k}`.replace('?&', '?'), { base })).status, 404, `${p} ${k}`);
+      }
+    }
+    await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
+    await store.saveVersion(id, 'secret next version', 'edit');
+    assert.equal((await api(`/api/games/${id}/key`, { token: stranger.token })).status, 403);
+    assert.equal((await api(`/game/${id}/live/game.js`, { base })).status, 200);
+    assert.equal((await api(`/game/${id}/1/game.js`, { base })).status, 200);
+    for (const v of ['draft', '2']) assert.equal((await api(`/game/${id}/${v}/game.js`, { base })).status, 404);
+    await assert.rejects(connect(`g=${id}&v=draft`), /403/);
+    await assert.rejects(connect(`g=${id}&v=2`), /403/);
+  });
+
+  test('bad ids, versions and paths are 404', async () => {
+    const owner = await guest('o');
+    const { id } = await newGame(owner.token);
+    for (const p of [
+      '/frame', `/frame?g=${id}&v=live`, `/frame?g=${id}&v=9`, `/frame?g=${id}&v=01`, `/frame?g=../x&v=draft`,
+      `/game/${id}/9/game.js`, `/game/${id}/x/game.js`, '/game/abcdefghij/draft/game.js',
+      '/engine/API.md', '/engine/..%2fsecret.js', '/engine/..%5csecret.js', '/engine/../secret.js',
+      '/vendor/three/package.json', '/vendor/three/src/Three.js', '/vendor/three/build/..%2fpackage.json',
+      '/vendor/three/build/../package.json', '/api/config', '/', '/index.html',
+    ]) assert.equal(await raw(s.gamePort, p), 404, p);
+    assert.equal((await api('/api/guest', { base: gameUrl(), body: {} })).status, 405);
+  });
+});
+
+describe('wishes', () => {
+  test('a granted wish streams events, saves a version and keeps history', async () => {
+    const owner = await guest('o');
+    const { id } = await newGame(owner.token);
+    const token = owner.token;
+    const res = await api(`/api/games/${id}/wish`, { token, body: { text: 'add a dragon' } });
+    assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+    // The module's own 'done' is not passed through.
+    assert.deepEqual(events(res.text), [{ type: 'status', text: 'thinking' }, { type: 'done', version: 2, summary: 'did add a dragon' }]);
+    assert.match(await store.readCode(id, 'draft'), /add a dragon/);
+
+    await api(`/api/games/${id}/wish`, { token, body: { text: 'add rain' } });
+    await api(`/api/games/${id}/undo`, { token, body: { version: 2 } });
+    await api(`/api/games/${id}/wish`, { token, body: { text: 'add snow' } });
+    assert.deepEqual(seen.at(-1)!.history, [{ wish: 'add a dragon', summary: 'did add a dragon' }]);
+
+    const failed = await api(`/api/games/${id}/wish`, { token, body: { text: 'fail please' } });
+    assert.deepEqual(events(failed.text).at(-1), { type: 'error', message: 'could not make it work' });
+    assert.equal((await store.getGame(id))!.draft, 4);
+    for (const text of ['', '   ', 'x'.repeat(2001), 5]) {
+      assert.equal((await api(`/api/games/${id}/wish`, { token, body: { text } })).status, 400);
+    }
+  });
+
+  test('one run per game; a dropped connection aborts and unlocks', async () => {
+    const owner = await guest('o');
+    const { id } = await newGame(owner.token);
+    const token = owner.token;
+    release = null;
+    const first = api(`/api/games/${id}/wish`, { token, body: { text: 'slow one' } });
+    await until(() => release);
+    assert.equal((await api(`/api/games/${id}/wish`, { token, body: { text: 'another' } })).status, 409);
+    assert.equal((await api(`/api/games/${id}/undo`, { token, body: { version: 1 } })).status, 409);
+    release!();
+    assert.equal(events((await first).text).at(-1).type, 'done');
+
+    release = null;
+    const controller = new AbortController();
+    const dropped = await fetch(`${appUrl()}/api/games/${id}/wish`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text: 'slow two' }), signal: controller.signal,
+    });
+    assert.equal(dropped.status, 200);
+    await until(() => release);
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 100));
+    const next = await api(`/api/games/${id}/wish`, { token, body: { text: 'after' } });
+    assert.equal(events(next.text).at(-1).type, 'done');
+    assert.equal((await store.getGame(id))!.draft, 3, 'the dropped wish saved nothing');
+  });
+
+  test('daily limits, per user and overall, survive a restart', async () => {
+    const day = async (extra: ServerOptions) => {
+      await rm(path.join(tmp, 'data', 'usage.json'), { force: true });
+      return startServers(await options(extra));
+    };
+    const a = await guest('a');
+    const b = await guest('b');
+    const ga = await newGame(a.token);
+    const gb = await newGame(b.token);
+    const wishOn = async (srv: typeof s, who: typeof a, game: any) =>
+      (await api(`/api/games/${game.id}/wish`, { base: `http://127.0.0.1:${srv.port}`, token: who.token, body: { text: 'w' } })).status;
+
+    let srv = await day({ dailyLimit: 1 });
+    assert.deepEqual([await wishOn(srv, a, ga), await wishOn(srv, a, ga), await wishOn(srv, b, gb)], [200, 429, 200]);
+    await srv.close();
+    srv = await startServers(await options({ dailyLimit: 1 }));
+    assert.equal(await wishOn(srv, a, ga), 429);
+    await srv.close();
+
+    srv = await day({ globalDailyLimit: 1 });
+    assert.deepEqual([await wishOn(srv, a, ga), await wishOn(srv, b, gb)], [200, 429]);
+    await srv.close();
+    await rm(path.join(tmp, 'data', 'usage.json'), { force: true });
+  });
+
+  test('without a genie module the server still runs', async () => {
+    const off = await startServers(await options({ loadGenie: async () => null }));
+    try {
+      const base = `http://127.0.0.1:${off.port}`;
+      const owner = await guest('o');
+      const { id } = await newGame(owner.token);
+      assert.equal((await api('/api/config', { base })).json.genie, 'off');
+      assert.equal((await api(`/api/games/${id}/wish`, { base, token: owner.token, body: { text: 'hi' } })).status, 503);
+    } finally {
+      await off.close();
+    }
+  });
+
+  test('wish board: pitch, one vote each, owner grants', async () => {
+    const owner = await guest('o');
+    const fan = await guest('f');
+    const { id } = await newGame(owner.token);
+    assert.equal((await api(`/api/games/${id}/wishes`, { token: fan.token, body: { text: 'x' } })).status, 404);
+    await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
+    assert.equal((await api(`/api/games/${id}/wishes`, { body: { text: 'x' } })).status, 401);
+    const wish = (await api(`/api/games/${id}/wishes`, { token: fan.token, body: { text: 'lava floor' } })).json;
+    assert.deepEqual([wish.votes, wish.name, wish.voters], [0, 'f', undefined]);
+    const vote = () => api(`/api/wishes/${wish.id}/vote`, { token: fan.token, body: {} });
+    assert.equal((await vote()).json.votes, 1);
+    assert.equal((await vote()).json.votes, 1);
+    assert.equal((await api(`/api/wishes/${wish.id}/vote`, { token: owner.token, body: {} })).json.votes, 2);
+    assert.equal((await api(`/api/wishes/${wish.id}/grant`, { token: fan.token, body: {} })).status, 403);
+    for (const bad of ['abcdefghij', '..%2fx', 'x']) {
+      assert.equal((await api(`/api/wishes/${bad}/vote`, { token: fan.token, body: {} })).status, 404);
+    }
+    const granted = await api(`/api/wishes/${wish.id}/grant`, { token: owner.token, body: {} });
+    assert.equal(events(granted.text).at(-1).version, 2);
+    const list = (await api(`/api/games/${id}/wishes`, { token: fan.token })).json;
+    assert.deepEqual([list[0].grantedVersion, list[0].voted], [2, true]);
+    assert.ok((await readdir(path.join(tmp, 'data', 'wishes'))).includes(`${id}.json`));
+  });
+});
+
+type Client = { ws: WebSocket; inbox: any[]; closed: Promise<number>; send(m: unknown): void; next(t: string): Promise<any> };
+async function connect(query: string, headers: Record<string, string> = {}): Promise<Client> {
+  const ws = new WebSocket(`ws://127.0.0.1:${s.port}/ws?${query}`, { headers });
+  const inbox: any[] = [];
+  ws.on('message', (d) => inbox.push(JSON.parse(d.toString())));
+  const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)));
+  await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
+  return {
+    ws, inbox, closed,
+    send: (m) => ws.send(JSON.stringify(m)),
+    async next(t) {
+      await until(() => inbox.some((m) => m.t === t));
+      return inbox.splice(inbox.findIndex((m) => m.t === t), 1)[0];
+    },
+  };
+}
+async function hello(query: string, name: string) {
+  const c = await connect(query);
+  c.send({ t: 'hello', name });
+  return Object.assign(c, { welcome: await c.next('welcome') });
+}
+
+describe('rooms', () => {
+  let id: string;
+  let token: string;
+  let k: string;
+  before(async () => {
+    token = (await guest('o')).token;
+    id = (await newGame(token)).id;
+    k = await keyFor(id, token);
+  });
+
+  test('upgrades are validated', async () => {
+    for (const q of ['g=abcdefghij&v=draft', 'g=../x&v=draft', `g=${id}&v=live`, `g=${id}&v=7`, `g=${id}`]) {
+      await assert.rejects(connect(q), /Unexpected server response: (400|404)/, q);
+    }
+    for (const Origin of ['http://evil.example', 'null', s.gameOrigin]) {
+      await assert.rejects(connect(`g=${id}&v=draft&k=${k}`, { Origin }), /403/);
+    }
+    (await connect(`g=${id}&v=draft&k=${k}`, { Origin: s.appOrigin })).ws.close();
+  });
+
+  test('join, state, events, host-only shared and host migration', async () => {
+    const q = `g=${id}&v=draft&k=${k}`;
+    const a = await hello(q, 'a');
+    assert.equal(a.welcome.hostId, a.welcome.id);
+    const b = await hello(q, 'b');
+    assert.deepEqual([b.welcome.hostId, b.welcome.players.map((p: any) => p.name)], [a.welcome.id, ['a']]);
+    assert.equal((await a.next('join')).player.id, b.welcome.id);
+    const c = await hello(q, 'c');
+
+    b.send({ t: 'state', s: { x: 1 } });
+    assert.deepEqual(await a.next('state'), { t: 'state', id: b.welcome.id, s: { x: 1 } });
+
+    b.send({ t: 'shared', s: { hp: 0 } }); // not the host: dropped
+    b.send({ t: 'event', name: 'ping', data: 1 });
+    await c.next('event');
+    assert.ok(!c.inbox.some((m) => m.t === 'shared'));
+    a.send({ t: 'shared', s: { hp: 50 } });
+    assert.deepEqual((await c.next('shared')).s, { hp: 50 });
+
+    await a.next('event');
+    c.send({ t: 'event', name: 'dm', data: 'hi', to: a.welcome.id, from: 'forged' });
+    assert.equal((await a.next('event')).from, c.welcome.id);
+    b.inbox.length = 0;
+
+    const late = await hello(q, 'd');
+    assert.deepEqual(late.welcome.shared, { hp: 50 });
+    assert.ok(!b.inbox.some((m) => m.name === 'dm'));
+
+    a.ws.close();
+    assert.equal((await b.next('leave')).id, a.welcome.id);
+    assert.equal((await b.next('host')).hostId, b.welcome.id);
+    for (const x of [b, c, late]) x.ws.close();
+  });
+
+  test('versions get separate rooms; live and its number share one', async () => {
+    await api(`/api/games/${id}/publish`, { token, body: {} });
+    const d = await hello(`g=${id}&v=draft&k=${k}`, 'd');
+    const live = await hello(`g=${id}&v=live`, 'l');
+    const one = await hello(`g=${id}&v=1`, 'n');
+    assert.equal(live.welcome.players.length, 0);
+    assert.equal(one.welcome.hostId, live.welcome.id);
+    for (const c of [d, live, one]) c.ws.close();
+  });
+
+  test('messages before hello and junk are ignored', async () => {
+    const q = `g=${id}&v=draft&k=${k}`;
+    const a = await hello(q, 'a');
+    const b = await connect(q);
+    b.send({ t: 'event', name: 'early' });
+    b.ws.send('not json');
+    b.ws.send(Buffer.from([1, 2, 3]));
+    b.send(null);
+    b.send({ t: 'hello', name: 'b' });
+    await b.next('welcome');
+    await a.next('join');
+    assert.deepEqual(a.inbox.filter((m) => m.t === 'event'), []);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  test('size cap, rate limit and room cap', async () => {
+    const q = `g=${id}&v=draft&k=${k}`;
+    const a = await hello(q, 'a');
+    const b = await hello(q, 'b');
+    a.send({ t: 'event', name: 'big', data: 'x'.repeat(9000) });
+    assert.equal(await a.closed, 1009);
+    await b.next('host');
+
+    const c = await hello(q, 'c');
+    for (let i = 0; i < 100; i++) c.send({ t: 'event', name: 'n', data: i });
+    await new Promise((r) => setTimeout(r, 200));
+    const got = b.inbox.filter((m) => m.t === 'event').length;
+    assert.ok(got >= 35 && got <= 55, `relayed ${got}`);
+
+    const rest = [];
+    for (let i = 0; i < 22; i++) rest.push(await hello(q, `p${i}`)); // b + c + 22 = 24
+    const extra = await connect(q);
+    assert.equal(await extra.closed, 4000);
+    for (const x of [b, c, ...rest]) x.ws.close();
+  });
+
+  test('a socket that never says hello is closed', async () => {
+    const quick = await startServers(await options({ helloTimeoutMs: 50 }));
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${quick.port}/ws?g=${id}&v=draft&k=${k}`);
+      assert.equal(await new Promise((r) => ws.on('close', (code) => r(code))), 4001);
+    } finally {
+      await quick.close();
+    }
+  });
+});
+
+describe('abuse limits', () => {
+  const on = (srv: typeof s) => `http://127.0.0.1:${srv.port}`;
+
+  test('the game quota holds against parallel creates and remixes', async () => {
+    const srv = await startServers(await options({ maxGamesPerUser: 3 }));
+    try {
+      const { token, user } = await guest('greedy');
+      const codes = await Promise.all(Array.from({ length: 20 }, () =>
+        api('/api/games', { base: on(srv), token, body: { title: 't', template: 'blank' } }).then((r) => r.status)));
+      assert.equal(codes.filter((c) => c === 201).length, 3);
+      assert.equal((await store.listGames({ ownerId: user.id })).length, 3);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('wishes are limited per address, whoever signs them', async () => {
+    await rm(path.join(tmp, 'data', 'usage.json'), { force: true });
+    const srv = await startServers(await options({ ipDailyLimit: 2 }));
+    try {
+      const codes = [];
+      for (let i = 0; i < 3; i++) {
+        const { token } = await guest(`g${i}`);
+        const { id } = await newGame(token);
+        codes.push((await api(`/api/games/${id}/wish`, { base: on(srv), token, body: { text: 'w' } })).status);
+      }
+      assert.deepEqual(codes, [200, 200, 429]);
+    } finally {
+      await srv.close();
+      await rm(path.join(tmp, 'data', 'usage.json'), { force: true });
+    }
+  });
+
+  test('one wish at a time per address; a trusted proxy tells addresses apart', async () => {
+    for (const trustProxy of [false, true]) {
+      const srv = await startServers(await options({ trustProxy }));
+      try {
+        const wish = async (who: string, text: string) => {
+          const { token } = await guest(who);
+          const { id } = await newGame(token);
+          return fetch(`${on(srv)}/api/games/${id}/wish`, {
+            method: 'POST', body: JSON.stringify({ text }),
+            headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': `6.6.6.6, ${who === 'a' ? '10.0.0.1' : '10.0.0.2'}` },
+          });
+        };
+        release = null;
+        const first = await wish('a', 'slow');
+        await until(() => release);
+        const second = await wish('b', 'quick');
+        assert.equal(second.status, trustProxy ? 200 : 429);
+        await second.text();
+        release!();
+        await first.text();
+        assert.equal((await wish('b', 'after')).status, 200);
+      } finally {
+        await srv.close();
+      }
+    }
+  });
+
+  test('guests can be refused wishes', async () => {
+    const srv = await startServers(await options({ requireLoginToWish: true }));
+    try {
+      const { token } = await guest('g');
+      const { id } = await newGame(token);
+      assert.equal((await api(`/api/games/${id}/wish`, { base: on(srv), token, body: { text: 'w' } })).status, 403);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('reads are rate limited too', async () => {
+    const srv = await startServers(await options({ readsPerMinute: 2 }));
+    try {
+      const codes = [];
+      for (let i = 0; i < 3; i++) codes.push((await api('/api/games', { base: on(srv) })).status);
+      assert.deepEqual(codes, [200, 200, 429]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test('sockets are capped per address and per room, and silent ones are dropped', async () => {
+    const { token } = await guest('o');
+    const a = (await newGame(token)).id;
+    const b = (await newGame(token)).id;
+    const q = async (id: string) => `g=${id}&v=draft&k=${await keyFor(id, token)}`;
+    const [qa, qb] = [await q(a), await q(b)];
+    const main = s;
+    const srv = await startServers(await options({ socketsPerIp: 3, socketsPerIpPerRoom: 2 }));
+    s = srv; // connect() dials s
+    try {
+      const one = await connect(qa);
+      const two = await connect(qa);
+      await assert.rejects(connect(qa), /429/);
+      const three = await connect(qb);
+      await assert.rejects(connect(qb), /429/);
+      one.ws.close();
+      await one.closed;
+      await new Promise((r) => setTimeout(r, 50));
+      const again = await connect(qa);
+      for (const c of [two, three, again]) c.ws.close();
+    } finally {
+      s = main;
+      await srv.close();
+    }
+    const quick = await startServers(await options({ idleTimeoutMs: 300 }));
+    s = quick;
+    try {
+      const idle = await hello(qa, 'idle');
+      const busy = await hello(qa, 'busy');
+      const beat = setInterval(() => busy.send({ t: 'state', s: 1 }), 50);
+      assert.equal(await idle.closed, 4002);
+      assert.equal(busy.ws.readyState, WebSocket.OPEN);
+      clearInterval(beat);
+      busy.ws.close();
+    } finally {
+      s = main;
+      await quick.close();
+    }
+  });
+
+  test('the frame is sandboxed by header and never a whole tab; the app pins where it can go', async () => {
+    const { token } = await guest('o');
+    const { id } = await newGame(token);
+    await api(`/api/games/${id}/publish`, { token, body: {} });
+    const p = `/frame?g=${id}&v=live`;
+    const csp = (await api(p, { base: gameUrl() })).headers.get('content-security-policy')!;
+    for (const d of ['sandbox allow-scripts allow-pointer-lock', "require-trusted-types-for 'script'", "trusted-types 'none'", "frame-src 'none'"]) {
+      assert.ok(csp.includes(d), d);
+    }
+    const as = (dest: string) => new Promise<number>((resolve, reject) => {
+      request({ host: '127.0.0.1', port: s.gamePort, path: p, headers: { 'sec-fetch-dest': dest } },
+        (res) => { res.resume(); resolve(res.statusCode!); }).on('error', reject).end();
+    });
+    assert.deepEqual([await as('iframe'), await as('document'), await as('empty')], [200, 403, 403]);
+    assert.ok((await api('/')).headers.get('content-security-policy')!.includes(`frame-src ${s.gameOrigin}`));
+  });
+});

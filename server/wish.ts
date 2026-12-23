@@ -1,0 +1,119 @@
+// One genie run, streamed to the owner as server-sent events.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { User } from './auth.ts';
+import { HttpError } from './errors.ts';
+import { takeGenieRun } from './limits.ts';
+import { cleanText, readCode, saveVersion, wishHistory } from './store.ts';
+import type { Game } from './store.ts';
+
+export type GenieEvent =
+  | { type: 'status'; text: string } | { type: 'say'; text: string }
+  | { type: 'test'; ok: boolean; errors: string[] }
+  | { type: 'done'; version?: number; summary: string } | { type: 'error'; message: string };
+
+export type GenieModule = {
+  genieMode(): 'api' | 'claude-cli' | 'off';
+  grantWish(o: {
+    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[];
+    onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
+  }): Promise<{ code: string; summary: string }>;
+};
+export type GenieLoader = () => Promise<GenieModule | null>;
+
+/** Imported on first use, so the server runs (and is tested) without it. */
+export const loadGenieModule: GenieLoader = async () => {
+  const specifier = '../genie/index.ts';
+  try {
+    return (await import(specifier)) as GenieModule;
+  } catch (err) {
+    console.error('Genie unavailable:', (err as Error).message);
+    return null;
+  }
+};
+
+export type WishOptions = {
+  perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
+};
+
+export function createWisher(load: GenieLoader, o: WishOptions) {
+  const running = new Map<string, AbortController>(); // by game id
+  const byIp = new Map<string, number>(); // runs in progress per address
+
+  async function genie(): Promise<GenieModule | null> {
+    const m = await load();
+    return m && m.genieMode() !== 'off' ? m : null;
+  }
+
+  return {
+    async mode() { return (await genie())?.genieMode() ?? 'off'; },
+    isRunning: (gameId: string) => running.has(gameId),
+    abortAll(): void { for (const c of running.values()) c.abort(); },
+
+    async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
+      onSaved?: (version: number) => Promise<unknown>): Promise<void> {
+      const module = await genie();
+      if (!module) throw new HttpError(503, 'The genie is not available on this server');
+      if (running.has(game.id)) throw new HttpError(409, 'The genie is already working on this game');
+      if (running.size >= o.concurrency) throw new HttpError(503, 'The genie is busy. Try again in a minute.');
+      if ((byIp.get(ip) ?? 0) >= o.ipConcurrency) throw new HttpError(429, 'One wish at a time: wait for your other wish to finish');
+      const abort = new AbortController();
+      running.set(game.id, abort); // claimed before the first await below
+      byIp.set(ip, (byIp.get(ip) ?? 0) + 1);
+      let timer: NodeJS.Timeout | undefined;
+      let beat: NodeJS.Timeout | undefined;
+      try {
+        await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.flushHeaders();
+        const emit = (e: GenieEvent) => {
+          if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(e)}\n\n`);
+        };
+        res.on('close', () => abort.abort(new Error('The connection closed')));
+        if (res.destroyed) abort.abort(new Error('The connection closed'));
+        timer = setTimeout(() => abort.abort(new Error('The genie took too long')), o.timeoutMs);
+        beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': waiting\n\n'); }, 15_000);
+        // A genie that ignores the signal must not keep the game locked.
+        const aborted = new Promise<never>((_, reject) => {
+          const fail = () => reject(abort.signal.reason);
+          if (abort.signal.aborted) fail();
+          else abort.signal.addEventListener('abort', fail, { once: true });
+        });
+        aborted.catch(() => {});
+        try {
+          abort.signal.throwIfAborted();
+          const work = module.grantWish({
+            gameId: game.id,
+            code: await readCode(game.id, 'draft'),
+            wish: text,
+            history: await wishHistory(game.id),
+            signal: abort.signal,
+            // 'done' and 'error' are the server's to send.
+            onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error') emit(e); },
+          });
+          const result = await Promise.race([work, aborted]);
+          abort.signal.throwIfAborted();
+          const summary = cleanText(result.summary, 2000);
+          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary });
+          await onSaved?.(version);
+          emit({ type: 'done', version, summary });
+        } catch (err) {
+          emit({ type: 'error', message: cleanText((err as Error)?.message, 500) || 'The wish failed' });
+        }
+        res.end();
+      } finally {
+        clearTimeout(timer);
+        clearInterval(beat);
+        running.delete(game.id);
+        const left = byIp.get(ip)! - 1;
+        if (left) byIp.set(ip, left);
+        else byIp.delete(ip);
+      }
+    },
+  };
+}
+export type Wisher = ReturnType<typeof createWisher>;

@@ -1,0 +1,144 @@
+/**
+ * Local-developer provider: drives an installed, logged-in `claude` CLI with every tool disabled.
+ * Never enable it on a public server: it spends the developer's own account.
+ */
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DEFAULT_MODEL, effort } from './api.ts';
+import { extractCode, tidySummary } from './code.ts';
+import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
+import { GenieError } from './types.ts';
+import type { Tester, WishInput, WishResult } from './types.ts';
+
+const TRIES = 3;
+const CALL_TIMEOUT_MS = 10 * 60_000;
+const MAX_OUTPUT = 5_000_000;
+
+/** One model call: system prompt and user input in, reply text out. */
+export type Ask = (system: string, input: string, signal?: AbortSignal) => Promise<string>;
+
+export function cliArgs(systemFile: string): string[] {
+  return [
+    '-p',
+    '--tools', '',
+    '--strict-mcp-config',
+    '--setting-sources', '',
+    '--disable-slash-commands',
+    '--safe-mode',
+    '--no-session-persistence',
+    '--system-prompt-file', systemFile,
+    '--output-format', 'json',
+    '--model', process.env.GENIE_MODEL || DEFAULT_MODEL,
+    '--effort', effort(),
+  ];
+}
+
+function cliEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  // Do not let the child think it is part of an enclosing Claude Code session.
+  for (const key of Object.keys(env)) {
+    if (key === 'CLAUDECODE' || (key.startsWith('CLAUDE_CODE_') && key !== 'CLAUDE_CODE_OAUTH_TOKEN')) delete env[key];
+  }
+  // `claude -p` reads any file named by an @path in its input, with every tool off. Wishes and game code are
+  // written by strangers, so that expansion must be off.
+  env.CLAUDE_CODE_DISABLE_ATTACHMENTS = '1';
+  return env;
+}
+
+/** Second layer: with a zero-width space after it, no "@" starts a path mention. Undone on the reply. */
+const AT = '@\u200b';
+
+export const askCli: Ask = async (system, input, signal) => {
+  // An empty directory: no project instructions or files to pick up.
+  const dir = await mkdtemp(path.join(tmpdir(), 'genie-cli-'));
+  try {
+    const systemFile = path.join(dir, 'system.txt');
+    await writeFile(systemFile, system);
+    signal?.throwIfAborted();
+    const out = await new Promise<string>((resolve, reject) => {
+      const child = spawn(process.env.GENIE_CLI_PATH || 'claude', cliArgs(systemFile), {
+        cwd: dir, env: cliEnv(), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let failure: Error | null = null;
+      const stop = (why: Error) => { failure = why; child.kill(); };
+      const timer = setTimeout(() => stop(new GenieError('The Genie took too long. Please try again.')), CALL_TIMEOUT_MS);
+      const onAbort = () => stop(signal!.reason as Error);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      child.stdout.setEncoding('utf8').on('data', (d: string) => {
+        stdout += d;
+        if (stdout.length > MAX_OUTPUT) stop(new GenieError('The Genie said far too much.'));
+      });
+      child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr = (stderr + d).slice(-2000); });
+      child.stdin.on('error', () => {}); // the exit handler reports why
+      child.on('error', (err) => { failure = new GenieError(`Could not start the claude CLI (${err.message}).`); });
+      child.on('close', (status) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        if (failure) reject(failure);
+        else if (!stdout.trim()) reject(new GenieError(`The claude CLI failed (exit ${status}). ${stderr.trim().slice(-300)}`));
+        else resolve(stdout);
+      });
+      child.stdin.end(input.replaceAll('@', AT));
+    });
+    return parseCliOutput(out).replaceAll(AT, '@');
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+};
+
+export function parseCliOutput(out: string): string {
+  let data: { result?: unknown; is_error?: boolean; subtype?: string; stop_reason?: string | null };
+  try {
+    data = JSON.parse(out);
+  } catch {
+    throw new GenieError('The claude CLI returned something that is not JSON.');
+  }
+  if (data.stop_reason === 'refusal') throw new GenieError('The Genie will not grant that wish. Try wishing for something else.');
+  if (data.stop_reason === 'max_tokens') throw new GenieError('That wish was too big to finish. Try asking for it in smaller pieces.');
+  if (data.is_error || typeof data.result !== 'string') {
+    const detail = typeof data.result === 'string' ? data.result.slice(0, 300) : data.subtype ?? 'unknown error';
+    throw new GenieError(`The claude CLI reported an error: ${detail}`);
+  }
+  return data.result;
+}
+
+export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester }): Promise<WishResult> {
+  const ask = deps.ask ?? askCli;
+  const system = await systemPrompt('claude-cli');
+  const base = wishPrompt(o);
+  let input = base;
+
+  for (let attempt = 1; attempt <= TRIES; attempt++) {
+    o.signal?.throwIfAborted();
+    o.onEvent({ type: 'status', text: attempt === 1 ? 'The Genie is writing...' : 'The Genie is fixing its spell...' });
+    const reply = await ask(system, input, o.signal);
+    o.signal?.throwIfAborted();
+    const { code, text } = extractCode(reply);
+
+    if (code === null) {
+      // No file and no attempt at one: the Genie is explaining why not.
+      if (!reply.includes('```')) throw new GenieError(tidySummary(text));
+      input = `${base}\n\nYour last reply did not contain a complete game.js in one closed \`\`\`js block with an export default. Send the whole file.`;
+      continue;
+    }
+    if (code.trim() === o.code.trim()) throw new GenieError('The Genie did not change the game. Try wording the wish differently.');
+
+    let errors: string[];
+    if (code.length > MAX_CODE_CHARS) {
+      errors = [`game.js is ${code.length} characters; the limit is ${MAX_CODE_CHARS}.`];
+    } else {
+      o.onEvent({ type: 'status', text: 'Trying the game out...' });
+      const result = await deps.test(code, { signal: o.signal });
+      o.signal?.throwIfAborted();
+      o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
+      if (result.ok) return { code, summary: tidySummary(text) };
+      errors = result.errors;
+    }
+    input = `${base}\n\n<your_previous_attempt>\n${code.slice(0, MAX_CODE_CHARS)}\n</your_previous_attempt>\n\nIt failed testing with:\n${errors.join('\n')}\n\nSend the whole corrected game.js.`;
+  }
+  throw new GenieError('The Genie could not get that wish working. Try asking for something smaller.');
+}

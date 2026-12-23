@@ -1,0 +1,86 @@
+import { getToken, signOut, type Config } from './auth.ts';
+import { sseParser, type GenieEvent } from './protocol.ts';
+
+export type Game = {
+  id: string;
+  title: string;
+  ownerId: string;
+  remixOf?: string;
+  createdAt: number;
+  draft: number;
+  live: number | null;
+};
+export type Template = { name: string; title: string; blurb: string };
+export type Version = { n: number; note: string; at: number };
+export type Wish = {
+  id: string;
+  userId: string;
+  name: string;
+  text: string;
+  votes: number;
+  voted: boolean;
+  grantedVersion?: number;
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function send(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<Response> {
+  const headers: Record<string, string> = {};
+  const token = await getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.ok) return res;
+  const problem = await res.json().catch(() => null);
+  const message = typeof problem?.error === 'string' ? problem.error : `Request failed (${res.status})`;
+  if (res.status === 401 && token) {
+    await signOut();
+    throw new ApiError(401, 'Your session expired. Sign in again.');
+  }
+  throw new ApiError(res.status, message);
+}
+
+const get = async <T>(path: string): Promise<T> => (await send(path)).json();
+const post = async <T>(path: string, body: object = {}): Promise<T> => (await send(path, body)).json();
+const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
+
+export const api = {
+  config: () => get<Config>('/api/config'),
+  templates: () => get<Template[]>('/api/templates'),
+  games: (mine = false) => get<Game[]>(`/api/games${mine ? '?mine=1' : ''}`),
+  game: (id: string) => get<Game>(g(id)),
+  create: (title: string, template: string) => post<Game>('/api/games', { title, template }),
+  remix: (id: string) => post<Game>(`${g(id)}/remix`),
+  draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
+  versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
+  undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
+  publish: (id: string) => post<Game>(`${g(id)}/publish`),
+  wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),
+  pitch: (id: string, text: string) => post<Wish>(`${g(id)}/wishes`, { text }),
+  vote: (wid: string) => post<Wish>(`/api/wishes/${encodeURIComponent(wid)}/vote`),
+
+  /** Grants a wish (typed, or from the board) and streams what the genie is doing. */
+  async stream(
+    target: { gameId: string; text: string } | { wishId: string },
+    onEvent: (e: GenieEvent) => void,
+  ): Promise<void> {
+    const res =
+      'wishId' in target
+        ? await send(`/api/wishes/${encodeURIComponent(target.wishId)}/grant`, {})
+        : await send(`${g(target.gameId)}/wish`, { text: target.text });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    const feed = sseParser(onEvent);
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      feed(value);
+    }
+    feed('\n\n');
+  },
+};

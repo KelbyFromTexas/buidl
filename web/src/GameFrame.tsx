@@ -1,0 +1,169 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { User } from './auth.ts';
+import { parseFrameMessage } from './protocol.ts';
+
+export type FrameError = { message: string; stack: string };
+type Props = {
+  gameOrigin: string;
+  gameId: string;
+  version: 'draft' | 'live';
+  /** The owner's key for an unpublished version. */
+  draftKey?: string;
+  player: User;
+  paused?: boolean;
+  onError?: (e: FrameError) => void;
+  onPlayers?: (count: number) => void;
+  /** What the genie in the world is saying and doing. */
+  genie?: { text: string; mood: 'idle' | 'work' | 'happy' | 'sad' };
+  /** The player pressed Enter in the game. */
+  onSummon?: () => void;
+};
+
+const SENDS_PER_SECOND = 40;
+
+/**
+ * Hosts one game in a sandboxed iframe and relays its net messages to the room's socket.
+ * Everything coming out of the frame is untrusted; remount (change `key`) to reload the game.
+ */
+export function GameFrame(props: Props) {
+  const { gameOrigin, gameId, version, draftKey } = props;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const loads = useRef(0);
+  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left'>('loading');
+  const [online, setOnline] = useState(true);
+  const [full, setFull] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const latest = useRef(props);
+  latest.current = props;
+  const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
+  const src = `${gameOrigin}/frame?${query}`;
+
+  // The frame has an opaque origin, so '*' is the only target that reaches it. Nothing secret is sent.
+  const post = (message: object) => frame.current?.contentWindow?.postMessage({ genie: 1, ...message }, '*');
+
+  useLayoutEffect(() => {
+    let socket: WebSocket | null = null;
+    let closed = false;
+    let retry = 0;
+    let retries = 0;
+    let queue: string[] = [];
+    let windowStart = 0;
+    let sent = 0;
+    const ids = new Set<string>();
+    loads.current = 0;
+    setPhase('loading');
+    setOnline(true);
+    setFull(false);
+
+    const init = () => {
+      const { player } = latest.current;
+      post({ type: 'init', player: { id: player.id, name: player.name } });
+    };
+
+    const connect = () => {
+      const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${scheme}://${location.host}/ws?${query}`);
+      socket.onopen = () => {
+        setOnline(true);
+        // A repeated init makes a running game greet the room again; stale messages are dropped.
+        if (retries) init();
+        else for (const wire of queue) socket!.send(wire);
+        retries = 0;
+        queue = [];
+      };
+      socket.onmessage = (e) => {
+        if (typeof e.data !== 'string') return;
+        let msg: any;
+        try {
+          msg = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (msg?.t === 'welcome') {
+          ids.clear();
+          ids.add(msg.id);
+          for (const p of msg.players ?? []) ids.add(p.id);
+        } else if (msg?.t === 'join') ids.add(msg.player?.id);
+        else if (msg?.t === 'leave') ids.delete(msg.id);
+        if (msg?.t === 'welcome' || msg?.t === 'join' || msg?.t === 'leave') latest.current.onPlayers?.(ids.size);
+        post({ type: 'net', msg });
+      };
+      socket.onclose = (e) => {
+        if (closed) return;
+        setOnline(false);
+        if (e.code === 4000) return setFull(true);
+        retries++;
+        retry = window.setTimeout(connect, Math.min(1000 * 2 ** retries, 15000));
+      };
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const message = parseFrameMessage(event.data);
+      if (!message) return;
+      if (message.type === 'ready') {
+        setPhase('running');
+        init();
+        if (latest.current.paused) post({ type: 'pause', paused: true });
+        if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
+      } else if (message.type === 'summon') {
+        latest.current.onSummon?.();
+      } else if (message.type === 'error') {
+        latest.current.onError?.({ message: message.message, stack: message.stack });
+      } else {
+        const now = performance.now();
+        if (now - windowStart > 1000) [windowStart, sent] = [now, 0];
+        if (++sent > SENDS_PER_SECOND) return;
+        if (socket?.readyState === WebSocket.OPEN) socket.send(message.wire);
+        else if (queue.length < 20) queue.push(message.wire);
+        if (!socket) connect();
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    const slow = window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'stuck' : p)), 12000);
+    return () => {
+      closed = true;
+      window.removeEventListener('message', onMessage);
+      clearTimeout(slow);
+      clearTimeout(retry);
+      socket?.close();
+    };
+  }, [src, attempt]);
+
+  useEffect(() => {
+    post({ type: 'pause', paused: !!props.paused });
+  }, [props.paused]);
+
+  useEffect(() => {
+    if (props.genie) post({ type: 'genie', ...props.genie });
+  }, [props.genie?.text, props.genie?.mood]);
+
+  return (
+    <div className="frame">
+      {phase !== 'left' && (
+        <iframe
+          key={attempt}
+          ref={frame}
+          src={src}
+          title="Game"
+          sandbox="allow-scripts allow-pointer-lock"
+          allow="autoplay"
+          referrerPolicy="no-referrer"
+          // A second load means the game navigated its own frame somewhere else: stop talking to it.
+          onLoad={() => {
+            if (++loads.current > 1) setPhase('left');
+          }}
+        />
+      )}
+      {phase === 'loading' && <div className="frame-note">Summoning the world…</div>}
+      {(phase === 'stuck' || phase === 'left') && (
+        <div className="frame-note solid">
+          <p>{phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : 'The game has not started.'}</p>
+          <button onClick={() => setAttempt((a) => a + 1)}>Try again</button>
+        </div>
+      )}
+      {!online && phase === 'running' && <div className="frame-badge">{full ? 'This room is full' : 'Reconnecting…'}</div>}
+    </div>
+  );
+}

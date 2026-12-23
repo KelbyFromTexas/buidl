@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, type Game, type Version } from '../api.ts';
+import { auth, playerFor, type Config } from '../auth.ts';
+import { GameFrame, type FrameError } from '../GameFrame.tsx';
+import { errorWish } from '../protocol.ts';
+import { idle, runs, runWish } from '../runs.ts';
+import { Link, navigate } from '../router.tsx';
+import { Lamp, Notice, ShareLink } from '../ui.tsx';
+import { WishBoard } from '../WishBoard.tsx';
+
+const IDEAS = [
+  'Turn the ground into floating islands with bouncy pads',
+  'Add a giant boss with a glowing weak point',
+  'Make it a night race with neon gates',
+  'Collect fireflies before the sun comes up',
+];
+const MAX_WISH = 2000;
+type Drawer = 'history' | 'board' | null;
+
+export function Studio({ config, id }: { config: Config; id: string }) {
+  const { user, restoring } = auth.use();
+  const run = runs.use()[id] ?? idle;
+  const [game, setGame] = useState<Game | null>(null);
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [draftKey, setDraftKey] = useState('');
+  const [error, setError] = useState('');
+  const [drawer, setDrawer] = useState<Drawer>(null);
+  const [focused, setFocused] = useState(false);
+  const [text, setText] = useState('');
+  const [reload, setReload] = useState(0);
+  const [frameErrors, setFrameErrors] = useState<FrameError[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [players, setPlayers] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const owner = !!game && user?.id === game.ownerId;
+
+  const restart = () => {
+    setFrameErrors([]);
+    setReload((r) => r + 1);
+  };
+  const refresh = useCallback(async () => {
+    try {
+      const g = await api.game(id);
+      setError('');
+      setGame(g);
+      document.title = `${g.title} · Genie studio`;
+      if (g.ownerId === auth.get().user?.id) {
+        const { key } = await api.draftKey(id);
+        setDraftKey((old) => old || key); // changing it would reload the game
+        setVersions(await api.versions(id));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!restoring) void refresh();
+  }, [refresh, restoring, user?.id]);
+
+  // Reload the game when a run changes the draft (only for runs that finish while this page is open).
+  const seen = useRef(run.finished);
+  const draft = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (run.finished === seen.current) return;
+    seen.current = run.finished;
+    void refresh();
+  }, [run.finished, refresh]);
+  useEffect(() => {
+    if (!game) return;
+    if (draft.current !== undefined && draft.current !== game.draft) restart();
+    draft.current = game.draft;
+  }, [game]);
+
+  // Errors come from untrusted code: keep a few distinct ones and ignore the rest.
+  const onError = useCallback((e: FrameError) => {
+    setFrameErrors((list) =>
+      list.length >= 3 || list.some((x) => x.message === e.message) ? list : [...list, e],
+    );
+  }, []);
+
+  const wish = (value: string, wishId?: string) => {
+    setDrawer(null);
+    void runWish(id, value, wishId);
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim() || run.running) return;
+    wish(text.trim());
+    setText('');
+  };
+  // Never sent directly: the text comes from game code, so the owner reads it in the composer first.
+  const fix = () => {
+    setText(errorWish(frameErrors));
+    input.current?.focus();
+  };
+
+  const change = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+
+  if (!game)
+    return (
+      <main className="center">
+        {error ? <Notice bad>{error}</Notice> : <p className="muted">Opening the studio…</p>}
+      </main>
+    );
+  if (!owner)
+    return (
+      <main className="center">
+        <Notice>
+          Only the owner can edit <b>{game.title}</b>. You can play it or remix your own copy.
+        </Notice>
+        <button className="primary" onClick={() => navigate(`/p/${id}`)}>
+          Go to the game
+        </button>
+      </main>
+    );
+
+  const off = config.genie === 'off';
+  // The genie speaks the latest line of the run; the same line sits above the wish bar.
+  const last = [...run.items].reverse().find((i) => i.kind !== 'wish');
+  const genie = run.running
+    ? { mood: 'work' as const, text: last?.kind === 'test' && !last.ok ? 'Hmm, that one broke. Trying again…' : last?.kind === 'say' ? last.text : run.status }
+    : last
+      ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
+      : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+  const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
+  return (
+    <main className="studio">
+      <div className="bar">
+        <strong>{game.title}</strong>
+        {players > 0 && <span className="muted">{players} here</span>}
+        <span className="spacer" />
+        <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
+        <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
+        <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
+        <button onClick={restart}>Restart</button>
+        <button className="primary" disabled={busy || run.running || game.live === game.draft} onClick={() => change(() => api.publish(id))}>
+          {game.live === game.draft ? 'Published' : 'Publish'}
+        </button>
+      </div>
+      {error && <Notice bad>{error}</Notice>}
+      {game.live !== null && (
+        <div className="published">
+          <Link href={`/p/${id}`}>Play the published version</Link>
+          <ShareLink path={`/p/${id}`} />
+        </div>
+      )}
+      <div className="stage">
+        {draftKey && <GameFrame
+          key={reload}
+          gameOrigin={config.gameOrigin}
+          gameId={id}
+          version="draft"
+          draftKey={draftKey}
+          player={playerFor(user)}
+          paused={paused}
+          onError={onError}
+          onPlayers={setPlayers}
+          genie={genie}
+          onSummon={() => input.current?.focus()}
+        />}
+          {frameErrors.length > 0 && (
+            <div className="errors" role="alert">
+              <p>{frameErrors[0].message}</p>
+              <button className="primary" disabled={run.running || off} onClick={fix}>
+                Fix this
+              </button>
+              <button className="quiet" onClick={() => setFrameErrors([])}>
+                Dismiss
+              </button>
+            </div>
+          )}
+        {drawer && (
+          <aside className="drawer">
+            {drawer === 'history' ? (
+            <ul className="history">
+              {[...versions].reverse().map((v) => (
+                <li key={v.n} className={v.n === game.draft ? 'current' : ''}>
+                  <div>
+                    <p>{v.note}</p>
+                    <small>
+                      v{v.n} · {new Date(v.at).toLocaleString()}
+                      {v.n === game.draft ? ' · editing' : ''}
+                      {v.n === game.live ? ' · published' : ''}
+                    </small>
+                  </div>
+                  {v.n !== game.draft && (
+                    <button disabled={busy || run.running} onClick={() => change(() => api.undo(id, v.n))}>
+                      Restore
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            ) : (
+              <WishBoard gameId={id} busy={run.running || off} refresh={run.finished} onGrant={(w) => wish(w.text, w.id)} />
+            )}
+          </aside>
+        )}
+      </div>
+      <form className="wishline" onSubmit={submit}>
+        {/* The bubble carries the greeting; this line repeats only what matters if the game cannot show it. */}
+        {(genie.mood !== 'idle' || off) && (
+          <p className={`said${genie.mood === 'sad' ? ' bad' : ''}`} aria-live="polite">{genie.text}</p>
+        )}
+        {focused && !text && !run.running && (
+          <div className="ideas">
+            {IDEAS.map((idea) => (
+              // mousedown, so the click lands before the input loses focus
+              <button type="button" key={idea} onMouseDown={(e) => { e.preventDefault(); setText(idea); }}>
+                {idea}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="line">
+          <Lamp size={30} />
+          <textarea
+            ref={input}
+            value={text}
+            maxLength={MAX_WISH}
+            rows={text.includes('<error_output>') ? 8 : 1}
+            aria-label="Your wish"
+            placeholder="I wish…"
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') input.current?.blur();
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) submit(e);
+            }}
+          />
+          <button className="primary" disabled={off || run.running || !text.trim()}>
+            {run.running ? 'Working' : 'Wish'}
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}

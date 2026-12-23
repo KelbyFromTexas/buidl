@@ -1,0 +1,243 @@
+// The JSON API and the built web app, on the app origin.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import type { Auth, User } from './auth.ts';
+import * as board from './board.ts';
+import { HttpError } from './errors.ts';
+import { withLock } from './files.ts';
+import { clientIp, rateLimiter } from './limits.ts';
+import { contentType, safeJoin, sendFile } from './static.ts';
+import * as store from './store.ts';
+import type { Game } from './store.ts';
+import type { Wisher } from './wish.ts';
+
+const MAX_BODY = 64 * 1024;
+const MAX_TEXT = 2000;
+
+export type ApiOptions = {
+  auth: Auth; wisher: Wisher; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
+  trustProxy: boolean; requireLoginToWish: boolean;
+};
+
+const APP_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...APP_HEADERS });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const tooLarge = new HttpError(413, 'Request body is too large');
+  if (Number(req.headers['content-length']) > MAX_BODY) throw tooLarge;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw tooLarge;
+    chunks.push(chunk as Buffer);
+  }
+  if (!size) return {};
+  let body: unknown;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'Body must be JSON');
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'Body must be a JSON object');
+  return body as Record<string, unknown>;
+}
+
+function wishText(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) throw new HttpError(400, 'Say what you wish for');
+  if (text.length > MAX_TEXT) throw new HttpError(400, `A wish is at most ${MAX_TEXT} characters`);
+  return text;
+}
+
+export function createApi(o: ApiOptions) {
+  const writes = rateLimiter(o.writesPerMinute, 60_000);
+  const guests = rateLimiter(o.guestsPerMinute, 60_000);
+  const reads = rateLimiter(o.readsPerMinute, 60_000);
+
+  function viewer(req: IncomingMessage): User | null {
+    const header = req.headers.authorization;
+    if (header === undefined) return null;
+    const user = header.startsWith('Bearer ') ? o.auth.verifyToken(header.slice(7)) : null;
+    if (!user) throw new HttpError(401, 'Sign in again');
+    return user;
+  }
+  function signedIn(req: IncomingMessage): User {
+    const user = viewer(req);
+    if (!user) throw new HttpError(401, 'Sign in first');
+    return user;
+  }
+  /** A game the viewer may know about: published, or their own. */
+  async function visible(id: string, user: User | null): Promise<Game> {
+    const game = await store.getGame(id);
+    if (!game || (game.live === null && game.ownerId !== user?.id)) throw new HttpError(404, 'No such game');
+    return game;
+  }
+  async function owned(req: IncomingMessage, id: string): Promise<{ user: User; game: Game }> {
+    const user = signedIn(req);
+    const game = await visible(id, user);
+    if (game.ownerId !== user.id) throw new HttpError(403, 'Only the owner can do that');
+    return { user, game };
+  }
+  /** Counts and creates under one lock, so parallel requests cannot all pass the quota. */
+  function createWithinQuota(user: User, game: { title: string; template?: string; remixOf?: string }): Promise<Game> {
+    return withLock(`owner:${user.id}`, async () => {
+      if ((await store.listGames({ ownerId: user.id })).length >= o.maxGamesPerUser) {
+        throw new HttpError(429, 'You have reached the game limit');
+      }
+      return store.createGame({ ownerId: user.id, ...game });
+    });
+  }
+  function mayWish(user: User): void {
+    if (o.requireLoginToWish && user.id.startsWith('g_')) {
+      throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
+    }
+  }
+
+  async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const method = req.method === 'HEAD' ? 'GET' : req.method ?? 'GET';
+    const parts = url.pathname.split('/').slice(2); // after "api"
+    const [head = '', arg, sub] = parts;
+
+    const ip = clientIp(req, o.trustProxy);
+    if (method === 'GET') {
+      if (!reads(ip)) throw new HttpError(429, 'Slow down');
+    } else {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !o.allowedOrigins.has(origin)) throw new HttpError(403, 'Cross-origin request refused');
+      if (!writes(ip)) throw new HttpError(429, 'Slow down');
+    }
+    const is = (m: string, pattern: string) => {
+      const want = pattern.split('/');
+      return method === m && want.length === parts.length && want.every((w, i) => w === ':' || w === parts[i]);
+    };
+
+    if (is('GET', 'config')) {
+      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await o.wisher.mode() });
+    }
+    if (is('POST', 'guest')) {
+      if (!guests(ip)) throw new HttpError(429, 'Slow down');
+      return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    if (is('GET', 'templates')) return sendJson(res, 200, await store.listTemplates());
+
+    if (head === 'games') {
+      if (is('GET', 'games')) {
+        if (url.searchParams.get('mine') === '1') {
+          return sendJson(res, 200, await store.listGames({ ownerId: signedIn(req).id }));
+        }
+        return sendJson(res, 200, (await store.listGames({ published: true })).slice(0, 100));
+      }
+      if (is('POST', 'games')) {
+        const user = signedIn(req);
+        const body = await readBody(req);
+        if (body.template !== undefined && typeof body.template !== 'string') throw new HttpError(400, 'Unknown template');
+        return sendJson(res, 201, await createWithinQuota(user, {
+          title: store.cleanText(body.title, 80), template: body.template as string | undefined,
+        }));
+      }
+      const gid = arg ?? '';
+      if (is('GET', 'games/:')) return sendJson(res, 200, await visible(gid, viewer(req)));
+      if (is('POST', 'games/:/remix')) {
+        const user = signedIn(req);
+        const source = await visible(gid, user);
+        return sendJson(res, 201, await createWithinQuota(user, {
+          title: `${source.title.slice(0, 72)} remix`, remixOf: source.id,
+        }));
+      }
+      if (is('GET', 'games/:/key')) {
+        const { game } = await owned(req, gid);
+        return sendJson(res, 200, { key: o.auth.draftKey(game.id) });
+      }
+      if (is('GET', 'games/:/versions')) {
+        const { game } = await owned(req, gid);
+        return sendJson(res, 200, await store.listVersions(game.id));
+      }
+      if (is('POST', 'games/:/undo')) {
+        const { game } = await owned(req, gid);
+        const { version } = await readBody(req);
+        if (!Number.isSafeInteger(version) || (version as number) < 1) throw new HttpError(400, 'version must be a positive integer');
+        if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        await store.setDraft(game.id, version as number);
+        return sendJson(res, 200, await store.getGame(game.id));
+      }
+      if (is('POST', 'games/:/publish')) {
+        const { game } = await owned(req, gid);
+        await store.publish(game.id);
+        return sendJson(res, 200, await store.getGame(game.id));
+      }
+      if (is('POST', 'games/:/wish')) {
+        const { user, game } = await owned(req, gid);
+        mayWish(user);
+        const text = wishText((await readBody(req)).text);
+        return o.wisher.run(req, res, ip, user, game, text);
+      }
+      if (is('GET', 'games/:/wishes')) {
+        const user = viewer(req);
+        const game = await visible(gid, user);
+        return sendJson(res, 200, (await board.listWishes(game.id)).map((w) => board.publicWish(w, user)));
+      }
+      if (is('POST', 'games/:/wishes')) {
+        const user = signedIn(req);
+        const game = await visible(gid, user);
+        const wish = await board.addWish(game.id, user, wishText((await readBody(req)).text));
+        return sendJson(res, 201, board.publicWish(wish, user));
+      }
+    }
+
+    if (head === 'wishes' && (sub === 'vote' || sub === 'grant') && parts.length === 3 && method === 'POST') {
+      const user = signedIn(req);
+      const wish = await board.findWish(arg ?? '');
+      if (!wish) throw new HttpError(404, 'No such wish');
+      if (sub === 'vote') {
+        await visible(wish.gameId, user);
+        return sendJson(res, 200, board.publicWish(await board.vote(wish, user), user));
+      }
+      const { game } = await owned(req, wish.gameId);
+      mayWish(user);
+      return o.wisher.run(req, res, ip, user, game, wish.text, (version) => board.markGranted(wish, version));
+    }
+
+    throw new HttpError(404, 'Not found');
+  }
+
+  async function serveWeb(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+    // frame-src also applies to navigations inside the game frame: it cannot leave for another site, data: or blob:.
+    const privy = o.auth.privyAppId
+      ? ' https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com'
+      : '';
+    const headers = { ...APP_HEADERS, 'Content-Security-Policy': `frame-ancestors 'none'; frame-src ${o.gameOrigin}${privy}` };
+    const file = safeJoin(o.webDir, pathname.slice(1));
+    if (file && contentType(file) !== 'application/octet-stream') {
+      const cache = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+      if (await sendFile(res, file, { ...headers, 'Cache-Control': cache })) return;
+    }
+    if (pathname.startsWith('/assets/')) throw new HttpError(404, 'Not found');
+    if (await sendFile(res, path.join(o.webDir, 'index.html'), { ...headers, 'Cache-Control': 'no-cache' })) return;
+    throw new HttpError(404, 'The web app is not built yet. Run: npm run build');
+  }
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const url = new URL(req.url ?? '/', 'http://app.invalid');
+      if (url.pathname === '/api' || url.pathname.startsWith('/api/')) await route(req, res, url);
+      else await serveWeb(req, res, url.pathname);
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status === 500) console.error(err);
+      if (res.headersSent) return void res.end();
+      if (status === 413) res.setHeader('Connection', 'close'); // do not read the rest
+      sendJson(res, status, { error: err instanceof HttpError ? err.message : 'Something went wrong' });
+    }
+  };
+}

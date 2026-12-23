@@ -1,0 +1,181 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { applyEdit, tidySummary } from './code.ts';
+import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
+import { GenieError } from './types.ts';
+import type { Tester, WishInput, WishResult } from './types.ts';
+
+export const DEFAULT_MODEL = 'claude-opus-5-6';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const effort = () => EFFORTS.find((e) => e === process.env.GENIE_EFFORT) ?? 'high';
+
+const MAX_TURNS = 24;
+const MAX_TESTS = 8;
+const MAX_CUT_OFFS = 2;
+
+export const TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'write_game',
+    description: 'Replace the whole of game.js. Use for large changes. The code must be the complete file.',
+    eager_input_streaming: true,
+    input_schema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+  },
+  {
+    name: 'edit_game',
+    description: 'Replace an exact piece of game.js. old_string must match the file exactly and, unless replace_all is true, only once. Use for targeted changes.',
+    eager_input_streaming: true,
+    input_schema: {
+      type: 'object',
+      properties: { old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } },
+      required: ['old_string', 'new_string'],
+    },
+  },
+  {
+    name: 'test_game',
+    description: 'Run the current game.js in a headless browser for a few seconds with scripted input. Returns errors and a screenshot.',
+    input_schema: { type: 'object', properties: {} },
+  },
+];
+
+export type ApiDeps = { client: Pick<Anthropic, 'messages'>; test: Tester; model?: string };
+
+export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResult> {
+  const model = deps.model ?? (process.env.GENIE_MODEL || DEFAULT_MODEL);
+  const system = await systemPrompt('api');
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: wishPrompt(o) }];
+
+  let code = o.code;
+  let passing: string | null = null; // the latest changed version that passed testing
+  let tests = 0;
+  let cutOffs = 0;
+  let streamFailures = 0;
+
+  async function runTest() {
+    if (++tests > MAX_TESTS) throw new Exhausted();
+    o.onEvent({ type: 'status', text: 'Trying the game out...' });
+    const tested = code;
+    const result = await deps.test(tested, { signal: o.signal });
+    o.signal?.throwIfAborted();
+    o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
+    if (result.ok && tested !== o.code) passing = tested;
+    return result;
+  }
+
+  async function runTool(block: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> {
+    const reply = (content: Anthropic.ToolResultBlockParam['content'], is_error = false) =>
+      ({ type: 'tool_result' as const, tool_use_id: block.id, content, is_error });
+    // Inputs are streamed eagerly, so the server has not validated them.
+    const input = (block.input ?? {}) as Record<string, unknown>;
+    const replace = (next: string) => {
+      if (next.length > MAX_CODE_CHARS) return reply(`game.js would be ${next.length} characters; the limit is ${MAX_CODE_CHARS}.`, true);
+      code = next;
+      return reply('game.js updated. Run test_game before finishing.');
+    };
+    if (block.name === 'write_game') {
+      if (typeof input.code !== 'string' || !input.code.trim()) return reply('write_game needs a non-empty string "code".', true);
+      o.onEvent({ type: 'status', text: 'Writing the game...' });
+      return replace(input.code);
+    }
+    if (block.name === 'edit_game') {
+      const { old_string, new_string, replace_all } = input;
+      if (typeof old_string !== 'string' || typeof new_string !== 'string') return reply('edit_game needs strings "old_string" and "new_string".', true);
+      o.onEvent({ type: 'status', text: 'Changing the game...' });
+      try {
+        return replace(applyEdit(code, old_string, new_string, replace_all === true));
+      } catch (err) {
+        return reply((err as Error).message, true);
+      }
+    }
+    if (block.name === 'test_game') {
+      const result = await runTest();
+      const content: Anthropic.ToolResultBlockParam['content'] = [{
+        type: 'text',
+        text: result.ok ? 'PASSED with no errors.' : `FAILED:\n${result.errors.join('\n')}`,
+      }];
+      if (result.screenshot) {
+        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: result.screenshot.toString('base64') } });
+      }
+      return reply(content, !result.ok);
+    }
+    return reply(`Unknown tool ${block.name}.`, true);
+  }
+
+  try {
+    for (let turn = 0; turn < MAX_TURNS; turn++) {
+      o.signal?.throwIfAborted();
+      o.onEvent({ type: 'status', text: turn === 0 ? 'The Genie is thinking...' : 'The Genie is working...' });
+
+      // Text that turns out to precede a tool call is narration; text that ends the run is the summary.
+      let pending: string[] = [];
+      const flush = () => {
+        for (const text of pending) o.onEvent({ type: 'say', text });
+        pending = [];
+      };
+      let message: Anthropic.Message;
+      try {
+        const stream = deps.client.messages.stream({
+          model,
+          max_tokens: 64_000,
+          thinking: { type: 'adaptive' },
+          output_config: { effort: effort() },
+          cache_control: { type: 'ephemeral' },
+          system,
+          tools: TOOLS,
+          messages,
+        }, { signal: o.signal });
+        stream.on('contentBlock', (b) => { if (b.type === 'text' && b.text.trim()) pending.push(b.text.trim()); });
+        stream.on('streamEvent', (e) => {
+          if (e.type === 'content_block_start' && e.content_block.type === 'tool_use') flush();
+        });
+        message = await stream.finalMessage();
+        streamFailures = 0;
+      } catch (err) {
+        o.signal?.throwIfAborted();
+        // Unparseable eager tool input or a dropped connection: ask again. API errors are final (the SDK retries them itself).
+        if (err instanceof Anthropic.APIError || ++streamFailures > 2) throw err;
+        continue;
+      }
+
+      const stop = message.stop_reason;
+      if (stop === 'refusal') throw new GenieError('The Genie will not grant that wish. Try wishing for something else.');
+      if (stop === 'max_tokens') {
+        // A cut-off tool call must not run, so the whole turn is dropped.
+        if (++cutOffs > MAX_CUT_OFFS) throw new GenieError('That wish was too big to finish. Try asking for it in smaller pieces.');
+        messages.push({ role: 'user', content: 'Your reply was cut off by the length limit and discarded. Work in smaller steps: use several edit_game calls.' });
+        continue;
+      }
+      if (stop === 'model_context_window_exceeded') throw new GenieError('This game has grown too large for the Genie to work on in one go.');
+      if (stop !== 'end_turn' && stop !== 'tool_use' && stop !== 'pause_turn' && stop !== 'stop_sequence') {
+        throw new GenieError(`The Genie stopped unexpectedly (${stop ?? 'no stop reason'}). Please try again.`);
+      }
+
+      messages.push({ role: 'assistant', content: message.content });
+      if (stop === 'pause_turn') continue;
+
+      if (stop === 'tool_use') {
+        const results: Anthropic.ToolResultBlockParam[] = [];
+        for (const block of message.content) {
+          if (block.type === 'tool_use') results.push(await runTool(block));
+        }
+        messages.push({ role: 'user', content: results });
+        continue;
+      }
+
+      const text = pending.join(' ');
+      if (code === o.code) throw new GenieError(text ? tidySummary(text) : 'The Genie did not change the game. Try wording the wish differently.');
+      if (passing === code) return { code, summary: tidySummary(text) };
+
+      // The model finished without testing its final file.
+      const result = await runTest();
+      if (result.ok) return { code, summary: tidySummary(text) };
+      messages.push({ role: 'user', content: `The final game.js fails testing. Fix it, then test_game.\n${result.errors.join('\n')}` });
+    }
+    throw new Exhausted();
+  } catch (err) {
+    if (!(err instanceof Exhausted)) throw err;
+    // Out of turns: hand over the last version that worked, if any.
+    if (passing !== null) return { code: passing, summary: 'The Genie ran out of time polishing, so this is the last version that worked.' };
+    throw new GenieError('The Genie could not get that wish working. Try asking for something smaller.');
+  }
+}
+
+class Exhausted extends Error {}
