@@ -110,13 +110,18 @@ export async function makeEffect(mode: 'api' | 'claude-cli', prompt: string, sig
 
 /** A picture of a model for the library, taken by the real engine: it also proves that games can open it. */
 export async function photograph(id: string): Promise<Buffer | undefined> {
-  const code = `export default { title: 'Photo', setup(world) {
+  const code = `let model; export default { title: 'Photo', setup(world) {
     world.sky(0x3b2f63, 0x8f7fc4); world.ground(0); world.controller.mode = 'none'; world.controller.genie = false; world.me.pos.set(0, 0, 60);
     const { THREE } = world;
-    world.model(${JSON.stringify(id)}, { height: 2, solid: false, rot: 0.6, at: [0, 0] });
+    model = world.model(${JSON.stringify(id)}, { height: 2, solid: false, rot: 0.6, at: [0, 0] });
     world.scene.add(new THREE.HemisphereLight(0xffffff, 0x8877aa, 2.5));
   }, update(world) {
-    world.camera.position.set(0, 1.3, 2.1); world.camera.lookAt(0, 0.95, 0);
+    const { THREE } = world;
+    // far enough back for its whole bounding ball, whatever its shape
+    const ball = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+    if (!(ball.radius > 0)) return;
+    const away = 0.92 * ball.radius / Math.sin(world.camera.fov * Math.PI / 360);
+    world.camera.position.copy(ball.center).add(new THREE.Vector3(0, 0.25, 1).setLength(away)); world.camera.lookAt(ball.center);
   } };`;
   const r = await testGame(code, { quick: true });
   return r.ok ? r.screenshot : undefined;
