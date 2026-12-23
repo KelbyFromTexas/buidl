@@ -1,0 +1,51 @@
+{
+  "name": "plugin-genie",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Lets an elizaOS agent make games on Genie: start one, change it by wishing, test it and publish it.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": ["elizaos", "elizaos-plugin", "games", "threejs"],
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "bun build src/index.ts --target=node --format=esm --external @elizaos/core --outdir dist && tsc -p tsconfig.build.json",
+    "test": "node --test test/*.test.ts"
+  },
+  "peerDependencies": {
+    "@elizaos/core": "^2.0.5"
+  },
+  "devDependencies": {
+    "@elizaos/core": "2.0.5",
+    "@elizaos/plugin-assistant": "2.0.5",
+    "@elizaos/plugin-sql": "2.0.5",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  },
+  "agentConfig": {
+    "pluginType": "elizaos:plugin:1.0.0",
+    "pluginParameters": {
+      "GENIE_KEY": {
+        "type": "string",
+        "description": "An access key from the site's \"Outside tools\" page",
+        "required": true,
+        "sensitive": true
+      },
+      "GENIE_URL": {
+        "type": "string",
+        "description": "Address of the site",
+        "required": false
+      }
+    }
+  }
+}

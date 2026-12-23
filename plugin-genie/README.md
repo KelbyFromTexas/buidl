@@ -1,0 +1,45 @@
+# plugin-genie
+
+Lets an [elizaOS](https://elizaos.ai) agent make 3D multiplayer browser games on Genie. The person talks to the agent; the genie on the site does the building.
+
+Made for elizaOS 2 (`@elizaos/core` 2.0.5) and Node 24. Not published yet.
+
+## Use
+
+```ts
+import genie from 'plugin-genie';
+new AgentRuntime({ character: { name: 'Lampy', settings: { GENIE_KEY, GENIE_URL } }, plugins: [sql, assistant, genie], adapter });
+```
+
+| Setting | |
+|---|---|
+| `GENIE_KEY` | an access key from the site's "Outside tools" page |
+| `GENIE_URL` | the site's address, https or localhost |
+
+## What the agent can do
+
+| Action | Key needs | |
+|---|---|---|
+| `GENIE_CREATE_GAME` | edit | starts a private game |
+| `GENIE_WISH` | wish | changes a game by asking in words; tested before it is kept |
+| `GENIE_PLAYTEST` | edit | a bot plays the draft |
+| `GENIE_READ_CODE` | read | reads the draft's code |
+| `GENIE_UNDO` | edit | puts the draft back; nothing is lost |
+| `GENIE_PUBLISH` | publish | makes the draft public |
+
+`GENIE_GAMES` tells the agent which games there are, their versions, and what is public.
+
+## Who may use it
+
+The key belongs to one person, and agents talk to strangers. So the actions and the list of games are only for people with the `ADMIN` or `OWNER` role on the agent. elizaOS's `ACTION_ROLE_POLICY` changes that per action. Wishes cost the key's owner, so think before opening `GENIE_WISH` to everybody.
+
+A key cannot touch wallets, budgets or tokens, whatever the agent is told. The site refuses.
+
+## Work on it
+
+```
+bun install --ignore-scripts
+bun run check
+bun run test     # a real agent against a private Genie server; needs the whole repository
+bun run build
+```
