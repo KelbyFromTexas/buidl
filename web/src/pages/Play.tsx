@@ -14,6 +14,14 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [drawer, setDrawer] = useState(false);
   const [broken, setBroken] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const [{ room, watch }] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const code = q.get('room') ?? '';
+    return { room: /^[a-z0-9]{4,12}$/.test(code) ? code : '', watch: q.get('watch') === '1' };
+  });
+  // a full reload: the room is chosen when the game connects
+  const go = (params: Record<string, string>) => location.assign(`/p/${id}?${new URLSearchParams(params)}`);
+  const newRoom = () => go({ room: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('') });
 
   useEffect(() => {
     if (restoring) return;
@@ -42,7 +50,15 @@ export function Play({ config, id }: { config: Config; id: string }) {
       <div className="bar">
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
+        {room && <span className="muted">Private room</span>}
+        {watch && <span className="muted">Watching</span>}
         <span className="spacer" />
+        {room ? (
+          <button onClick={() => navigator.clipboard?.writeText(location.href.replace('&watch=1', ''))}>Copy invite</button>
+        ) : (
+          <button onClick={newRoom}>Private room</button>
+        )}
+        <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}>{watch ? 'Join in' : 'Watch'}</button>
         {owner && <Link className="button" href={`/g/${id}`}>Edit</Link>}
         <button onClick={remix}>Remix</button>
         <button aria-expanded={drawer} onClick={() => setDrawer((d) => !d)}>
@@ -68,6 +84,8 @@ export function Play({ config, id }: { config: Config; id: string }) {
             gameOrigin={config.gameOrigin}
             gameId={id}
             version="live"
+            room={room}
+            watch={watch}
             player={playerFor(user)}
             onPlayers={setPlayers}
             onError={() => setBroken(true)}

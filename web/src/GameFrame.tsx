@@ -4,6 +4,9 @@ import { parseFrameMessage } from './protocol.ts';
 
 export type FrameError = { message: string; stack: string };
 type Props = {
+  /** A private room code, and whether to only watch. */
+  room?: string;
+  watch?: boolean;
   gameOrigin: string;
   gameId: string;
   version: 'draft' | 'live';
@@ -37,6 +40,7 @@ export function GameFrame(props: Props) {
   latest.current = props;
   const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
   const src = `${gameOrigin}/frame?${query}`;
+  const extra = `${props.room ? `&room=${encodeURIComponent(props.room)}` : ''}${props.watch ? '&watch=1' : ''}`;
 
   // The frame has an opaque origin, so '*' is the only target that reaches it. Nothing secret is sent.
   const post = (message: object) => frame.current?.contentWindow?.postMessage({ genie: 1, ...message }, '*');
@@ -50,6 +54,7 @@ export function GameFrame(props: Props) {
     let windowStart = 0;
     let sent = 0;
     const ids = new Set<string>();
+    let resume = ''; // lets the server give this player the same id after a drop
     loads.current = 0;
     setPhase('loading');
     setOnline(true);
@@ -62,7 +67,7 @@ export function GameFrame(props: Props) {
 
     const connect = () => {
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-      socket = new WebSocket(`${scheme}://${location.host}/ws?${query}`);
+      socket = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? `&r=${resume}` : ''}`);
       socket.onopen = () => {
         setOnline(true);
         // A repeated init makes a running game greet the room again; stale messages are dropped.
@@ -80,8 +85,11 @@ export function GameFrame(props: Props) {
           return;
         }
         if (msg?.t === 'welcome') {
+          // kept here: the game has no use for it
+          if (typeof msg.resume === 'string') resume = msg.resume;
+          delete msg.resume;
           ids.clear();
-          ids.add(msg.id);
+          if (!msg.watching) ids.add(msg.id);
           for (const p of msg.players ?? []) ids.add(p.id);
         } else if (msg?.t === 'join') ids.add(msg.player?.id);
         else if (msg?.t === 'leave') ids.delete(msg.id);
@@ -129,7 +137,7 @@ export function GameFrame(props: Props) {
       clearTimeout(retry);
       socket?.close();
     };
-  }, [src, attempt]);
+  }, [src, extra, attempt]);
 
   useEffect(() => {
     post({ type: 'pause', paused: !!props.paused });

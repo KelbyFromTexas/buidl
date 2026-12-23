@@ -571,6 +571,54 @@ describe('rooms', () => {
     for (const x of [b, c, ...rest]) x.ws.close();
   });
 
+  test('private rooms are separate, watchers only listen, a dropped player keeps their id', async () => {
+    const q = `g=${id}&v=draft&k=${k}&room=abcd12`;
+    const a = await hello(q, 'a');
+    assert.deepEqual(a.welcome.players, []);
+    const w = await hello(`${q}&watch=1`, 'w');
+    assert.equal(w.welcome.watching, true);
+    assert.equal(w.welcome.hostId, a.welcome.id);
+    w.send({ t: 'event', name: 'x' });
+    w.send({ t: 'shared', s: { hacked: 1 } });
+    w.send({ t: 'ping', c: 5 });
+    assert.equal((await w.next('pong')).c, 5);
+    a.send({ t: 'shared', s: { ok: 1 } });
+    assert.deepEqual((await w.next('shared')).s, { ok: 1 });
+    assert.ok(!a.inbox.some((m) => m.t === 'join' || m.t === 'event' || m.t === 'shared'));
+    a.ws.close();
+    await a.closed;
+    const again = await hello(`${q}&r=${a.welcome.resume}`, 'a');
+    assert.equal(again.welcome.id, a.welcome.id);
+    const thief = await hello(`${q}&r=not-a-token`, 't');
+    assert.notEqual(thief.welcome.id, a.welcome.id);
+    for (const c of [w, again, thief]) c.ws.close();
+    await assert.rejects(connect(`g=${id}&v=draft&k=${k}&room=NO!`), /400/);
+  });
+
+  test('a full public room spills into a second one, and the busiest with space fills first', async () => {
+    const big = await startServers(await options({ socketsPerIp: 100, socketsPerIpPerRoom: 100 }));
+    const open: WebSocket[] = [];
+    try {
+      const published = await api(`/api/games/${id}/publish`, { base: `http://127.0.0.1:${big.port}`, token, body: {} });
+      assert.ok(published.status < 300, JSON.stringify(published.json));
+      const join = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${big.port}/ws?g=${id}&v=live`);
+        open.push(ws);
+        await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
+        const welcome = new Promise<any>((r) => ws.once('message', (d) => r(JSON.parse(d.toString()))));
+        ws.send(JSON.stringify({ t: 'hello', name: 'p' }));
+        return welcome;
+      };
+      for (let i = 0; i < 24; i++) await join();
+      const overflow = await join();
+      assert.deepEqual(overflow.players, [], 'the 25th starts a new room');
+      assert.equal((await join()).players.length, 1, 'the 26th joins them');
+    } finally {
+      for (const ws of open) ws.terminate();
+      await big.close();
+    }
+  });
+
   test('a socket that never says hello is closed', async () => {
     const quick = await startServers(await options({ helloTimeoutMs: 50 }));
     try {

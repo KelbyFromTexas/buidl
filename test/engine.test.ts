@@ -666,3 +666,21 @@ test('physics bodies move on the host, show the same for a guest, and survive th
   assert.deepEqual([...host.errors, ...guest.errors], []);
   withinLimits(r.log);
 });
+
+test('the room measures lag, keeps a second of positions, and a watcher stays out of play', () => {
+  const r = room();
+  const a = r.join();
+  const b = r.join();
+  a.world.input.keyDown('KeyD');
+  r.run(2);
+  const now = a.world.net.positionAt(a.id, 0), before = a.world.net.positionAt(a.id, 0.5);
+  assert.ok(now.x - before.x > 2, `${before.x} then ${now.x}`);
+  assert.ok(b.world.net.positionAt(a.id, 0.2));
+  b.world.receive({ t: 'pong', c: -0.08 + 2 });
+  assert.ok(b.world.net.ping >= 0);
+  const w: World = createWorld({ THREE, headless: true, transport: () => {} });
+  w.receive({ t: 'welcome', id: 'w1', hostId: a.id, watching: true, players: [], shared: {} });
+  step(w, {}, DT);
+  assert.equal(w.controller.mode, 'spectator');
+  assert.ok(!w.isHost);
+});

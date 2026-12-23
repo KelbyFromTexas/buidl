@@ -269,6 +269,12 @@ Plain local data. For multiplayer, the host owns it and copies `x.save()` into `
 - `play.match({ min, countdown, seconds, rest, onPhase })`: host calls `update(dt, playerCount)`; `phase`, `left`,
   `score(id)`, `winner()`.
 
+## Rooms, watchers and lag
+The server fills public rooms of 24 one after another; players can also open private rooms and spectate. A
+dropped player keeps the same id for 30 seconds. `world.spectating` is true for watchers (skip spawning them).
+`world.net.ping` is the round trip in seconds; `world.net.positionAt(playerId, ago)` is where someone was up to
+1 s ago, so the host can judge a shot fairly. The host is the authority for anything shared.
+
 ## `world.ai`, `world.gen` and menus
 - `ai.agent(object, { speed, brain(agent, dt) })`: walks on the ground around solids. `goTo(point)`,
   `follow(player or object, gap)`, `wander(radius)`, `stop()`, `moving`. `agent.talk(dialogueTree)` adds a Talk prompt.

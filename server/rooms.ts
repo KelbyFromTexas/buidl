@@ -1,4 +1,5 @@
-// WebSocket rooms: one per game version. The server relays, it never runs game code.
+// WebSocket rooms. The server relays, it never runs game code. Each game version has public rooms, filled
+// one after another, and private rooms for people who share a code. Spectators listen only.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -17,9 +18,15 @@ export const SOCKETS_PER_IP = 16;
 export const SOCKETS_PER_IP_PER_ROOM = 6; // a household, but never a whole room
 const IDLE_MS = 10 * 60_000; // connected, answering pings, saying nothing
 const MAX_BUFFERED = 1024 * 1024;
+export const WATCH_CAP = 24;
+const RESUME_MS = 30_000; // how long a dropped player keeps their id
+const MAX_SESSIONS = 5000;
+const CODE = /^[a-z0-9]{4,12}$/;
 
 type Player = { ws: WebSocket; id: string; name: string; state: unknown };
-type Room = { sockets: Set<WebSocket>; players: Map<string, Player>; shared: unknown };
+type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; shared: unknown };
+type Session = { base: string; key: string; id: string; expires: number };
+type Want = { resume: string | null; watch: boolean };
 
 export function createRooms(o: {
   allowedOrigins: Set<string>; helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -28,6 +35,7 @@ export function createRooms(o: {
 }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const rooms = new Map<string, Room>();
+  const sessions = new Map<string, Session>(); // resume token -> who it was
   const alive = new WeakSet<WebSocket>();
   const open = new Map<string, number>(); // sockets per address, and per address and room
   const count = (key: string) => open.get(key) ?? 0;
@@ -38,6 +46,7 @@ export function createRooms(o: {
   };
 
   const heartbeat = setInterval(() => {
+    for (const [token, s] of sessions) if (s.expires < Date.now()) sessions.delete(token);
     for (const ws of wss.clients) {
       if (!alive.has(ws)) { ws.terminate(); continue; }
       alive.delete(ws);
@@ -54,16 +63,42 @@ export function createRooms(o: {
   function broadcast(room: Room, msg: unknown, except?: string): void {
     const text = JSON.stringify(msg);
     for (const p of room.players.values()) if (p.id !== except) send(p.ws, text);
+    for (const ws of room.watchers) send(ws, text);
   }
   // Map keeps insertion order, so the first player is the earliest one still here.
   const hostId = (room: Room) => room.players.keys().next().value as string | undefined;
 
-  function join(key: string, ws: WebSocket): void {
+  /** A dropped player goes back where they were; others fill the busiest public room that has space. */
+  function place(base: string, isPublic: boolean, want: Want, back: Session | undefined): string {
+    if (back && (rooms.get(back.key)?.sockets.size ?? 0) < ROOM_CAP) return back.key;
+    if (!isPublic) return base;
+    const size = (key: string) => rooms.get(key)?.sockets.size ?? 0;
+    let best = '';
+    let free = '';
+    for (let i = 0; i < MAX_SOCKETS / ROOM_CAP + 1; i++) {
+      const key = i ? `${base}#${i}` : base;
+      const n = size(key);
+      if (n && (want.watch || n < ROOM_CAP) && (!best || n > size(best))) best = key;
+      if (!n && !free) free = key;
+    }
+    return best || free || base;
+  }
+
+  function join(base: string, isPublic: boolean, want: Want, ws: WebSocket): void {
+    const saved = want.resume ? sessions.get(want.resume) : undefined;
+    const back = saved && saved.base === base && saved.expires > Date.now() ? saved : undefined;
+    // a half-dead old connection still holding the id makes way
+    const old = back && rooms.get(back.key)?.players.get(back.id);
+    if (old) old.ws.terminate();
+    const key = place(base, isPublic, want, back);
     let room = rooms.get(key);
-    if (!room) rooms.set(key, (room = { sockets: new Set(), players: new Map(), shared: {} }));
-    if (room.sockets.size >= ROOM_CAP) return ws.close(4000, 'Room is full');
+    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), shared: {} }));
+    const seats = want.watch ? room.watchers : room.sockets;
+    if (seats.size >= (want.watch ? WATCH_CAP : ROOM_CAP)) return ws.close(4000, 'Room is full');
     const r = room;
-    r.sockets.add(ws);
+    seats.add(ws);
+    let watching = false;
+    let token = '';
     let me: Player | null = null;
     let tokens = RATE;
     let last = Date.now();
@@ -93,16 +128,34 @@ export function createRooms(o: {
       }
     });
 
+    const others = () => [...r.players.values()].filter((p) => p !== me).map(({ id, name, state }) => ({ id, name, state }));
+
     function handle(m: any): void {
       if (typeof m !== 'object' || m === null) return;
+      if (m.t === 'ping' && Number.isFinite(m.c)) return send(ws, JSON.stringify({ t: 'pong', c: m.c }));
+      if (watching) return; // spectators only listen
       if (!me) {
         if (m.t !== 'hello') return;
         clearTimeout(helloTimer);
-        me = { ws, id: randomBytes(6).toString('hex'), name: cleanText(m.name, 24) || 'Guest', state: null };
+        if (want.watch) {
+          watching = true;
+          clearTimeout(idleTimer);
+          return send(ws, JSON.stringify({
+            t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: hostId(r) ?? '', watching: true,
+            players: others(), shared: r.shared,
+          }));
+        }
+        const id = back && !r.players.has(back.id) ? back.id : randomBytes(6).toString('hex');
+        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', state: null };
         r.players.set(me.id, me);
+        if (want.resume && back) sessions.delete(want.resume);
+        if (sessions.size < MAX_SESSIONS) {
+          token = randomBytes(18).toString('base64url');
+          sessions.set(token, { base, key, id, expires: Infinity });
+        }
         send(ws, JSON.stringify({
-          t: 'welcome', id: me.id, hostId: hostId(r),
-          players: [...r.players.values()].filter((p) => p !== me).map(({ id, name, state }) => ({ id, name, state })),
+          t: 'welcome', id: me.id, hostId: hostId(r), resume: token || undefined,
+          players: others(),
           shared: r.shared,
         }));
         broadcast(r, { t: 'join', player: { id: me.id, name: me.name, state: null } }, me.id);
@@ -127,14 +180,17 @@ export function createRooms(o: {
       clearTimeout(helloTimer);
       clearTimeout(idleTimer);
       r.sockets.delete(ws);
-      if (me) {
+      r.watchers.delete(ws);
+      const session = sessions.get(token);
+      if (session) session.expires = Date.now() + RESUME_MS;
+      if (me && r.players.get(me.id) === me) {
         const wasHost = hostId(r) === me.id;
         r.players.delete(me.id);
         broadcast(r, { t: 'leave', id: me.id });
         const next = hostId(r);
         if (wasHost && next) broadcast(r, { t: 'host', hostId: next });
       }
-      if (!r.sockets.size && rooms.get(key) === r) rooms.delete(key);
+      if (!r.sockets.size && !r.watchers.size && rooms.get(key) === r) rooms.delete(key);
     });
   }
 
@@ -161,7 +217,11 @@ export function createRooms(o: {
     }
     if (wss.clients.size >= MAX_SOCKETS) return reject(socket, '503 Service Unavailable');
     // "live" is keyed by its number, so players of an old release never share a room with a new one.
-    const key = v === 'draft' ? `${g}:draft` : `${g}:${n}`;
+    const code = url.searchParams.get('room');
+    if (code !== null && !CODE.test(code)) return reject(socket, '400 Bad Request');
+    const version = v === 'draft' ? `${g}:draft` : `${g}:${n}`;
+    const key = code ? `${version}:p:${code}` : version;
+    const want = { resume: url.searchParams.get('r'), watch: url.searchParams.get('watch') === '1' };
     const ip = clientIp(req, o.trustProxy ?? false);
     const inRoom = `${ip} ${key}`;
     if (count(ip) >= (o.socketsPerIp ?? SOCKETS_PER_IP) || count(inRoom) >= (o.socketsPerIpPerRoom ?? SOCKETS_PER_IP_PER_ROOM)) {
@@ -171,7 +231,7 @@ export function createRooms(o: {
     add(ip, 1);
     add(inRoom, 1);
     socket.once('close', () => { add(ip, -1); add(inRoom, -1); });
-    wss.handleUpgrade(req, socket, head, (ws) => join(key, ws));
+    wss.handleUpgrade(req, socket, head, (ws) => join(key, !code && v !== 'draft', want, ws));
   }
 
   return {

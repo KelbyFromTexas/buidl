@@ -657,10 +657,39 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     for (const thing of world.things.values()) thing.sent = null;
   }
 
+  // ---- latency and where players were ----
+  const trail = new Map(); // id -> [[time, x, y, z]], the last second
+  let pingAt = 0;
+  world.spectating = false;
+  world.net = {
+    ping: 0, // round trip to the server, in seconds
+    /** Where a player was `ago` seconds back, for judging a shot the way the shooter saw it. */
+    positionAt(id, ago = 0) {
+      const list = trail.get(id);
+      if (!list?.length) return null;
+      const t = world.time - clamp(Number(ago) || 0, 0, 1);
+      let i = list.length - 1;
+      while (i > 0 && list[i - 1][0] >= t) i--;
+      return new THREE.Vector3(list[i][1], list[i][2], list[i][3]);
+    },
+  };
+  function track() {
+    for (const p of [me, ...world.players.values()]) {
+      let list = trail.get(p.id);
+      if (!list) trail.set(p.id, (list = []));
+      list.push([world.time, p.pos.x, p.pos.y, p.pos.z]);
+      while (list.length > 1 && list[0][0] < world.time - 1.1) list.shift();
+    }
+  }
+
   world.receive = (msg) => {
     if (!msg || typeof msg !== 'object') return;
     switch (msg.t) {
+      case 'pong':
+        if (Number.isFinite(msg.c)) world.net.ping = clamp(clock() - msg.c, 0, 10);
+        break;
       case 'welcome': {
+        world.spectating = msg.watching === true;
         dropAvatar(me.id);
         me.id = String(msg.id);
         for (const id of [...world.players.keys()]) removePlayer(id);
@@ -1274,6 +1303,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     shakeOffset.set(0, 0, 0);
 
     const c = world.controller;
+    if (world.spectating) c.mode = 'spectator';
     if (LOOKING.has(c.mode)) {
       const k = 0.0025 * c.sensitivity;
       me.yaw -= input.mouse.dx * k;
@@ -1320,12 +1350,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       mark();
       if (world.skyMesh) world.skyMesh.position.copy(camera.position);
       const showAll = c.avatars !== false;
-      animateAvatar(me, dt, showAll && c.mode !== 'first' && c.mode !== 'none');
+      animateAvatar(me, dt, showAll && !world.spectating && c.mode !== 'first' && c.mode !== 'none');
       for (const p of world.players.values()) animateAvatar(p, dt, showAll && p.seen);
       particles.update(dt);
       const toasts = world.hud.toasts;
       while (toasts.length && toasts[0].until <= world.time) toasts.shift();
-      replicate();
+      track();
+      if (transport && clock() >= pingAt && roomToSend()) {
+        pingAt = clock() + 3;
+        transmit({ t: 'ping', c: clock() });
+      }
+      if (!world.spectating) replicate();
       input.endFrame();
     }
   };

@@ -143,3 +143,8 @@ Studio loads `draft` and reloads the iframe on `done`; frame `error` messages ar
 Login: guest name by default; Privy login (Solana embedded wallet) lazily loaded only when `privyAppId` is set.
 No coin buying/signing in this version: do not build it. Render all user/game/model strings as text, never HTML.
 The look: original, dark, a lamp/genie motif, usable on a phone.
+
+## Rooms (added)
+`/ws` also takes `room=<4-12 of a-z0-9>` (private room), `watch=1` (spectator: receives, is never heard) and
+`r=<resume token>`. Public rooms of the published version overflow into further instances. `welcome` carries
+`resume` (kept by the app, not passed to the frame) and `watching`. `{t:'ping',c}` is answered with `{t:'pong',c}`.
