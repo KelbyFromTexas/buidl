@@ -48,7 +48,7 @@ Scope: the public route `/`, including its navigation shell. Keep Studio, wallet
 
 ## Reference principles
 
-- [Spawn](https://www.spawn.co/), [Roblox Studio](https://create.roblox.com/docs/studio), [Fortnite Creator Portal](https://create.fortnite.com/overview), [Unity for games](https://unity.com/games): communicate a clear create/test/publish workflow, separate entry paths and show genuine product evidence. These are inspiration, not promises of equivalent engine capabilities.
+- Communicate a clear create/test/publish workflow, separate entry paths and show genuine product evidence. Present only verified capabilities.
 - [WCAG contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum), [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html), [reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html): basis for the contrast, touch and responsive quality checks.
 - [Optimize LCP](https://web.dev/articles/optimize-lcp): size the key image, prioritize the primary image, lazy-load below-fold artwork, and avoid replacing the main hero when results load.
 

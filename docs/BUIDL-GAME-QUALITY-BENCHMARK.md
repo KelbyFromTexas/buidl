@@ -16,17 +16,9 @@ The exact prompts and versioned SHA-256 identifiers come from `node bench/qualit
 
 Each case has four specific mechanics plus a cross-device controls check, three art-direction checks (palette/coherence, readable game/HUD, action feedback) and two stability checks (three cold launches with 60 seconds active play on each, three restarts). The script computes a separate fraction of passed checks in each category **only after all checks in that category have been reviewed**. Otherwise the score is null, with explicit pass/fail/unverified counts. No automatic visual aesthetics verdict is inferred from an image, no genre-specific objective from a generic input bot.
 
-## Competitor coverage to collect
+## External benchmark coverage
 
-The selection below reflects different creation workflows; product capabilities are from their own documentation, not a completed benchmark. For this initial release, every cell for generated game quality, stability, cost and latency is **not run**. If a platform cannot support the shared prompt and required export, record the limitation explicitly; don't alter the brief to manufacture a pass.
-
-| Platform | Relevant workflow | Output comparison |
-|---|---|---|
-| BUIDL | Prompt-to-game JavaScript/Three.js sandbox and automatic checks | Not run (fixture only) |
-| [Spawn 7](https://www.spawn.co/docs/spawn-7) | Engine with typed synchronized fields, WebGPU, build-room links | Not run |
-| [Grotto Studio Local](https://github.com/snapss-dev/grotto-studio-local) | Desktop agent-based game creation using an existing account plan | Not run |
-| [Rosebud AI](https://rosebud.ai/3d-game-maker) | Browser-based prompt-generated 3D games and iterative playtesting | Not run |
-| [GDevelop](https://gdevelop.io/features) | AI-assisted game creation with 2D/3D and event-based engine | Not run |
+A platform-neutral comparison can accept separately collected, evidence-backed runs for any compatible project. The benchmark does not ship platform-specific integrations, links or endorsements. Initial prompt-generated scores for quality, stability, cost and latency are **not run**; the local fixture only tests the harness. Unsupported prompt requirements should be marked unavailable instead of changing the brief.
 
 ## Test procedure
 

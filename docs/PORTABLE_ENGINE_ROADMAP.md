@@ -1,6 +1,6 @@
 # BUIDL Portable Runtime — 30 milestones / six Dot workstreams
 
-**Goal:** an original data-driven game-runtime contract informed by Spawn 7's publicly documented architecture, without copying proprietary engine code. Keep the original Genie/Three.js runtime and current production behavior intact. Start with a new opt-in prototype on branch `dot/portable-runtime-v1` based on the audited commit `b75ed070a9807ed32738d9db5396429817f587c4`.
+**Goal:** an original data-driven game-runtime contract informed by documented data-oriented and deterministic simulation principles, without copying proprietary engine code. Keep the original Genie/Three.js runtime and current production behavior intact. Start with a new opt-in prototype on branch `dot/portable-runtime-v1` based on the audited commit `b75ed070a9807ed32738d9db5396429817f587c4`.
 
 ## Milestones and acceptance criteria
 
