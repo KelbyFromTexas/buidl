@@ -8,6 +8,8 @@ import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { gamesRepoFromEnv } from './git.ts';
+import type { GamesRepo } from './git.ts';
 import { createMaker, findBlender } from './make.ts';
 import type { MakerOptions } from './make.ts';
 import { takeGenieRun } from './limits.ts';
@@ -21,6 +23,7 @@ export type ServerOptions = {
   privyAppId?: string; privyKey?: string;
   loadGenie?: GenieLoader;
   maker?: Partial<MakerOptions>;
+  gamesRepo?: GamesRepo | null;
   dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
   writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
   helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -93,8 +96,10 @@ export async function startServers(o: ServerOptions = {}) {
     paidPerDay: num(env.PAID_MAKES_PER_DAY, 20), paidPerUser: num(env.PAID_MAKES_PER_USER, 5),
     ...o.maker,
   });
+  const gamesRepo = o.gamesRepo ?? null;
+  gamesRepo?.all().catch((err) => console.error('games repo:', (err as Error).message));
   const api = createApi({
-    auth, maker, wisher, appOrigin, gameOrigin, allowedOrigins,
+    auth, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -137,6 +142,7 @@ export async function startServers(o: ServerOptions = {}) {
     async close(): Promise<void> {
       wisher.abortAll();
       maker.stop();
+      await gamesRepo?.close();
       rooms.close();
       const closed = [appServer, gameServer].map((s) => new Promise<void>((r) => s.close(() => r())));
       appServer.closeAllConnections();

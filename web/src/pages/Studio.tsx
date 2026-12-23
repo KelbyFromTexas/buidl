@@ -356,6 +356,8 @@ function Details({ game, busy, onSave, onUnpublish, onCopy, onDelete }: { game: 
   const [blurb, setBlurb] = useState(game.blurb ?? '');
   const [slug, setSlug] = useState(game.slug ?? '');
   const [unlisted, setUnlisted] = useState(!!game.unlisted);
+  const [files, setFiles] = useState<string | null>(null);
+  useEffect(() => { api.files(game.id).then((f) => setFiles(f.url), () => {}); }, [game.id]);
   return (
     <form className="details" onSubmit={(e) => { e.preventDefault(); onSave({ title, blurb, unlisted, ...(slug && { slug }) }); }}>
       <label>Name<input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></label>
@@ -365,6 +367,7 @@ function Details({ game, busy, onSave, onUnpublish, onCopy, onDelete }: { game: 
       <label className="check"><input type="checkbox" checked={unlisted} onChange={(e) => setUnlisted(e.target.checked)} /> Unlisted: only people with the link find it</label>
       <button className="primary" disabled={busy}>Save</button>
       {game.live !== null && <button type="button" disabled={busy} onClick={onUnpublish}>Take it offline</button>}
+      {files && <a href={files} target="_blank" rel="noreferrer">Files and history on GitHub</a>}
       <button type="button" disabled={busy} onClick={onCopy}>Make a copy</button>
       <button type="button" className="quiet bad" disabled={busy} onClick={onDelete}>Delete this game</button>
     </form>

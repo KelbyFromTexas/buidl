@@ -104,6 +104,7 @@ export const api = {
   putCode: async (id: string, code: string, base: number) => (await send(`${g(id)}/code`, { code, base }, 'PUT')).json() as Promise<{ version: number }>,
   settings: async (id: string, tweaks: Record<string, unknown>) =>
     (await send(`${g(id)}/settings`, { tweaks }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,
+  files: (id: string) => get<{ url: string | null }>(`${g(id)}/files`),
   layout: (id: string) => get<{ version: number; layout: Record<string, unknown> }>(`${g(id)}/layout`),
   putLayout: async (id: string, layout: Record<string, unknown>, base: number) =>
     (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,

@@ -2,6 +2,7 @@
 import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import * as assets from './assets.ts';
+import type { GamesRepo } from './git.ts';
 import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -22,7 +23,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; wisher: Wisher; maker: Maker; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean;
 };
@@ -240,6 +241,10 @@ export function createApi(o: ApiOptions) {
         const next = cleanTweaks({ ...readTweaks(code), ...cleanTweaks(tweaks) });
         const version = await store.saveVersion(game.id, writeTweaks(code, next), 'Settings changed', undefined, game.draft);
         return sendJson(res, 200, { version, tweaks: next });
+      }
+      if (is('GET', 'games/:/files')) {
+        const { game } = await owned(req, gid);
+        return sendJson(res, 200, { url: await o.gamesRepo?.link(game.id) ?? null });
       }
       if (is('GET', 'games/:/layout')) {
         const { game } = await owned(req, gid);

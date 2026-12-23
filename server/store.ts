@@ -35,9 +35,17 @@ const versionsFile = (id: string) => path.join(gameDir(id), 'versions.json');
 const codeFile = (id: string, n: number) => path.join(gameDir(id), 'v', `${n}.js`);
 // Every game.json of a data folder, read once and kept current by saveGame (one process owns the folder).
 const indexes = new Map<string, Promise<Map<string, Game>>>();
+const watchers = new Set<(id: string) => void>();
+/** Called after a game is saved, deleted or restored. Returns the way to stop. */
+export function watchGames(fn: (id: string) => void): () => void {
+  watchers.add(fn);
+  return () => void watchers.delete(fn);
+}
+const changed = (id: string) => { for (const fn of watchers) fn(id); };
 async function saveGame(g: Game): Promise<void> {
   await writeAtomic(gameFile(g.id), JSON.stringify(g));
   (await indexes.get(gamesDir()))?.set(g.id, { ...g });
+  changed(g.id);
 }
 async function loadIndex(dir: string): Promise<Map<string, Game>> {
   const out = new Map<string, Game>();
@@ -319,6 +327,7 @@ export function deleteGame(id: string): Promise<void> {
     await mkdir(path.dirname(trashDir(id)), { recursive: true });
     await rename(gameDir(id), trashDir(id));
     (await gameIndex()).delete(id);
+    changed(id);
   });
 }
 export function restoreGame(id: string, ownerId: string): Promise<Game> {
