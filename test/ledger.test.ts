@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { meter } from '../genie/metrics.ts';
-import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
 import { openLedger } from '../server/ledger.ts';
 import type { GenieModule } from '../server/wish.ts';

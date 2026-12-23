@@ -9,7 +9,7 @@ import * as k from '@solana/kit';
 import { chromium } from 'playwright-core';
 // @ts-ignore plain JavaScript
 import { createWallet } from '../engine/wallet.js';
-import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
 import { parseFrameMessage } from '../web/src/protocol.ts';
 import { fakeWallet } from './fake-wallet.ts';

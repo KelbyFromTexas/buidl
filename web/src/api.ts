@@ -84,6 +84,8 @@ export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; tot
 
 export type Budget = {
   on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
+  /** USDC that was sent and has not landed yet, and the networks it can be sent on. */
+  coming: string; usdc: { id: string; name: string }[];
   offers: Offer[]; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
 };
 
@@ -177,6 +179,8 @@ export const api = {
   budget: (game: string) => get<Budget>(`${g(game)}/budget`),
   setBudget: async (game: string, b: { on: boolean; dayLimit: string; jobLimit: string }) => (await send(`${g(game)}/budget`, b, 'PUT')).json() as Promise<Budget>,
   addCredits: (game: string, amount: string, ref: string) => post<Budget>(`${g(game)}/budget/credits`, { amount, ref }),
+  deposit: (game: string, want: object) => post<{ id: string; prepared: Prepared }>(`${g(game)}/budget/deposit`, want),
+  sendDeposit: (game: string, id: string, tx: string) => post<{ status: string }>(`${g(game)}/budget/deposit/${id}`, { tx }),
   budgetCsv: async (game: string) => (await send(`${g(game)}/budget/csv`)).blob(),
   launched: (game: string) => get<Launched>(`${g(game)}/launch`),
   launch: (game: string, want: object) => post<Prepared>(`${g(game)}/launch`, want),

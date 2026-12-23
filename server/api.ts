@@ -3,6 +3,7 @@ import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
+import type { Funding } from './funding.ts';
 import type { Launcher } from './launch.ts';
 import type { Ledger } from './ledger.ts';
 import type { Maker } from './make.ts';
@@ -35,7 +36,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; chain: Chain; launcher: Launcher; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean; live: Live | null;
 };
@@ -361,6 +362,10 @@ export function createApi(o: ApiOptions) {
 
     if (head === 'games' && sub === 'budget') {
       const { game } = await owned(req, arg ?? '');
+      if (parts[3] === 'deposit' && !chainCalls(ip)) throw new HttpError(429, 'Slow down');
+      if (is('POST', 'games/:/budget/deposit')) return sendJson(res, 200, await o.funding.prepare(signedIn(req).id, game.id, await readBody(req)));
+      if (is('POST', 'games/:/budget/deposit/:')) return sendJson(res, 200, await o.funding.send(game.id, parts[4]!, (await readBody(req)).tx));
+      if (is('GET', 'games/:/budget/deposit/:')) return sendJson(res, 200, await o.funding.status(game.id, parts[4]!));
       if (is('GET', 'games/:/budget/csv')) {
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="budget.csv"', 'Cache-Control': 'no-store', ...APP_HEADERS });
         return void res.end(o.ledger.csv(game.id));
@@ -368,7 +373,9 @@ export function createApi(o: ApiOptions) {
       if (is('PUT', 'games/:/budget')) o.ledger.setRules(game.id, await readBody(req));
       else if (is('POST', 'games/:/budget/credits')) { const b = await readBody(req); o.ledger.credit(game.id, b.amount, b.ref); }
       else if (!is('GET', 'games/:/budget')) throw new HttpError(404, 'Not found');
-      return sendJson(res, 200, { ...o.ledger.view(game.id), offers });
+      // what landed since the page was last open; a slow network does not hold up the page
+      await Promise.race([o.funding.settleAll(game.id), new Promise((r) => setTimeout(r, 3000))]);
+      return sendJson(res, 200, { ...o.ledger.view(game.id), offers, usdc: await o.funding.networks() });
     }
 
     if (head === 'games' && sub === 'builders') {

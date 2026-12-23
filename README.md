@@ -169,4 +169,7 @@ The site hands it out at `/api/sdk`.
   each network first. Test networks only, in the code and without a switch, until an independent review.
   A token starts at a value of $3,000 and moves to Meteora's open market at $25,000. Its liquidity stays locked there under the
   site's key, so trading, the 2.5% and its shares go on as before. Not done yet: paying anything out of the reward pot.
-- `test/chain.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's programs; `test/validator.ts` says where they go.
+- **Paying with USDC** (`server/funding.ts`): the other way to pay for a game's genie, no token needed. The owner signs one
+  transfer to the site's fee key that carries the deposit's own number; 1 USDC becomes $1 of budget once it has landed, and
+  only once. It cannot be taken out again. From 1 to 1000 at a time, on test networks only until the review.
+- `test/chain.test.ts`, `test/funding.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's programs; `test/validator.ts` says where they go.
