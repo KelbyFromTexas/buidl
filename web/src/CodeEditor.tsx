@@ -7,7 +7,7 @@ const edits = new Map<string, Edit>();
 const LINE = 20; // px, matches .code in styles.css
 
 /** The game's one file. Saving makes a new version, so History can always take it back. */
-export function CodeEditor({ gameId, draft, locked, onSaved }: { gameId: string; draft: number; locked: boolean; onSaved(): void }) {
+export function CodeEditor({ gameId, draft, locked, onSaved, onContext }: { gameId: string; draft: number; locked: boolean; onSaved(): void; onContext?(from:number,to:number):void }) {
   const [edit, setState] = useState<Edit | null>(() => edits.get(gameId) ?? null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -85,6 +85,7 @@ export function CodeEditor({ gameId, draft, locked, onSaved }: { gameId: string;
       <div className="row">
         <button className="primary" disabled={!dirty || busy || locked} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
         {dirty && <button onClick={load}>Discard my edits</button>}
+        {onContext&&<button type="button" disabled={dirty||edit.version!==draft} onClick={()=>{const a=area.current;if(!a)return;const from=a.value.slice(0,a.selectionStart).split('\n').length;const to=a.value.slice(0,a.selectionEnd).split('\n').length;onContext(from,Math.min(from+39,to));}}>Attach selected lines</button>}
         <span className="spacer" />
         <input type="search" value={find} placeholder="Find" aria-label="Find in code" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && next()} />
       </div>

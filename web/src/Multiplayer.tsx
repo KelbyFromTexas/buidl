@@ -8,6 +8,7 @@ const EVERY = 4000;
 function useMultiplayer(gameId: string, here = 0) {
   const [data, setData] = useState<Multiplayer | null>(null);
   const [error, setError] = useState('');
+  const [checkedAt,setCheckedAt]=useState<number|null>(null);
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let gone = false;
@@ -16,7 +17,7 @@ function useMultiplayer(gameId: string, here = 0) {
       // A slow server must not accumulate overlapping lobby requests, and a
       // background tab need not keep refreshing a list nobody can see.
       if (!document.hidden) await api.multiplayer(gameId).then(
-        (m) => { if (!gone) { setData(m); setError(''); } },
+        (m) => { if (!gone) { setData(m); setError(''); setCheckedAt(Date.now()); } },
         (e) => { if (!gone) setError(e.message); },
       );
       if (!gone) timer = setTimeout(look, EVERY);
@@ -24,16 +25,17 @@ function useMultiplayer(gameId: string, here = 0) {
     void look();
     return () => { gone = true; clearTimeout(timer); };
   }, [gameId, again, here]);
-  return { data, error, refresh: () => setAgain((n) => n + 1) };
+  return { data, error, checkedAt, refresh: () => setAgain((n) => n + 1) };
 }
 
 export function Lobby({ gameId, here, onJoin, onPrivate }: { gameId: string; here: number; onJoin(seat?: number): void; onPrivate(): void }) {
-  const { data, error } = useMultiplayer(gameId, here); // looks again as people come and go
+  const { data, error, checkedAt } = useMultiplayer(gameId, here); // looks again as people come and go
   if (!data) return <p className={error ? 'bad' : 'muted'}>{error || 'Looking for players…'}</p>;
   const max = data.manifest.maxPlayers;
   return (
     <div className="token">
-      <h3>{data.online} playing now</h3>
+      <h3>{data.online} in published-version rooms</h3>
+      <small className="muted">{error?'Connection unavailable; showing last measured values.':'Last checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown')+'. Current-release public rooms below.'}</small>
       <div className="row">
         <button className="primary" onClick={() => onJoin()}>Quick join</button>
         <button onClick={onPrivate}>New private room</button>
@@ -52,7 +54,7 @@ export function Lobby({ gameId, here, onJoin, onPrivate }: { gameId: string; her
 }
 
 export function HostingPanel({ gameId }: { gameId: string }) {
-  const { data, error, refresh } = useMultiplayer(gameId);
+  const { data, error, checkedAt, refresh } = useMultiplayer(gameId);
   const [form, setForm] = useState<Hosting | null>(null);
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   useEffect(() => {
@@ -79,9 +81,10 @@ export function HostingPanel({ gameId }: { gameId: string }) {
         <button className="primary">Save hosting</button>
         {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
       </form>
-      <h3>Right now</h3>
+      <h3>Observed room activity</h3>
+      <small className="muted">{error?'Connection unavailable; values below may be stale.':'Last checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown')}</small>
       <ul className="lines">
-        <li><span>Playing the published game</span><span className="sum">{data.online}</span></li>
+        <li><span>Players in published-version rooms</span><span className="sum">{data.online}</span></li>
         {s && <>
           <li><span>Private rooms</span><span className="sum">{s.privateRooms} ({s.privatePlayers} players)</span></li>
           <li><span>Watching</span><span className="sum">{s.watching}</span></li>
@@ -90,7 +93,7 @@ export function HostingPanel({ gameId }: { gameId: string }) {
           <li><span>Data received</span><span className="sum">{(s.bytes / 1024).toFixed(1)} KB</span></li>
         </>}
       </ul>
-      {s && <small className="muted">Counted since the server started, {new Date(s.since).toLocaleString()}.</small>}
+      {s && <small className="muted">Traffic counters include draft activity and are counted since the server started, {new Date(s.since).toLocaleString()}.</small>}
       <h3>genie.config.json</h3>
       <pre className="manifest">{JSON.stringify(data.manifest, null, 2)}</pre>
     </div>

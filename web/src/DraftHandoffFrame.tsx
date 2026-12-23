@@ -4,6 +4,7 @@ import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Place } from './protocol.ts';
+import { AuthoringFrame } from './AuthoringFrame.tsx';
 
 type Props = GameFrameProps & { draftRevision: number; places: Map<string, Place> };
 type Phase = 'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'save-error';
@@ -97,7 +98,7 @@ export function DraftHandoffFrame(props: Props) {
     const syncProps = () => {
       sendActive({ type: 'pause', paused: !!latest.current.paused });
       if (latest.current.genie) sendActive({ type: 'genie', ...latest.current.genie });
-      sendActive({ type: 'edit', do: latest.current.edit ? 'open' : 'close' });
+      // Draft authoring uses a separate renderer, never the active room.
       sendActive({ type: 'inspect', on: !!latest.current.onInspect });
       applyTweaks();
     };
@@ -370,9 +371,6 @@ export function DraftHandoffFrame(props: Props) {
       }
 
       if (message.type === 'where') places.set(gameId, message.at);
-      else if (message.type === 'scene') latest.current.edit?.onScene(message.data);
-      else if (message.type === 'layout') latest.current.edit?.onLayout(message.layout);
-      else if (message.type === 'undo') latest.current.edit?.onUndo(message.redo);
       else if (message.type === 'inspect') latest.current.onInspect?.(message.data);
       else if (message.type === 'save') kept.save(message.data);
       else if (message.type === 'award') {
@@ -441,18 +439,13 @@ export function DraftHandoffFrame(props: Props) {
 
   useEffect(() => owner.current?.request(requested(latest.current)), [props.draftRevision, props.handoffRetry, props.draftKey]);
   useEffect(() => owner.current?.applyTweaks(), [props.tweaks]);
-  useEffect(() => {
-    const link = props.edit;
-    if (!link) return;
-    link.send = (command) => owner.current?.send({ type: 'edit', ...command });
-    link.send({ do: 'open' });
-    return () => { link.send?.({ do: 'close' }); link.send = undefined; };
-  }, [props.edit]);
+  useEffect(() => { if (props.edit) owner.current?.send({ type: 'release-input' }); }, [props.edit]);
   const inspecting = !!props.onInspect;
   useEffect(() => owner.current?.send({ type: 'inspect', on: inspecting }), [inspecting]);
   useEffect(() => owner.current?.send({ type: 'pause', paused: !!props.paused }), [props.paused]);
   useEffect(() => { if (props.genie) owner.current?.send({ type: 'genie', ...props.genie }); }, [props.genie?.text, props.genie?.mood]);
 
+  const editSource = props.edit && phase === 'running' && render.slots.length === 1 && handoff?.status !== 'preparing' ? render.slots.find(s => s.id === render.active)?.src : undefined;
   return (
     <div className="frame">
       {render.slots.map((slot) => {
@@ -460,11 +453,12 @@ export function DraftHandoffFrame(props: Props) {
         return <iframe key={slot.id} data-game-frame={isActive ? 'active' : 'candidate'} data-revision={slot.revision}
           ref={(node) => { if (node) nodes.current.set(slot.id, node); else nodes.current.delete(slot.id); }}
           src={slot.src} title={isActive ? 'Game' : 'Preparing draft'} sandbox="allow-scripts allow-pointer-lock"
-          allow="autoplay; gamepad" referrerPolicy="no-referrer" tabIndex={isActive ? 0 : -1}
-          aria-hidden={!isActive} inert={!isActive}
-          style={{ zIndex: isActive ? 1 : 0, opacity: isActive ? 1 : 0.01, pointerEvents: isActive ? 'auto' : 'none' }}
+          allow="autoplay; gamepad" referrerPolicy="no-referrer" tabIndex={isActive && !editSource ? 0 : -1}
+          aria-hidden={!isActive || !!editSource} inert={!isActive || !!editSource}
+          style={{ zIndex: isActive ? 1 : 0, opacity: isActive ? 1 : 0.01, pointerEvents: isActive && !editSource ? 'auto' : 'none' }}
           onLoad={() => owner.current?.load(slot.id)} />;
       })}
+      {editSource && props.edit && <AuthoringFrame src={editSource} link={props.edit} />}
       {phase === 'loading' && <div className="frame-note" style={{ zIndex: 2 }}>Summoning the world…</div>}
       {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'save-error') && (
         <div className="frame-note solid" style={{ zIndex: 3 }}>
