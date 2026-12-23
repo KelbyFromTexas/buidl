@@ -19,6 +19,7 @@ import { CreatorOnboarding } from '../CreatorOnboarding.tsx';
 import { DiscoveryMetadata } from '../DiscoveryMetadata.tsx';
 import { PlaytestLab, RevisionExplorer, ReleaseDesk } from '../StudioQuality.tsx';
 import '../studio-workspace.css';
+import '../sitewide-studio.css';
 import { Link, navigate } from '../router.tsx';
 import { fromLink } from '../Launch.tsx';
 import { Token } from '../Token.tsx';
@@ -34,6 +35,21 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
+const STUDIO_TOOL_ICONS = {
+  edit: 'M4 7 12 3l8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10',
+  genie: 'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3m0-14-3 3m-8 8-3 3M12 8l4 4-4 4-4-4 4-4Z',
+  library: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 3 15-4 1z',
+  code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20',
+  inspect: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm4.5 11 5 5M8 10.5h5',
+  test: 'M8 3h8m-2 0v7l6 8a2 2 0 0 1-2 3H6a2 2 0 0 1-2-3l6-8V3m-3 13h10',
+  history: 'M3 12a9 9 0 1 1 3 6.7M3 5v7h7m2-5v5l3 2',
+  pause: 'M8 5v14m8-14v14',
+  play: 'm8 5 11 7-11 7V5Z',
+  restart: 'M20 9a8 8 0 1 0 0 6M20 3v6h-6',
+} as const;
+function StudioToolIcon({ name }: { name: keyof typeof STUDIO_TOOL_ICONS }) {
+  return <svg className="studio-tool-icon" aria-hidden="true" focusable="false" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={STUDIO_TOOL_ICONS[name]} /></svg>;
+}
 type PreviewTarget = { gameId: string; code: number; draft: number; live?: { version: number; tweaks: Record<string, unknown> } };
 type VisibleDraft = { gameId: string; code: number; draft: number };
 
@@ -354,19 +370,22 @@ export function Studio({ config, id }: { config: Config; id: string }) {
 
   if (!game)
     return (
-      <main className="center">
-        {error ? <Notice bad>{error}</Notice> : <p className="muted">Opening the studio…</p>}
+      <main className="center sitewide-state" aria-busy={!error}>
+        <div className="sitewide-state-card"><Cubes size={62} state={error ? 'sad' : 'planning'} /><p className="sitewide-kicker">Creator workspace</p>
+          {error ? <><h1>Studio unavailable</h1><Notice bad>{error}</Notice><Link className="button" href="/games">Back to projects</Link></> : <p className="muted" role="status">Opening the studio…</p>}
+        </div>
       </main>
     );
   if (!team)
     return (
-      <main className="center">
+      <main className="center sitewide-state">
+        <div className="sitewide-state-card"><Cubes size={62} /><p className="sitewide-kicker">Creator workspace / Access</p><h1>Builder access required</h1>
         <Notice>
           Only the owner can edit <b>{game.title}</b>, with the people they invite. You can play it or remix your own copy.
         </Notice>
         <button className="primary" onClick={() => navigate(`/p/${id}`)}>
           Go to the game
-        </button>
+        </button></div>
       </main>
     );
 
@@ -382,11 +401,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => { if (TRAY.has(d)) setTray((open) => open === d ? null : d); else setRightDrawer((open) => open === d ? null : d); };
   return (
-    <main className={`studio creator-workspace ${maker ? 'creator-maker' : 'creator-simple'} ${drawer ? 'creator-has-inspector' : ''} ${tray ? 'creator-has-tray' : ''} ${genieOpen ? 'creator-has-genie' : ''}`}>
+    <main className={`studio creator-workspace sitewide-studio ${maker ? 'creator-maker' : 'creator-simple'} ${drawer ? 'creator-has-inspector' : ''} ${tray ? 'creator-has-tray' : ''} ${genieOpen ? 'creator-has-genie' : ''}`}>
       <header className="creator-top">
         <div className="creator-identity"><Link href="/games">Projects</Link><span aria-hidden="true">/</span><strong>{game.title}</strong></div>
-        <div className="creator-revisions"><span>Draft v{game.draft}</span><span>Playing {playing ? `v${playing.draft}` : '—'}</span><span>Published {game.live === null ? '—' : `v${game.live}`}</span></div>
-        {players > 0 && <span className="muted">{players} here</span>}
+        <div className="creator-revisions"><span className="studio-revision-draft">Draft v{game.draft}</span><span className="studio-revision-playing" data-ready={previewReady ? 'true' : 'false'}>Playing {playing ? `v${playing.draft}` : '—'}</span><span className="studio-revision-published" data-published={game.live !== null ? 'true' : 'false'}>Published {game.live === null ? '—' : `v${game.live}`}</span></div>
+        {players > 0 && <span className="muted studio-presence">{players} here</span>}
         <HereNow here={t.here} onOpen={() => setDrawer('builders')} />
         <div className="creator-top-actions">
           <button aria-pressed={!maker} onClick={() => { setMaker(false); try { localStorage.setItem('buidl.workspace.mode','simple'); } catch {} }}>Simple</button>
@@ -396,17 +415,17 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       </header>
       <nav className="creator-toolbar" aria-label="Studio tools">
         <div className="creator-toolbar-group" role="group" aria-label="Build">
-        <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
-        <button aria-pressed={genieOpen} onClick={() => setGenieOpen((v) => !v)}>Genie</button>
-        <button aria-pressed={tray === 'assets'} onClick={() => toggle('assets')}>Library</button>
-        <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
-        <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
+        <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}><StudioToolIcon name={drawer === 'edit' ? 'play' : 'edit'} />{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
+        <button aria-pressed={genieOpen} onClick={() => setGenieOpen((v) => !v)}><StudioToolIcon name="genie" />Genie</button>
+        <button aria-pressed={tray === 'assets'} onClick={() => toggle('assets')}><StudioToolIcon name="library" />Library</button>
+        <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}><StudioToolIcon name="code" />Code</button>
+        <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}><StudioToolIcon name="inspect" />Inspect</button>
         </div>
         <div className="creator-toolbar-group" role="group" aria-label="Playback">
-          <button disabled={run.running} aria-pressed={tray==='test'} onClick={testIt}>Test it</button>
-          <button aria-pressed={tray==='history'} onClick={() => toggle('history')}>History</button>
-          <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-          <button onClick={() => { if (window.confirm('Restart the playable preview and reset your current position?')) { forgetPlace(id); restart(); } }}>Restart</button>
+          <button disabled={run.running} aria-pressed={tray==='test'} onClick={testIt}><StudioToolIcon name="test" />Test it</button>
+          <button aria-pressed={tray==='history'} onClick={() => toggle('history')}><StudioToolIcon name="history" />History</button>
+          <button onClick={() => setPaused((p) => !p)}><StudioToolIcon name={paused ? 'play' : 'pause'} />{paused ? 'Resume' : 'Pause'}</button>
+          <button onClick={() => { if (window.confirm('Restart the playable preview and reset your current position?')) { forgetPlace(id); restart(); } }}><StudioToolIcon name="restart" />Restart</button>
         </div>
         <label className="creator-project-menu"><span className="muted">Project</span><select aria-label="Project tools" value={drawer && ['builders','multiplayer','details','token','budget','release'].includes(drawer) ? drawer : tray==='board' ? 'board' : ''} onChange={(e)=>setDrawer((e.target.value || null) as Drawer)}>
           <option value="">Tools…</option><option value="builders">Builders</option><option value="board">Wish board</option>{owner && <><option value="multiplayer">Multiplayer</option><option value="details">Details</option><option value="release">Release</option><option value="token">Token</option><option value="budget">Budget</option></>}
@@ -415,15 +434,15 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       <CreatorOnboarding gameId={id} previewReady={previewReady} draft={game.draft} onEdit={() => setDrawer('edit')} onTest={testIt} tested={!!report && report !== 'playing' && report.ok && (report as Playtest & {version?:number}).version===game.draft} locked={locked || busy || report==='playing'} />
       {error && <Notice bad>{error}</Notice>}
       {previewReady ? (
-        <div className="notice" role="status">Playing v{game.draft}{target?.code !== game.draft ? ` (live edits on code v${target?.code})` : ''}.</div>
+        <div className="notice studio-preview-status is-ready" role="status">Playing v{game.draft}{target?.code !== game.draft ? ` (live edits on code v${target?.code})` : ''}.</div>
       ) : handoff?.status === 'failed' && handoff.requested === frameRevision && target?.draft === game.draft ? (
-        <div className="notice bad" role="alert">
+        <div className="notice bad studio-preview-status is-failed" role="alert">
           {playing ? `Still playing v${playing.draft}. ` : 'No active preview. '}Could not apply v{game.draft}.
           {handoff.error && <span> {handoff.error}</span>}
           <button disabled={locked || busy} onClick={() => { if (!handoff.revision) restart(); else { setPreview({ gameId: id, code: game.draft, draft: game.draft }); setHandoffRetry((n) => n + 1); } }}>Retry update</button>
         </div>
       ) : (
-        <div className="notice" role="status">{playing ? `Playing v${playing.draft} while preparing v${game.draft}…` : `Preparing v${game.draft}…`}</div>
+        <div className="notice studio-preview-status is-preparing" role="status">{playing ? `Playing v${playing.draft} while preparing v${game.draft}…` : `Preparing v${game.draft}…`}</div>
       )}
       {t.news && !(drawer === 'edit' && t.news.sameCode) && !locked && (
         <div className="notice team-news" role="status">
@@ -522,7 +541,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           </div></details>
         )}
         {plan && <Steps plan={plan} running={run.running} receipts={run.receipts??[]} draft={game.draft} onBuild={(step,scope)=>wish(step,undefined,scope)} onChange={setPlan} />}
-        <p className="creator-provider"><b>{off ? 'Genie unavailable' : config.genie === 'api' ? 'Configured model API' : 'Configured local CLI'}</b> · {off?'Manual editing still works.':'Auto routes requests; budgets apply.'} <button type="button" className="quiet" onClick={()=>setDrawer('inspect')}>Manual settings · no AI</button>{owner&&<button type="button" className="quiet" onClick={()=>setDrawer('budget')}>Budget & caps</button>}</p>
+        <p className="creator-provider" data-provider={off ? 'off' : 'configured'}><b>{off ? 'Genie unavailable' : config.genie === 'api' ? 'Configured model API' : 'Configured local CLI'}</b> · {off?'Manual editing still works.':'Auto routes requests; budgets apply.'} <button type="button" className="quiet" onClick={()=>setDrawer('inspect')}>Manual settings · no AI</button>{owner&&<button type="button" className="quiet" onClick={()=>setDrawer('budget')}>Budget & caps</button>}</p>
         {!!context.length&&<div className="creator-chips" aria-label="Wish context">{context.map((c,i)=><button type="button" key={JSON.stringify(c)} title={c.kind==='error'?c.text:JSON.stringify(c)} onClick={()=>setContext(old=>old.filter((_,n)=>n!==i))}>{c.kind==='code'?`Code ${c.from}–${c.to}`:c.kind==='error'?'Diagnostic':`${c.kind}: ${c.id}`} ×</button>)}</div>}
         {!!context.length&&contextBase!==game.draft&&<p className="bad" role="alert">Attachments from v{contextBase} are stale. <button type="button" onClick={()=>{setContext([]);setContextBase(null);}}>Clear context</button></p>}
         <div className="line">

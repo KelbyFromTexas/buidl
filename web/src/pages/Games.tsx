@@ -2,10 +2,11 @@
 import { useEffect, useState } from 'react';
 import { api, type Game } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
-import { GameCards } from '../GameCards.tsx';
+import { art, coverUrl, GameCards } from '../GameCards.tsx';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
-import { defaultView, filterProjects, projectStatus, readRecent, readView, uniqueProjects, writeView, type ViewPreferences } from '../creator-state.ts';
+import { defaultView, filterProjects, projectStatus, projectStatusLabel, readRecent, readView, uniqueProjects, writeView, type ViewPreferences } from '../creator-state.ts';
+import '../sitewide-create-games.css';
 
 export function Games() {
   const { user, restoring } = auth.use();
@@ -41,58 +42,61 @@ export function Games() {
   const last = games?.filter(g => recent[g.id]).sort((a,b)=>recent[b.id]-recent[a.id])[0];
 
   return (
-    <main className="page creator-dashboard">
-      <div className="heading dashboard-heading">
-        <div><p className="eyebrow">Creator workspace</p><h1>Projects</h1><p className="muted">Keep building your games, or open a project you share with others.</p></div>
-        <Link className="button primary large" href="/create">+ New game</Link>
+    <main className="page creator-dashboard sitewide-games">
+      <div className="heading dashboard-heading sitewide-creator-head">
+        <div className="sitewide-creator-heading"><p className="sitewide-creator-kicker">Creator workspace <span aria-hidden="true">/</span> Project library</p><h1>Projects</h1><p className="muted">Keep building your games, or open a project you share with others.</p></div>
+        <Link className="button primary large sitewide-new-game" href="/create">+ New game <span aria-hidden="true">↗</span></Link>
       </div>
       {error && <Notice bad>{error} <button onClick={() => setRetry(n=>n+1)}>Retry</button></Notice>}
       {!restoring && !user ? (
-        <div className="empty">
-          <p>Sign in to see the games you have made.</p>
+        <div className="empty sitewide-project-empty">
+          <span className="sitewide-empty-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="8" y="7" width="24" height="26" rx="3"/><path d="M14 15h12M14 21h12M14 27h7"/></svg></span>
+          <h2>Your creator workspace</h2><p>Sign in to see the games you have made.</p>
           <button className="primary" onClick={() => void requireUser().catch((e) => { if (!(e instanceof Cancelled)) setError(e.message); })}>Sign in</button>
         </div>
       ) : !games ? (
-        !error && <p className="muted">Loading your games…</p>
+        !error && <div className="sitewide-project-loading" aria-busy="true"><p className="muted" role="status">Loading your games…</p><div className="sitewide-project-skeleton" aria-hidden="true"><span/><span/><span/></div></div>
       ) : !games.length ? (
-        <div className="empty">
-          <p>No games yet. Describe one and Genie will start it.</p>
+        <div className="empty sitewide-project-empty">
+          <span className="sitewide-empty-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m20 5 14 8v14l-14 8L6 27V13Z"/><path d="m6 13 14 8 14-8M20 21v14M20 11v6M17 14h6"/></svg></span>
+          <h2>Start your first project</h2><p>No games yet. Start from a playable world, build manually, or use Genie when available.</p>
           <Link className="button primary" href="/create">Create your first game</Link>
         </div>
       ) : (
         <>
           <div className="project-overview" aria-label="Project overview">
-            <div><small>Owned</small><strong>{games.filter(g=>g.ownerId===owner).length}</strong></div>
-            <div><small>Shared with you</small><strong>{games.filter(g=>g.ownerId!==owner).length}</strong></div>
-            <div><small>Drafts / changes</small><strong>{games.filter(g=>['draft','changes'].includes(projectStatus(g))).length}</strong></div>
-            <div><small>Live games</small><strong>{games.filter(g=>g.live!==null).length}</strong></div>
+            <div><small>Owned</small><strong>{games.filter(g=>g.ownerId===owner).length}</strong><span>Your projects</span></div>
+            <div><small>Shared with you</small><strong>{games.filter(g=>g.ownerId!==owner).length}</strong><span>Collaborations</span></div>
+            <div><small>Drafts / changes</small><strong>{games.filter(g=>['draft','changes'].includes(projectStatus(g))).length}</strong><span>Unpublished work</span></div>
+            <div><small>Live games</small><strong>{games.filter(g=>g.live!==null).length}</strong><span>Published versions</span></div>
           </div>
-          {last && <section className="project-continue"><div><p className="eyebrow">Last opened on this browser</p><h2>{last.title}</h2><p className="muted">Pick up where you left off.</p></div><Link className="button primary" href={`/g/${last.id}`}>Resume project</Link></section>}
-          <div className="find">
-            <input type="search" maxLength={100} value={view.q} placeholder="Search your projects" aria-label="Search your projects" onChange={(e) => update({q:e.target.value})} />
-            <select aria-label="Project access" value={view.scope} onChange={e=>update({scope:e.target.value as ViewPreferences['scope']})}>
+          {last && <section className="project-continue"><div className="sitewide-resume-cover art" style={art(last.id)}>{coverUrl(last)&&<img src={coverUrl(last)!} alt="" loading="lazy" />}</div><div className="sitewide-resume-copy"><p className="eyebrow">Last opened on this browser</p><h2>{last.title}</h2><p className="muted">Pick up where you left off. <strong className={`tag is-${projectStatus(last)}`}>{projectStatusLabel[projectStatus(last)]}</strong></p></div><Link className="button primary" href={`/g/${last.id}`}>Resume project <span aria-hidden="true">↗</span></Link></section>}
+          <section className="sitewide-project-library" aria-label="Project library">
+          <div className="sitewide-library-heading"><div><p className="sitewide-creator-kicker">Library <span aria-hidden="true">/</span> Your work</p><h2>All projects</h2></div><p className="muted" aria-live="polite">{shown.length} of {games.length} projects</p></div>
+          <div className="find sitewide-project-filters">
+            <label className="sitewide-filter-search"><span>Search</span><input type="search" maxLength={100} value={view.q} placeholder="Search your projects" aria-label="Search your projects" onChange={(e) => update({q:e.target.value})} /></label>
+            <label><span>Access</span><select aria-label="Project access" value={view.scope} onChange={e=>update({scope:e.target.value as ViewPreferences['scope']})}>
               <option value="all">Owned & shared</option><option value="owned">Owned by me</option><option value="shared">Shared with me</option>
-            </select>
-            <select aria-label="Show" value={view.show} onChange={(e) => update({show:e.target.value as ViewPreferences['show']})}>
+            </select></label>
+            <label><span>Status</span><select aria-label="Show" value={view.show} onChange={(e) => update({show:e.target.value as ViewPreferences['show']})}>
               <option value="all">All games</option>
               <option value="published">Published</option>
               <option value="draft">Drafts</option>
               <option value="changes">Unpublished changes</option>
               <option value="unlisted">Unlisted</option>
-            </select>
-            <select aria-label="Sort" value={view.sort} onChange={(e) => update({sort:e.target.value as ViewPreferences['sort']})}>
+            </select></label>
+            <label><span>Sort</span><select aria-label="Sort" value={view.sort} onChange={(e) => update({sort:e.target.value as ViewPreferences['sort']})}>
               <option value="recent">Recently opened</option>
               <option value="newest">Newest</option>
               <option value="name">Name</option>
               <option value="plays">Most played</option>
-            </select>
-            <span className="spacer" />
-            <button aria-pressed={!view.list} onClick={() => update({list:false})}>Grid</button>
-            <button aria-pressed={view.list} onClick={() => update({list:true})}>List</button>
-            <button className="quiet" onClick={() => update(defaultView)}>Reset filters</button>
+            </select></label>
+            <div className="sitewide-view-actions"><span className="sitewide-filter-caption">View</span><div><button aria-pressed={!view.list} onClick={() => update({list:false})}><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx=".5"/><rect x="9" y="2" width="5" height="5" rx=".5"/><rect x="2" y="9" width="5" height="5" rx=".5"/><rect x="9" y="9" width="5" height="5" rx=".5"/></svg>Grid</button>
+            <button aria-pressed={view.list} onClick={() => update({list:true})}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10M3 8h10M3 13h10"/></svg>List</button></div></div>
+            <button className="quiet sitewide-reset-filters" onClick={() => update(defaultView)}>Reset filters</button>
           </div>
-          <p className="muted" aria-live="polite">{shown.length} of {games.length} projects</p>
           {shown.length ? <GameCards games={shown} mine list={view.list} projectOwner={owner} actions /> : <p className="empty">No projects match these filters.</p>}
+          </section>
         </>
       )}
     </main>
