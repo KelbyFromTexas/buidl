@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DOES, PIECES } from '../../engine/layout.js';
-import { api, type Asset } from './api.ts';
+import { mergeLayouts, sameLayout } from '../../engine/merge.js';
+import { api, type Asset, type News } from './api.ts';
 import type { EditLink } from './GameFrame.tsx';
 import type { SceneInfo, Selected } from './protocol.ts';
 import { applyLive } from './runs.ts';
@@ -12,8 +13,10 @@ const DOING: Record<string, string> = { nothing: 'nothing (the genie can use it)
 const SAVE_AFTER = 3000;
 
 /** The visual editor's panel. The game frame does the editing; this keeps the undo list and saves. */
-export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
-  gameId: string; link: EditLink; locked: boolean; onSaved(): void;
+export function Editor({ gameId, draft, link, locked, onSaved, place, onPlaced, news, others, onSelect }: {
+  gameId: string; draft: number; link: EditLink; locked: boolean; onSaved(): void;
+  /** A version somebody else saved, and what the others have selected. */
+  news: News | null; others: { name: string; on: string }[]; onSelect(key: string): void;
   /** Something from the library to add as soon as the editor is ready. */
   place: Asset | null; onPlaced(): void;
 }) {
@@ -25,7 +28,8 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
   const [filter, setFilter] = useState('');
   const [radius, setRadius] = useState(4);
   const [, redraw] = useState(0);
-  const now = useRef<{ layout: Layout; base: number; past: Layout[]; future: Layout[]; dirty: boolean; timer: number; saving: Promise<void> | null } | null>(null);
+  // `synced` is the layout of version `base`; `shown` the last one the game frame said it has on screen
+  const now = useRef<{ layout: Layout; base: number; synced: Layout; shown: Layout; past: Layout[]; future: Layout[]; dirty: boolean; timer: number; saving: Promise<void> | null } | null>(null);
   const send = (command: Record<string, unknown>) => link.send?.(command);
 
   const addMine = (a: Asset) => send({ do: 'add', what: `asset:${a.id}`, text: a.name });
@@ -37,11 +41,12 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
     if (n.saving) return n.saving.then(save);
     n.dirty = false;
     setState('saving');
-    n.saving = api.putLayout(gameId, n.layout, n.base).then(
-      ({ version, tweaks }) => {
-        n.base = version;
-        applyLive(gameId, version, tweaks); // the running game already shows this version
+    const sent = n.layout;
+    n.saving = api.putLayout(gameId, sent, n.base).then(
+      ({ version, tweaks, layout, sameCode }) => {
         setError('');
+        adopt(sent, layout, version);
+        if (sameCode) applyLive(gameId, version, tweaks); // the running game already shows this version
         setState(n.dirty ? 'unsaved' : 'saved');
         onSaved();
       },
@@ -52,6 +57,21 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
       },
     ).finally(() => { n.saving = null; });
     return n.saving;
+  };
+  /** Takes in what others saved: my unsaved edits stay on top of it, and undo takes back only mine. */
+  const adopt = (from: Layout, theirs: Layout, version: number) => {
+    const n = now.current!;
+    n.base = version;
+    n.synced = theirs;
+    if (sameLayout(from, theirs)) return;
+    const on = (mine: Layout) => mergeLayouts(from, mine, theirs) ?? mine;
+    n.past = n.past.map(on);
+    n.future = n.future.map(on);
+    const next = on(n.layout);
+    if (sameLayout(next, n.layout)) return;
+    n.layout = next;
+    send({ do: 'load', layout: next });
+    redraw((x) => x + 1);
   };
   const touch = () => {
     const n = now.current!;
@@ -74,16 +94,21 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
   useEffect(() => {
     let gone = false;
     api.layout(gameId).then(({ version, layout }) => {
-      if (!gone) now.current = { layout, base: version, past: [], future: [], dirty: false, timer: 0, saving: null };
+      if (!gone) now.current = { layout, base: version, synced: layout, shown: layout, past: [], future: [], dirty: false, timer: 0, saving: null };
       redraw((x) => x + 1);
     }, (e) => setError(e.message));
     link.onScene = setScene;
     link.onLayout = (layout) => {
       const n = now.current;
-      if (!n || JSON.stringify(layout) === JSON.stringify(n.layout)) return;
+      if (!n) return;
+      // the frame may not have had somebody else's edits yet when this one was made
+      const next = mergeLayouts(n.shown, layout, n.layout) ?? layout;
+      n.shown = layout;
+      if (sameLayout(next, n.layout)) return;
       n.past = [...n.past, n.layout].slice(-100);
       n.future = [];
-      n.layout = layout;
+      n.layout = next;
+      if (!sameLayout(next, layout)) send({ do: 'load', layout: next });
       touch();
     };
     link.onUndo = step;
@@ -99,6 +124,17 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
     addMine(place);
     onPlaced();
   }, [ready, place]);
+  // the game on screen can be older than the version just opened
+  useEffect(() => { if (ready && now.current!.base !== draft) send({ do: 'load', layout: now.current!.layout }); }, [ready]);
+  useEffect(() => {
+    const n = now.current;
+    if (!ready || !n || !news?.sameCode || !news.layout || n.saving) return; // a save in progress brings it along
+    if (news.draft !== n.base) adopt(n.synced, news.layout, news.draft);
+    applyLive(gameId, news.draft, news.tweaks ?? {});
+    onSaved();
+  }, [ready, news]);
+  const picked = scene?.selected?.key ?? '';
+  useEffect(() => { onSelect(picked); return () => onSelect(''); }, [picked]);
   // closing the tab with unsaved edits asks first
   useEffect(() => {
     const ask = (e: BeforeUnloadEvent) => { if (now.current?.dirty) e.preventDefault(); };
@@ -122,6 +158,7 @@ export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
       <small aria-live="polite">{error ? <span className="bad">Not saved: {error} <button className="quiet" onClick={() => void save()}>Try again</button></span> : { saved: 'All changes saved', unsaved: 'Saving soon…', saving: 'Saving…' }[state]}</small>
       {scene.lost > 0 && <p className="bad">{scene.lost} earlier edits no longer match anything, because the code around them changed.</p>}
 
+      {selected && others.filter((p) => p.on === selected.key).map((p) => <p key={p.name} className="muted">{p.name} has this selected too. The last change to it wins.</p>)}
       {selected && <Properties key={selected.key} it={selected} set={set} send={send} />}
 
       <h3>Add</h3>

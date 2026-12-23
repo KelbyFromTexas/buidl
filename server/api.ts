@@ -11,6 +11,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
+import * as builders from './builders.ts';
+import { mergeLayouts, sameLayout } from '../engine/merge.js';
+import type { Live } from './live.ts';
 import type { Chain, Intent } from './chain.ts';
 import * as wallets from './wallets.ts';
 import * as tokens from './tokens.ts';
@@ -34,7 +37,7 @@ const MAX_TEXT = 2000;
 export type ApiOptions = {
   auth: Auth; chain: Chain; launcher: Launcher; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
-  trustProxy: boolean; requireLoginToWish: boolean;
+  trustProxy: boolean; requireLoginToWish: boolean; live: Live | null;
 };
 
 const APP_HEADERS = {
@@ -105,10 +108,10 @@ export function createApi(o: ApiOptions) {
     if (!user) throw new HttpError(401, 'Sign in first');
     return user;
   }
-  /** A game the viewer may know about: published, or their own. */
+  /** A game the viewer may know about: published, their own, or one they build. */
   async function visible(id: string, user: User | null): Promise<Game> {
     const game = await store.getGame(id);
-    if (!game || (game.live === null && game.ownerId !== user?.id)) throw new HttpError(404, 'No such game');
+    if (!game || (game.live === null && game.ownerId !== user?.id && !builders.memberOf(game.id, user?.id))) throw new HttpError(404, 'No such game');
     return game;
   }
   async function owned(req: IncomingMessage, id: string): Promise<{ user: User; game: Game }> {
@@ -116,6 +119,42 @@ export function createApi(o: ApiOptions) {
     const game = await visible(id, user);
     if (game.ownerId !== user.id) throw new HttpError(403, 'Only the owner can do that');
     return { user, game };
+  }
+  /** For the work itself: the owner, or a builder in person. A builder's access keys reach only their own games. */
+  async function building(req: IncomingMessage, id: string): Promise<{ user: User; game: Game; member?: string; by?: string }> {
+    const user = signedIn(req);
+    const game = await visible(id, user);
+    if (game.ownerId === user.id) return { user, game };
+    const m = byKey.has(req) ? undefined : builders.memberOf(game.id, user.id);
+    if (!m) throw new HttpError(403, 'Only the owner can do that');
+    return { user, game, member: m.id, by: m.name };
+  }
+  /** Saves an arrangement. If others saved since `base`, both sets of edits are kept. */
+  function saveLayout(id: string, raw: unknown, base: number, by?: string) {
+    // one at a time, so a busy team does not run out of tries; the tries are for saves of other kinds
+    return withLock(`layout:${id}`, () => mergeAndSave(id, raw, base, by));
+  }
+  async function mergeAndSave(id: string, raw: unknown, base: number, by?: string) {
+    for (let attempt = 0; ; attempt++) {
+      const { draft } = (await store.getGame(id))!;
+      const code = await store.readCode(id, draft);
+      let layout: Record<string, unknown> | null = cleanLayout(raw);
+      let sameCode = true;
+      if (base !== draft) {
+        const old = await store.readCode(id, base);
+        layout = mergeLayouts(readLayout(old), layout, readLayout(code));
+        if (!layout) throw new HttpError(409, 'Together with what others added, that is more than one game can hold');
+        sameCode = writeLayout(old, {}) === writeLayout(code, {});
+      }
+      const done = (version: number) => ({ version, tweaks: readTweaks(code), layout, sameCode });
+      if (base !== draft && sameLayout(layout, readLayout(code))) return done(draft);
+      if (o.wisher.isRunning(id)) throw new HttpError(409, 'Wait for the genie to finish');
+      try {
+        return done(await store.saveVersion(id, writeLayout(code, layout), 'Arranged by hand', undefined, draft, by));
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 409) || attempt >= 4) throw err; // somebody else was first: merge again
+      }
+    }
   }
   /** Counts and creates under one lock, so parallel requests cannot all pass the quota. */
   function createWithinQuota(user: User, game: { title: string; template?: string; remixOf?: string }): Promise<Game> {
@@ -332,6 +371,44 @@ export function createApi(o: ApiOptions) {
       return sendJson(res, 200, { ...o.ledger.view(game.id), offers });
     }
 
+    if (head === 'games' && sub === 'builders') {
+      const gid = arg ?? '';
+      // before anything that would tell a stranger whether the game exists
+      if (is('POST', 'games/:/builders')) {
+        const user = signedIn(req);
+        await builders.join(await store.getGame(gid), user, (await readBody(req)).invite);
+        return sendJson(res, 200, {});
+      }
+      if (is('POST', 'games/:/builders/invite')) { const { user, game } = await owned(req, gid); return sendJson(res, 200, await builders.invite(game, user)); }
+      if (is('DELETE', 'games/:/builders/invite')) { await builders.closeInvite((await owned(req, gid)).game.id); return sendJson(res, 200, {}); }
+      if (is('GET', 'games/:/builders')) {
+        // asked by every studio page to learn whether the visitor builds here, so "no" is an answer and not an error
+        const user = signedIn(req);
+        const game = await visible(gid, user);
+        if (game.ownerId !== user.id && (byKey.has(req) || !builders.memberOf(game.id, user.id))) return sendJson(res, 200, { me: null });
+        const { room, ...team } = builders.view(game, user);
+        return sendJson(res, 200, { ...team, room: o.live ? room : null });
+      }
+      const { game, member } = await building(req, gid);
+      if (is('DELETE', 'games/:/builders/:')) {
+        if (member !== undefined && member !== parts[3]) throw new HttpError(403, 'Only the owner can do that');
+        await builders.remove(game.id, parts[3]!);
+        return sendJson(res, 200, {});
+      }
+      // What changed since version `from`: asked every few seconds, so it says little when nothing did.
+      if (is('GET', 'games/:/builders/news')) {
+        const from = Number(url.searchParams.get('from'));
+        const news = { draft: game.draft, live: game.live, busy: o.wisher.isRunning(game.id), rev: builders.rev(game.id) };
+        if (from === game.draft || !Number.isSafeInteger(from) || from < 1) return sendJson(res, 200, news);
+        const [old, code, versions] = await Promise.all([store.readCode(game.id, from), store.readCode(game.id, game.draft), store.listVersions(game.id)]);
+        return sendJson(res, 200, {
+          ...news, by: versions.find((v) => v.n === game.draft)?.by ?? builders.ownerName(game.id), layout: readLayout(code), tweaks: readTweaks(code),
+          sameCode: writeLayout(old, {}) === writeLayout(code, {}),
+        });
+      }
+      throw new HttpError(404, 'Not found');
+    }
+
     if (is('GET', 'play/:')) {
       const found = await store.findSlug(arg ?? '');
       if (!found) throw new HttpError(404, 'No such game');
@@ -342,6 +419,10 @@ export function createApi(o: ApiOptions) {
       if (is('GET', 'games')) {
         if (url.searchParams.get('mine') === '1') {
           return sendJson(res, 200, await store.listGames({ ownerId: signedIn(req).id }));
+        }
+        if (url.searchParams.get('building') === '1') {
+          const games = await Promise.all(builders.builds(signedIn(req).id).map((id) => store.getGame(id)));
+          return sendJson(res, 200, games.filter((g) => g !== null));
         }
         return sendJson(res, 200, await store.discover((url.searchParams.get('q') ?? '').slice(0, 100), url.searchParams.get('sort') ?? 'new'));
       }
@@ -356,25 +437,25 @@ export function createApi(o: ApiOptions) {
       const gid = arg ?? '';
       if (is('GET', 'games/:')) return sendJson(res, 200, await visible(gid, viewer(req)));
       if (is('GET', 'games/:/code')) {
-        const { game } = await owned(req, gid);
+        const { game } = await building(req, gid);
         return sendJson(res, 200, { version: game.draft, code: await store.readCode(game.id, game.draft) });
       }
       if (is('PUT', 'games/:/code')) {
-        const { game } = await owned(req, gid);
+        const { game, by } = await building(req, gid);
         const { code, base } = await readBody(req, store.MAX_CODE_BYTES * 2 + 1024); // JSON escapes make it longer
         if (typeof code !== 'string' || !Number.isSafeInteger(base)) throw new HttpError(400, 'code and base are required');
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
         if (Buffer.byteLength(code) > store.MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
         checkSyntax(code);
-        return sendJson(res, 200, { version: await store.saveVersion(game.id, code, 'Edited by hand', undefined, base as number) });
+        return sendJson(res, 200, { version: await store.saveVersion(game.id, code, 'Edited by hand', undefined, base as number, by) });
       }
       if (is('PUT', 'games/:/settings')) {
-        const { game } = await owned(req, gid);
+        const { game, by } = await building(req, gid);
         const { tweaks } = await readBody(req);
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
         const code = await store.readCode(game.id, game.draft);
         const next = cleanTweaks({ ...readTweaks(code), ...cleanTweaks(tweaks) });
-        const version = await store.saveVersion(game.id, writeTweaks(code, next), 'Settings changed', undefined, game.draft);
+        const version = await store.saveVersion(game.id, writeTweaks(code, next), 'Settings changed', undefined, game.draft, by);
         return sendJson(res, 200, { version, tweaks: next });
       }
       if (is('GET', 'games/:/shares')) {
@@ -387,17 +468,15 @@ export function createApi(o: ApiOptions) {
         return sendJson(res, 200, { url: await o.gamesRepo?.link(game.id) ?? null });
       }
       if (is('GET', 'games/:/layout')) {
-        const { game } = await owned(req, gid);
+        const { game } = await building(req, gid);
         return sendJson(res, 200, { version: game.draft, layout: readLayout(await store.readCode(game.id, game.draft)) });
       }
       if (is('PUT', 'games/:/layout')) {
-        const { game } = await owned(req, gid);
+        const { game, by } = await building(req, gid);
         const { layout, base } = await readBody(req, store.MAX_CODE_BYTES);
         if (!Number.isSafeInteger(base)) throw new HttpError(400, 'base is required');
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
-        const code = await store.readCode(game.id, game.draft);
-        const version = await store.saveVersion(game.id, writeLayout(code, cleanLayout(layout)), 'Arranged by hand', undefined, base as number);
-        return sendJson(res, 200, { version, tweaks: readTweaks(code) });
+        return sendJson(res, 200, await saveLayout(game.id, layout, base as number, by));
       }
       if (is('DELETE', 'games/:')) {
         const { game } = await owned(req, gid);
@@ -447,15 +526,15 @@ export function createApi(o: ApiOptions) {
         }));
       }
       if (is('GET', 'games/:/key')) {
-        const { game } = await owned(req, gid);
-        return sendJson(res, 200, { key: o.auth.draftKey(game.id) });
+        const { game, member } = await building(req, gid);
+        return sendJson(res, 200, { key: o.auth.draftKey(game.id, member) });
       }
       if (is('GET', 'games/:/versions')) {
-        const { game } = await owned(req, gid);
+        const { game } = await building(req, gid);
         return sendJson(res, 200, await store.listVersions(game.id));
       }
       if (is('POST', 'games/:/undo')) {
-        const { game } = await owned(req, gid);
+        const { game } = await building(req, gid);
         const { version } = await readBody(req);
         if (!Number.isSafeInteger(version) || (version as number) < 1) throw new HttpError(400, 'version must be a positive integer');
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
@@ -480,7 +559,7 @@ export function createApi(o: ApiOptions) {
         return o.wisher.run(req, res, ip, user, game, text);
       }
       if (is('POST', 'games/:/playtest')) {
-        const { user, game } = await owned(req, gid);
+        const { user, game } = await building(req, gid);
         return sendJson(res, 200, await o.wisher.playtest(user, game.id));
       }
       if (is('POST', 'games/:/plan')) {

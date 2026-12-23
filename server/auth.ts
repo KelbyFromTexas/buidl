@@ -3,6 +3,7 @@ import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } fro
 import type { KeyObject } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isMember } from './builders.ts';
 import { newId } from './files.ts';
 import { cleanText } from './store.ts';
 
@@ -64,18 +65,20 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
 
   const KEY_TTL = 7 * 24 * 3600;
   // Lets the owner's sandboxed frame and socket reach unpublished versions; a frame cannot send headers.
-  const gameMac = (gameId: string, exp: number) => sign(`draft:${gameId}:${exp}`).toString('base64url');
+  // A builder's key names their membership and dies with it.
+  const gameMac = (gameId: string, exp: number, member = '') => sign(`draft:${gameId}:${exp}${member && `:${member}`}`).toString('base64url');
 
   return {
-    draftKey(gameId: string): string {
+    draftKey(gameId: string, member?: string): string {
       const exp = Math.floor(Date.now() / 1000) + KEY_TTL;
-      return `${exp}.${gameMac(gameId, exp)}`;
+      return `${exp}.${gameMac(gameId, exp, member)}${member ? `.${member}` : ''}`;
     },
     checkDraftKey(gameId: string, key: string | null): boolean {
-      const [exp, mac, extra] = (key ?? '').split('.');
-      if (!exp || !mac || extra !== undefined || !(Number(exp) > Date.now() / 1000)) return false;
+      const [exp, mac, member, extra] = (key ?? '').split('.');
+      if (!exp || !mac || member === '' || extra !== undefined || !(Number(exp) > Date.now() / 1000)) return false;
+      if (member !== undefined && !isMember(gameId, member)) return false;
       const given = Buffer.from(mac);
-      const want = Buffer.from(gameMac(gameId, Number(exp)));
+      const want = Buffer.from(gameMac(gameId, Number(exp), member));
       return given.length === want.length && timingSafeEqual(given, want);
     },
     /** Lets somebody who may enter a game with a door load its published version, for six hours. Opens no draft. */

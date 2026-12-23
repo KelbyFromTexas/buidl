@@ -1,0 +1,118 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import './builders.css';
+import { api, type Game, type Team } from './api.ts';
+import { auth } from './auth.ts';
+import { Link } from './router.tsx';
+import { MAX_SAY, type Here, type Together } from './team.ts';
+import { ShareLink } from './ui.tsx';
+
+const DOING = { play: 'playing', world: 'editing the world', code: 'in the code' };
+
+/** The live layer runs in this hidden frame, away from the login and wallet on this page. */
+export function LiveFrame({ gameOrigin, t }: { gameOrigin: string; t: Together }) {
+  return t.room ? <iframe ref={t.frame} hidden title="Live connection" sandbox="allow-scripts" referrerPolicy="no-referrer" src={`${gameOrigin}/live`} /> : null;
+}
+
+export function HereNow({ here, onOpen }: { here: Here[]; onOpen(): void }) {
+  if (!here.length) return null;
+  return (
+    <button className="quiet team-here" onClick={onOpen} aria-label={`Building with you: ${here.map((p) => p.name).join(', ')}`}>
+      {here.slice(0, 5).map((p) => <span key={p.id} className="team-badge" title={`${p.name}, ${DOING[p.at]}`}>{[...p.name][0]?.toUpperCase()}</span>)}
+      {here.length > 5 && <small>+{here.length - 5}</small>}
+    </button>
+  );
+}
+
+export function Builders({ gameId, team, t, onChanged }: { gameId: string; team: Team; t: Together; onChanged(): Promise<void> }) {
+  const [link, setLink] = useState('');
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const owner = team.me === 'owner';
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  const say = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    t.say(text.trim());
+    setText('');
+  };
+  return (
+    <section className="team-panel">
+      <h3>Builders</h3>
+      {error && <p className="bad" role="alert">{error}</p>}
+      {team.people.length > 1 ? (
+        <ul>
+          {team.people.map((p) => {
+            const now = t.here.find((h) => h.id === p.id);
+            const me = p.id === team.me;
+            return (
+              <li key={p.id}>
+                <span>{p.name}{me && ' (you)'}<small>{p.id === 'owner' ? 'Owner' : 'Builder'}{now ? `, ${DOING[now.at]}` : ''}</small></span>
+                {p.id !== 'owner' && (owner || me) && (
+                  <button className="quiet bad" disabled={busy}
+                    onClick={() => confirm(me ? 'Stop building this game? You need a new invite to come back.' : `Remove ${p.name}? They lose access right away.`) && void act(() => api.removeBuilder(gameId, p.id))}>
+                    {me ? 'Leave' : 'Remove'}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="muted">Invite people to build this game with you.</p>}
+      {owner && (
+        <>
+          <p className="muted">Builders can edit the world and the code, test, and restore versions. Only you can publish, make wishes, and manage money and tokens.</p>
+          {link && team.inviteEnds && <ShareLink path={link} />}
+          {team.inviteEnds && <small>Anyone with the link can join until {new Date(team.inviteEnds).toLocaleDateString()}.</small>}
+          <div className="row wrap">
+            <button className={team.inviteEnds ? '' : 'primary'} disabled={busy} onClick={() => act(async () => setLink(`/join/${gameId}#${(await api.inviteBuilders(gameId)).invite}`))}>
+              {team.inviteEnds ? 'Replace the link' : 'Make an invite link'}
+            </button>
+            {team.inviteEnds && <button disabled={busy} onClick={() => act(async () => { await api.closeInvite(gameId); setLink(''); })}>Close the link</button>}
+          </div>
+        </>
+      )}
+      {t.room && (
+        <>
+          <h3>Chat</h3>
+          {!t.on && <p className="muted">Live chat is not connected. Building still works.</p>}
+          <ul className="team-chat" aria-live="polite">
+            {t.said.map((s) => <li key={s.key}><b>{s.name}</b> {s.text}</li>)}
+          </ul>
+          <form className="row" onSubmit={say}>
+            <input value={text} maxLength={MAX_SAY} disabled={!t.on} placeholder="Say something" aria-label="Chat message" onChange={(e) => setText(e.target.value)} />
+            <button disabled={!t.on || !text.trim()}>Send</button>
+          </form>
+          <small>Messages are not saved, and go through Multiplayer Agent, an outside service.</small>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** On the home page: games of other people that the visitor builds. */
+export function Building() {
+  const userId = auth.use().user?.id;
+  const [games, setGames] = useState<Game[]>([]);
+  useEffect(() => {
+    if (userId) api.building().then(setGames, () => {});
+    else setGames([]);
+  }, [userId]);
+  if (!games.length) return null;
+  return (
+    <section>
+      <h2>Building with others</h2>
+      <ul className="team-games">{games.map((g) => <li key={g.id}><Link href={`/g/${g.id}`}>{g.title}</Link></li>)}</ul>
+    </section>
+  );
+}

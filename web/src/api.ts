@@ -20,7 +20,13 @@ export type Game = {
 /** Where friends play it. */
 export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
 export type Template = { name: string; title: string; blurb: string };
-export type Version = { n: number; note: string; at: number };
+export type Version = { n: number; note: string; at: number; by?: string };
+/** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
+export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null };
+export type News = {
+  draft: number; live: number | null; busy: boolean; rev: number;
+  by?: string; sameCode?: boolean; layout?: Record<string, unknown>; tweaks?: Record<string, unknown>;
+};
 export type Wish = {
   id: string;
   userId: string;
@@ -144,7 +150,7 @@ export const api = {
   files: (id: string) => get<{ url: string | null }>(`${g(id)}/files`),
   layout: (id: string) => get<{ version: number; layout: Record<string, unknown> }>(`${g(id)}/layout`),
   putLayout: async (id: string, layout: Record<string, unknown>, base: number) =>
-    (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,
+    (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown>; layout: Record<string, unknown>; sameCode: boolean }>,
   remove: (id: string) => send(g(id), undefined, 'DELETE'),
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
   library: () => get<Library>('/api/assets'),
@@ -190,6 +196,16 @@ export const api = {
   keys: () => get<Key[]>('/api/keys'),
   makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
+  // building together
+  /** Null when the visitor does not build this game. */
+  team: async (id: string) => { const t = await get<Team | { me: null }>(`${g(id)}/builders`); return t.me === null ? null : t; },
+  news: (id: string, from: number) => get<News>(`${g(id)}/builders/news?from=${from}`),
+  building: () => get<Game[]>('/api/games?building=1'),
+  inviteBuilders: (id: string) => post<{ invite: string; ends: number }>(`${g(id)}/builders/invite`),
+  closeInvite: (id: string) => send(`${g(id)}/builders/invite`, undefined, 'DELETE'),
+  joinBuilders: (id: string, invite: string) => post(`${g(id)}/builders`, { invite }),
+  removeBuilder: (id: string, member: string) => send(`${g(id)}/builders/${member}`, undefined, 'DELETE'),
+
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),

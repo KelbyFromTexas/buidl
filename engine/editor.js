@@ -14,6 +14,7 @@ export function createEditor({ world, stage, post }) {
   surface.style.cssText = 'position:fixed;inset:0;touch-action:none;z-index:5';
   const overlay = new THREE.Scene(); // drawn after the game, so the game's own scene is never touched
   let on = false, tool = 'move', snap = true, selected = null, pressed = null, stroke = null, orbit, gizmo, radius = 4;
+  let waiting = null; // a layout from the studio that came while something was being dragged
   let base = 1; // the size of the selected thing at 1x
   const marks = new Map(); // key -> mesh for zones and the start point
   const frame = new THREE.Box3Helper(new THREE.Box3(), 0xffd166);
@@ -106,6 +107,7 @@ export function createEditor({ world, stage, post }) {
   }
   /** Every edit goes through here: rebuild from the data, so the screen always shows what will be saved. */
   function commit(layout, key = selected) {
+    waiting = null; // the studio merges this edit into it and sends the result
     stage.load(layout);
     markers();
     post('layout', { layout: stage.layout });
@@ -166,6 +168,7 @@ export function createEditor({ world, stage, post }) {
       const { list, full } = stroke;
       stroke = null;
       if (list.length) commit({ ...stage.layout, land: [...(stage.layout.land ?? []), ...list] });
+      if (waiting) { const m = waiting; waiting = null; run(m); }
       if (full) world.hud.toast('That is all the shaping one game can hold');
       return;
     }
@@ -230,7 +233,13 @@ export function createEditor({ world, stage, post }) {
       const { h, ...e } = stage.read(selected), n = id();
       commit({ ...stage.layout, added: [...stage.layout.added, { ...stage.layout.added.find((a) => a.id === e.id), id: n, x: e.x + 2, z: e.z + 2 }] }, `a:${n}`);
     } else if (m.do === 'set' && selected && m.patch && typeof m.patch === 'object') commit(stage.changed(selected, m.patch));
-    else if (m.do === 'load') { stage.load(m.layout); markers(); select(selected); }
+    else if (m.do === 'load') {
+      if (gizmo.dragging || stroke) return void (waiting = m);
+      stage.load(m.layout);
+      markers();
+      select(selected);
+      post('layout', { layout: stage.layout }); // so the studio knows which one is on screen
+    }
   }
 
   return {
@@ -254,6 +263,7 @@ export function createEditor({ world, stage, post }) {
         orbit.enabled = !e.value;
         if (e.value && gizmo.object) gizmo.object.userData.wasScale = gizmo.object.scale.x;
         if (!e.value) dropped();
+        if (!e.value && waiting) { const m = waiting; waiting = null; run(m); }
       });
       gizmo.addEventListener('objectChange', dragged);
       overlay.add(gizmo.getHelper());

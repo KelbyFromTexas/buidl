@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, playPath, type Game, type Template } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
+import { Building } from '../Builders.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Lamp, Notice } from '../ui.tsx';
 
@@ -118,6 +119,7 @@ export function Home() {
           <Games games={mine} mine />
         </section>
       )}
+      <Building />
       <section>
         <h2>Published worlds</h2>
         <div className="row find">

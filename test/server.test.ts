@@ -937,7 +937,7 @@ describe('studio', () => {
     assert.match(await store.readCode(id, 'draft'), /export const tweaks = \{"speed":9,"sky":"night"\};/);
   });
 
-  test('only the owner arranges the world, and a stale save is refused', async () => {
+  test('only the owner arranges the world, and a stale save keeps what was saved meanwhile', async () => {
     const owner = await guest('o');
     const { token } = await guest('x');
     const { id } = await newGame(owner.token);
@@ -951,9 +951,11 @@ describe('studio', () => {
     assert.equal((await put({ layout, base: 1 }, token)).status, 403);
     assert.equal((await put({ layout })).status, 400);
     assert.equal((await put({ layout, base: 1 })).json.version, 2);
-    assert.equal((await put({ layout: {}, base: 1 })).status, 409);
-    assert.deepEqual((await api(url, { token: owner.token })).json, { version: 2, layout: { spawn: { x: 3, z: 4, r: 0 } } });
-    assert.equal((await put({ layout: {}, base: 2 })).json.version, 3);
+    const stale = (await put({ layout: { zones: [{ id: 'z', name: 'goal', x: 1, z: 1 }] }, base: 1 })).json;
+    assert.deepEqual([stale.version, stale.layout.spawn.x, stale.layout.zones[0].name], [3, 3, 'goal']);
+    assert.equal((await put({ layout: {}, base: 99 })).status, 404);
+    assert.deepEqual((await api(url, { token: owner.token })).json, { version: 3, layout: stale.layout });
+    assert.equal((await put({ layout: {}, base: 3 })).json.version, 4);
     assert.doesNotMatch(await store.readCode(id, 'draft'), /layout/);
   });
 

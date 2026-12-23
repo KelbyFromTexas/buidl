@@ -8,6 +8,8 @@ import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { liveFromEnv } from './live.ts';
+import type { Live } from './live.ts';
 import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
 import { createChain, networksFromEnv } from './chain.ts';
@@ -37,6 +39,7 @@ export type ServerOptions = {
   ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number;
   trustProxy?: boolean; requireLoginToWish?: boolean;
+  live?: Live | null;
 };
 
 const num = (value: string | undefined, fallback: number) => {
@@ -56,6 +59,7 @@ function listen(server: Server, port: number, host: string): Promise<number> {
 
 export async function startServers(o: ServerOptions = {}) {
   const env = process.env;
+  const live = o.live === undefined ? liveFromEnv(env) : o.live;
   const host = o.host ?? (env.HOST || '127.0.0.1');
   const appServer = createServer();
   const gameServer = createServer();
@@ -118,14 +122,14 @@ export async function startServers(o: ServerOptions = {}) {
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
-    trustProxy,
+    trustProxy, live,
     requireLoginToWish: o.requireLoginToWish ?? env.GENIE_REQUIRE_LOGIN === '1',
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
   });
   const mayPlay = async (id: string, key: string | null) => !(await tokens.settings(id))?.door || auth.checkPlayPass(id, key) || auth.checkDraftKey(id, key);
   const frame = {
-    appOrigin, gameOrigin,
+    appOrigin, gameOrigin, live,
     engineDir: o.engineDir ?? path.join(ROOT, 'engine'),
     threeDir: o.threeDir ?? path.join(ROOT, 'node_modules', 'three'),
     rapierDir: path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist'),

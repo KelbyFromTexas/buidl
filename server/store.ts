@@ -18,7 +18,7 @@ export type Game = {
 };
 /** A pack in a game, on the terms it was got under. */
 export type Use = { pack: string; title: string; by: string; license: string; share: number; items: string[] }; // items: asset ids and add-on names
-export type Version = { n: number; note: string; at: number };
+export type Version = { n: number; note: string; at: number; by?: string }; // by: a builder, when it was not the owner
 export type Template = { name: string; title: string; blurb: string };
 type Stored = Version & { parent?: number; wish?: string; summary?: string; remember?: string[] };
 
@@ -183,14 +183,14 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
   return readFile(codeFile(id, n), 'utf8');
 }
 
-export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number): Promise<number> {
+export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number, by?: string): Promise<number> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     if (base !== undefined && base !== game.draft) throw new HttpError(409, 'The game changed while you were editing');
     if (typeof code !== 'string' || Buffer.byteLength(code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
     const versions = await readVersions(id);
     const n = versions.reduce((m, v) => Math.max(m, v.n), 0) + 1;
-    versions.push({ n, note: cleanText(note, 200), at: Date.now(), parent: game.draft, ...meta });
+    versions.push({ n, note: cleanText(note, 200), at: Date.now(), parent: game.draft, ...meta, ...(by ? { by } : {}) });
     // Drop the oldest code once the history is long, never the draft or the live one.
     while (versions.length > MAX_VERSIONS) {
       const i = versions.findIndex((v) => v.n !== n && v.n !== game.live);
@@ -207,7 +207,7 @@ export function saveVersion(id: string, code: string, note: string, meta?: { wis
 
 export async function listVersions(id: string): Promise<Version[]> {
   await mustGet(id);
-  return (await readVersions(id)).map(({ n, note, at }) => ({ n, note, at }));
+  return (await readVersions(id)).map(({ n, note, at, by }) => ({ n, note, at, ...(by ? { by } : {}) }));
 }
 
 /** The wishes that led to the current draft, oldest first. Undone branches are left out. */

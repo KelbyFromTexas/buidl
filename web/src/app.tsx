@@ -3,6 +3,7 @@ import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
+import { Join } from './pages/Join.tsx';
 import { Packs } from './pages/Packs.tsx';
 import { Play, PlayNamed } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
@@ -61,6 +62,7 @@ export function App() {
   }, []);
 
   const named = /^\/play\/([a-z0-9-]{3,40})\/?$/.exec(path);
+  const join = /^\/join\/([a-z0-9]{10})\/?$/.exec(path);
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   return (
     <>
@@ -103,6 +105,8 @@ export function App() {
         <Tools />
       ) : path === '/me' ? (
         <Profile />
+      ) : join ? (
+        <Join key={join[1]} id={join[1]!} />
       ) : named ? (
         <PlayNamed key={named[1]} config={config} slug={named[1]!} />
       ) : game?.[1] === 'g' ? (
