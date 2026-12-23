@@ -1,6 +1,10 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { CommandPalette } from './CommandPalette.tsx';
+import { Cubes } from './Cubes.tsx';
+import { Create } from './pages/Create.tsx';
+import { Games } from './pages/Games.tsx';
 import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
 import { Packs } from './pages/Packs.tsx';
@@ -9,7 +13,7 @@ import { Profile } from './pages/Profile.tsx';
 import { Studio } from './pages/Studio.tsx';
 import { Tools } from './pages/Tools.tsx';
 import { Link, usePath } from './router.tsx';
-import { Lamp, Notice, SignInDialog } from './ui.tsx';
+import { Notice, SignInDialog } from './ui.tsx';
 import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
 
@@ -48,11 +52,14 @@ const start = () =>
     return config;
   }));
 
+const NAV = [['/', 'Discover'], ['/create', 'Create'], ['/games', 'My Games'], ['/packs', 'Marketplace']] as const;
+
 export function App() {
   const path = usePath();
   const { user, asking, privyWanted, restoring } = auth.use();
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
+  const [palette, setPalette] = useState(false);
   useEffect(() => {
     start().then(setConfig, (e) => {
       boot = null;
@@ -64,13 +71,21 @@ export function App() {
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   return (
     <>
-      <header>
-        <Link href="/" className="brand">
-          <Lamp />
-          Genie
+      <header className="shell">
+        <Link href="/" className="brand" aria-label="BUIDL home">
+          <Cubes size={34} />
+          BUIDL
         </Link>
+        <nav aria-label="Main">
+          {NAV.map(([to, label]) => (
+            <Link key={to} href={to} aria-current={path === to ? 'page' : undefined}>{label}</Link>
+          ))}
+        </nav>
         <span className="spacer" />
-        <Link className="who" href="/packs">Packs</Link>
+        <button className="finder" aria-label="Open command palette" onClick={() => setPalette(true)}>
+          <span>Find anything</span>
+          <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+        </button>
         {user ? (
           <>
             <Link className="who" href="/me">{user.name}</Link>
@@ -91,10 +106,14 @@ export function App() {
       </header>
       {!config ? (
         <main className="center">
-          {error ? <Notice bad>The lamp is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Lighting the lamp…</p>}
+          {error ? <Notice bad>BUIDL is unreachable: {error}. Reload to try again.</Notice> : <p className="muted">Loading BUIDL…</p>}
         </main>
       ) : path === '/' ? (
         <Home />
+      ) : path === '/create' ? (
+        <Create config={config} />
+      ) : path === '/games' ? (
+        <Games />
       ) : path === '/dev' ? (
         <Dev />
       ) : path === '/packs' ? (
@@ -117,6 +136,7 @@ export function App() {
           </Link>
         </main>
       )}
+      {config && <CommandPalette open={palette} onOpen={setPalette} />}
       <WalletDesk />
       {asking && <SignInDialog privy={!!config?.privyAppId} />}
       {privyWanted && config?.privyAppId && (

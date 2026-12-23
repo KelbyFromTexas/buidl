@@ -30,7 +30,7 @@ const add = (gameId: string, kind: ChatItem['kind'], text: string, ok?: boolean)
 
 export async function runWish(gameId: string, text: string, wishId?: string): Promise<void> {
   if (runs.get()[gameId]?.running) return;
-  update(gameId, () => ({ running: true, status: 'Rubbing the lamp…' }));
+  update(gameId, () => ({ running: true, status: 'Sending to Genie…' }));
   add(gameId, 'wish', text);
   let ended = false;
   const onEvent = (e: GenieEvent) => {

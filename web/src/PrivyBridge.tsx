@@ -49,7 +49,7 @@ function Bridge() {
     // our own window has just shown what this is, so Privy's does not show it again
     const options = { uiOptions: { showWalletUIs: false } };
     setPrivySigner({
-      name: 'Genie wallet',
+      name: 'BUIDL wallet',
       connect: async () => address,
       signMessage: async (a, message) => (await held.current.signMessage({ message, wallet: mine(a), options })).signature,
       signTransaction: async (a, transaction, network) => (await held.current.signTransaction({ transaction, wallet: mine(a), chain: `solana:${network}` as 'solana:devnet', options })).signedTransaction,

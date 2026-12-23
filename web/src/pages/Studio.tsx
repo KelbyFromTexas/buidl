@@ -4,6 +4,7 @@ import { auth, playerFor, type Config } from '../auth.ts';
 import { Assets } from '../Assets.tsx';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
+import { Cubes, type CubeState } from '../Cubes.tsx';
 import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
@@ -12,7 +13,7 @@ import { idle, runs, runWish } from '../runs.ts';
 import { Link, navigate } from '../router.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
-import { Lamp, Notice, ShareLink } from '../ui.tsx';
+import { Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 import { justDeleted } from './Home.tsx';
 
@@ -60,7 +61,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       const g = await api.game(id);
       setError('');
       setGame(g);
-      document.title = `${g.title} · Genie studio`;
+      document.title = `${g.title} · BUIDL Studio`;
       if (g.ownerId === auth.get().user?.id) {
         const { key } = await api.draftKey(id);
         setDraftKey((old) => old || key); // changing it would reload the game
@@ -180,6 +181,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     : last
       ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
       : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+  // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
+  const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
   return (
     <main className="studio">
@@ -187,18 +190,24 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
         <span className="spacer" />
+        <div className="tools" role="group" aria-label="Build">
         <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
         <button aria-pressed={drawer === 'assets'} onClick={() => toggle('assets')}>Library</button>
         <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
+        </div>
+        <div className="tools" role="group" aria-label="Project">
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
         <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>
         <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
+        </div>
+        <div className="tools" role="group" aria-label="Playback">
         <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
         <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
         <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
+        </div>
         <button className="primary" disabled={busy || run.running || game.live === game.draft} onClick={() => change(() => api.publish(id))}>
           {game.live === game.draft ? 'Published' : 'Publish'}
         </button>
@@ -211,6 +220,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         </div>
       )}
       <div className="stage">
+        <div className="viewport">
         {draftKey && <GameFrame
           key={reload}
           gameOrigin={config.gameOrigin}
@@ -238,6 +248,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               </button>
             </div>
           )}
+        </div>
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (
@@ -310,7 +321,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         )}
         {plan && <Steps plan={plan} running={run.running} failed={last?.kind === 'error'} onBuild={(step) => wish(step)} onChange={setPlan} />}
         <div className="line">
-          <Lamp size={30} />
+          <Cubes size={40} state={cubes} label={`Genie: ${cubes}`} />
           <textarea
             ref={input}
             value={text}
