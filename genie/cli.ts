@@ -139,7 +139,7 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   const ask = deps.ask ?? askCli;
   const meter = deps.meter;
   const timed = <T>(key: 'context' | 'test', work: () => Promise<T>) => (meter ? meter.time(key, work) : work());
-  const system = await timed('context', () => systemPrompt('claude-cli'));
+  const system = await timed('context', () => systemPrompt('claude-cli', o.wish));
   const base = wishPrompt(o);
   let input = base;
   let file = o.code; // what edit blocks apply to
@@ -154,7 +154,7 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; 
   async function review(done: WishResult, image: Buffer): Promise<WishResult | null> {
     try {
       const reply = await request(
-        `${wishPrompt({ ...o, code: done.code })}\n\nThis wish has been carried out and the game passes its test; the screenshot shows it running. If the wished change is visible and framed well, reply with just OK. Otherwise fix it with edit blocks.`,
+        `${wishPrompt({ ...o, code: done.code })}\n\nThis wish has been carried out and the game passes its test; the screenshot shows it running. Inspect the visible result against the relevant professional playbook: framing, readability, hierarchy, visible requested changes and coherent art direction. If it looks right and no visible issues need fixing, reply with just OK. Otherwise fix it with edit blocks. Do not claim game mechanics are verified by a screenshot.`,
         image);
       if (!reply.includes('<<<<<<< SEARCH')) return null;
       const fixed = applyBlocks(done.code, reply).code;

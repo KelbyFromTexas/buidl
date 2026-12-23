@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WishInput } from './types.ts';
+import { professionalGuidance } from './professional-skills.ts';
 
 const API_DOC = path.join(import.meta.dirname, '..', 'engine', 'API.md');
 export const MAX_CODE_CHARS = 200_000;
@@ -88,7 +89,7 @@ const HOW: Record<Provider, string> = {
 Change the file with edit_game (targeted replacements: prefer this, it leaves the rest of the game untouched) or
 write_game (the whole file, only when most of it has to change). Then call test_game. It runs the game in a real headless browser with scripted input and returns
 errors and a screenshot. Look at the screenshot: check that what you added is actually visible and framed well by
-the camera. Fix problems and test again. Finish only after test_game passes on the final file.
+the camera. Use optional compact or extended profiles if useful for the wish, but do not imply a compact viewport is a physical device test. Fix problems and test again. Finish only after the standard test_game passes on the final file.
 Then reply with one to three short sentences to the player saying what changed and how to try it. Plain text,
 no markdown, no code, friendly and a little genie-like.`,
   'claude-cli': `## How to reply
@@ -105,9 +106,9 @@ sentences to the player saying what changed and how to try it. Plain text, frien
 you will not do the wish, reply with the reason and no blocks.`,
 };
 
-export async function systemPrompt(provider: Provider): Promise<string> {
-  const api = await readFile(API_DOC, 'utf8');
-  return `${RULES}\n\n${HOW[provider]}\n\n# Engine reference (engine/API.md)\n\n${api}`;
+export async function systemPrompt(provider: Provider, wish = ''): Promise<string> {
+  const [api, craft] = await Promise.all([readFile(API_DOC, 'utf8'), professionalGuidance(wish)]);
+  return `${RULES}\n\n${HOW[provider]}\n\n${craft}\n\n# Engine reference (engine/API.md)\n\n${api}`;
 }
 
 export function wishPrompt(o: Pick<WishInput, 'code' | 'wish' | 'history' | 'memory' | 'assets' | 'tokenSettings' | 'layoutDescription'>): string {
