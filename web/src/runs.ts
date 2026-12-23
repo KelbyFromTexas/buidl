@@ -25,6 +25,10 @@ function update(gameId: string, patch: (r: Run) => Partial<Run>) {
 }
 /** Settings changed by hand take the same live path as the genie's. */
 export const applyLive = (gameId: string, version: number, tweaks: Record<string, unknown>) => update(gameId, () => ({ live: { version, tweaks } }));
+/** Only the first transition to this version can reuse the running game. History restores need a fresh frame. */
+export function consumeLive(gameId: string, live: NonNullable<Run['live']>) {
+  if (runs.get()[gameId]?.live === live) update(gameId, () => ({ live: undefined }));
+}
 const add = (gameId: string, kind: ChatItem['kind'], text: string, ok?: boolean) =>
   update(gameId, (r) => ({ items: [...r.items, { key: ++key, kind, text, ok }].slice(-100) }));
 

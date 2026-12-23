@@ -1,4 +1,21 @@
 /** Pure helpers for the file the Genie is editing. */
+import { describeLayout, readLayout, writeLayout } from '../engine/layout.js';
+import { readTweaks, writeTweaks } from '../engine/tweaks.js';
+
+/** The model only needs a summary of hand placements. The tester and the saved game need the same file. */
+export function gameSource(original: string) {
+  const layout = readLayout(original);
+  const placed = Object.keys(layout).length > 0;
+  const tweaks = readTweaks(original);
+  return {
+    code: placed ? writeLayout(original, {}) : original,
+    layoutDescription: placed ? describeLayout(layout) : undefined,
+    assemble(candidate: string) {
+      if (Object.keys(tweaks).length && !Object.keys(readTweaks(candidate)).length) candidate = writeTweaks(candidate, tweaks);
+      return placed ? writeLayout(candidate, layout) : candidate;
+    },
+  };
+}
 
 export function applyEdit(code: string, oldText: string, newText: string, all = false): string {
   if (!oldText) throw new Error('old_string is empty');

@@ -164,6 +164,8 @@ export function createRooms(o: {
           shared: r.shared, kept: r.kept,
         }));
         broadcast(r, { t: 'join', player: { id: me.id, name: me.name, avatar: me.avatar, state: null } }, me.id);
+        // Watchers can be here before the first player, including after everybody left.
+        if (r.players.size === 1 && r.watchers.size) broadcast(r, { t: 'host', hostId: me.id }, me.id);
       } else if (m.t === 'state' && m.s !== undefined) {
         me.state = m.s;
         broadcast(r, { t: 'state', id: me.id, s: m.s }, me.id);
@@ -199,7 +201,7 @@ export function createRooms(o: {
         r.players.delete(me.id);
         broadcast(r, { t: 'leave', id: me.id });
         const next = hostId(r);
-        if (wasHost && next) broadcast(r, { t: 'host', hostId: next });
+        if (wasHost) broadcast(r, { t: 'host', hostId: next ?? '' });
       }
       if (!r.sockets.size && !r.watchers.size && rooms.get(key) === r) rooms.delete(key);
     });

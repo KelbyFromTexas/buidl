@@ -1,8 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { estimate } from './budget.ts';
 import { applyEdit, takeMemory, tidySummary } from './code.ts';
-import type { Usage } from './metrics.ts';
+import type { Meter } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
-import { GenieError, SPENT } from './types.ts';
+import { BudgetError, GenieError, SPENT } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-6';
@@ -37,7 +38,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-export type ApiDeps = { client: Pick<Anthropic, 'messages'>; test: Tester; model?: string; use?: (u: Usage, model: string) => void };
+export type ApiDeps = { client: Pick<Anthropic, 'messages'>; test: Tester; model?: string; meter?: Meter };
 
 export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResult> {
   const model = deps.model ?? (process.env.GENIE_MODEL || DEFAULT_MODEL);
@@ -59,7 +60,8 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     if (++tests > MAX_TESTS) throw new Exhausted();
     o.onEvent({ type: 'status', text: 'Trying the game out...' });
     const tested = code;
-    const result = await deps.test(tested, { signal: o.signal });
+    const play = () => deps.test(tested, { signal: o.signal });
+    const result = await (deps.meter ? deps.meter.time('test', play) : play());
     o.signal?.throwIfAborted();
     o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
     if (result.ok && tested !== o.code) passing = tested;
@@ -120,8 +122,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         for (const text of pending) o.onEvent({ type: 'say', text });
         pending = [];
       };
-      let message: Anthropic.Message;
-      try {
+      const request = async () => {
         const stream = deps.client.messages.stream({
           model,
           max_tokens: 64_000,
@@ -136,14 +137,21 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         stream.on('streamEvent', (e) => {
           if (e.type === 'content_block_start' && e.content_block.type === 'tool_use') flush();
         });
-        message = await stream.finalMessage();
+        const reply = await stream.finalMessage();
+        const u = reply.usage;
+        if (u) deps.meter?.use({ input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0 }, model);
+        return reply;
+      };
+      let message: Anthropic.Message;
+      try {
+        message = deps.meter
+          ? await deps.meter.time('model', request, estimate(model, Buffer.byteLength(system) + Buffer.byteLength(JSON.stringify(messages)), 64_000))
+          : await request();
         streamFailures = 0;
-        const u = message.usage;
-        if (u) deps.use?.({ input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0 }, model);
       } catch (err) {
         o.signal?.throwIfAborted();
-        // Unparseable eager tool input or a dropped connection: ask again. API errors are final (the SDK retries them itself).
-        if (err instanceof Anthropic.APIError || ++streamFailures > 2) throw err;
+        // A dropped stream may be retried only through the budget check.
+        if (err instanceof GenieError || err instanceof Anthropic.APIError || ++streamFailures > 2) throw err;
         continue;
       }
 
@@ -183,6 +191,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     }
     throw new Exhausted();
   } catch (err) {
+    if (err instanceof BudgetError && passing !== null) return { code: passing, summary: 'The budget ran out, so this is the last version that worked.' };
     if (!(err instanceof Exhausted)) throw err;
     // Out of turns: hand over the last version that worked, if any.
     if (passing !== null) return { code: passing, summary: 'The Genie ran out of time polishing, so this is the last version that worked.' };

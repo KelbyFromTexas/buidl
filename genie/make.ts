@@ -2,25 +2,24 @@
 // locked-down browser turns into a PNG, or a short recipe that is rendered to a WAV here.
 import Anthropic from '@anthropic-ai/sdk';
 import { askCli, FAST_MODEL, SMALL_MODEL } from './cli.ts';
-import { dailyBudget } from './cost.ts';
-import { meter, spentToday } from './metrics.ts';
+import { estimate } from './budget.ts';
+import { meter } from './metrics.ts';
 import { launch, testGame } from './test-game.ts';
 import { GenieError } from './types.ts';
 import type { Purse } from './types.ts';
 
 async function ask(mode: 'api' | 'claude-cli', route: string, system: string, text: string, model: string, signal: AbortSignal, purse?: Purse): Promise<string> {
-  if (await spentToday() >= dailyBudget()) throw new GenieError('The Genie has spent today\'s budget. Making opens again tomorrow.');
   const run = meter(purse);
   run.m.route = route;
   let ok = false;
   try {
     const reply = await run.time('model', async () => {
       if (mode === 'claude-cli') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
-      const m = await new Anthropic().messages.create({ model, max_tokens: 16_000, system, messages: [{ role: 'user', content: text }] }, { signal });
+      const m = await new Anthropic({ maxRetries: 0 }).messages.create({ model, max_tokens: 16_000, system, messages: [{ role: 'user', content: text }] }, { signal });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
       if (m.stop_reason === 'refusal') throw new GenieError('The Genie will not make that. Try something else.');
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-    });
+    }, estimate(model, Buffer.byteLength(system) + Buffer.byteLength(text), 16_000));
     ok = true;
     return reply;
   } finally {

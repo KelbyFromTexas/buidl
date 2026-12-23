@@ -2,7 +2,7 @@
 // only run with company get run: joining, shared state, events, and the player who is not the host.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { APP, GAME, launch, serve } from './test-game.ts';
+import { APP, GAME, launch, serve, NO_POINTER_LOCK } from './test-game.ts';
 
 export type DuoResult = { ok: boolean; errors: string[]; players: number; messages: Record<string, number> };
 
@@ -27,6 +27,7 @@ addEventListener('message', (ev) => {
     room.players.set(i, { id: 'p' + i, name: 'Bot ' + (i + 1), state: null });
     net(i, { t: 'welcome', id: 'p' + i, hostId: host(), players: list, shared: room.shared });
     others(i, { t: 'join', player: room.players.get(i) });
+    if (frames.length < 2) start();
   } else if (!me) return;
   else if (t === 'state') { seen.turns[i]++; me.state = m.msg.s; others(i, { t: 'state', id: me.id, s: m.msg.s }); }
   else if (t === 'shared' && me.id === host()) { room.shared = m.msg.s; others(i, { t: 'shared', s: m.msg.s }); }
@@ -36,7 +37,9 @@ addEventListener('message', (ev) => {
     else room.players.forEach((p, j) => p.id === m.msg.to && j !== i && net(j, out));
   }
 });
-for (let i = 0; i < 2; i++) {
+// Player 2 starts only once player 1 has joined, so player 1 is always the host. Started together,
+// either could say hello first and both would be told they are the host.
+function start() {
   const f = document.createElement('iframe');
   f.sandbox = 'allow-scripts allow-pointer-lock';
   f.style.cssText = 'width:400px;height:300px;border:0';
@@ -44,6 +47,7 @@ for (let i = 0; i < 2; i++) {
   document.body.append(f);
   f.src = '${GAME}/frame?g=testgame00&v=draft';
 }
+start();
 </script>`;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -56,6 +60,7 @@ export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): 
   try {
     signal?.throwIfAborted();
     const context = await browser.newContext({ viewport: { width: 800, height: 300 }, serviceWorkers: 'block', acceptDownloads: false });
+    await context.addInitScript(NO_POINTER_LOCK);
     const errors: string[] = [];
     await context.route('**/*', (route) => {
       if (route.request().url() === `${APP}/duo`) return route.fulfill({ body: PARENT, contentType: 'text/html' });

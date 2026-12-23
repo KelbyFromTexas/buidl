@@ -26,7 +26,7 @@ export type GenieModule = {
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal): Promise<Playtest & { screenshot?: Buffer }>;
   grantWish(o: {
-    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string; purse?: Purse;
+    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
@@ -45,11 +45,11 @@ export const loadGenieModule: GenieLoader = async () => {
 };
 
 /** What the owner set up, so the genie can use it by id. It cannot change any of it. */
-async function tokenNote(gameId: string): Promise<string[]> {
+async function tokenNote(gameId: string): Promise<string | undefined> {
   const s = await settings(gameId);
-  if (!s) return [];
+  if (!s) return undefined;
   const { network, symbol, items, gates, rewards } = s;
-  return [`This game's token settings, made by the owner (use these ids with world.wallet): ${JSON.stringify({ network, symbol, items, gates: gates.map(({ id, title, min }) => ({ id, title, min })), rewards }).slice(0, 4000)}`];
+  return JSON.stringify({ network, symbol, items, gates: gates.map(({ id, title, min }) => ({ id, title, min })), rewards });
 }
 
 export type WishOptions = {
@@ -170,10 +170,11 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
             gameId: game.id,
             owner: user.id,
             purse,
-            code: await readCode(game.id, 'draft'),
+            code: await readCode(game.id, game.draft),
             wish: text,
             history: await wishHistory(game.id),
-            memory: [...await projectMemory(game.id), ...await tokenNote(game.id)],
+            memory: await projectMemory(game.id),
+            tokenSettings: await tokenNote(game.id),
             assets: (await listAssets(user.id)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
             signal: abort.signal,
             // 'done' and 'error' are the server's to send.
@@ -182,7 +183,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           const result = await Promise.race([work, aborted]);
           abort.signal.throwIfAborted();
           const summary = cleanText(result.summary, 2000);
-          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) });
+          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) }, game.draft);
           await onSaved?.(version);
           purse?.end(); // before the page hears it is done, so the balance it then asks for is right
           emit({ type: 'done', version, summary, tweaks: result.tweaks });

@@ -3,6 +3,7 @@
 // the code first put them, so edits elsewhere in the code do not disturb them.
 
 import { isAsset } from './assets.js';
+import { readMetadata, writeMetadata } from './metadata.js';
 
 /** What the editor can add. Each gets the kit and { at, rot, scale }. */
 export const PIECES = {
@@ -71,18 +72,12 @@ export function cleanLayout(raw) {
   return out;
 }
 
-const LINE = /^export const layout = (\{.*\});[ \t]*\r?$/m;
 export function readLayout(code) {
-  try {
-    return cleanLayout(JSON.parse(LINE.exec(code)?.[1] ?? '{}'));
-  } catch {
-    return {};
-  }
+  return cleanLayout(readMetadata(code, 'layout'));
 }
 export function writeLayout(code, layout) {
   const clean = cleanLayout(layout);
-  const bare = code.replace(LINE, '').replace(/\s*$/, '\n');
-  return Object.keys(clean).length ? `${bare}\nexport const layout = ${JSON.stringify(clean)};\n` : bare;
+  return writeMetadata(code, 'layout', Object.keys(clean).length ? clean : null);
 }
 
 /** The layout in words, for the genie: the line itself can be long and is not the genie's to edit. */
