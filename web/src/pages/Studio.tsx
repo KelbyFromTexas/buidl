@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, playPath, type Asset, type Game, type Playtest, type Team, type Version } from '../api.ts';
+import { api, ApiError, type Asset, type Game, type Playtest, type Team, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
 import { Assets } from '../Assets.tsx';
 import { Builders, HereNow, LiveFrame } from '../Builders.tsx';
@@ -12,14 +12,20 @@ import { Budget } from '../Budget.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
-import { consumeLive, idle, runs, runWish } from '../runs.ts';
+import { consumeLive, useRun, runWish, syncWishRuns } from '../runs.ts';
+import type { WishContext, WishRequest } from '../../../genie/run-contract.ts';
+import { RunTimeline } from '../RunTimeline.tsx';
+import { CreatorOnboarding } from '../CreatorOnboarding.tsx';
+import { DiscoveryMetadata } from '../DiscoveryMetadata.tsx';
+import { PlaytestLab, RevisionExplorer, ReleaseDesk } from '../StudioQuality.tsx';
+import '../studio-workspace.css';
 import { Link, navigate } from '../router.tsx';
 import { fromLink } from '../Launch.tsx';
 import { Token } from '../Token.tsx';
 import { Steps, usePlan } from '../Steps.tsx';
-import { Notice, ShareLink } from '../ui.tsx';
+import { Notice } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
-import { justDeleted } from './Home.tsx';
+import { justDeleted } from '../creator-state.ts';
 
 const IDEAS = [
   'Turn the ground into floating islands with bouncy pads',
@@ -31,20 +37,33 @@ const MAX_WISH = 2000;
 type PreviewTarget = { gameId: string; code: number; draft: number; live?: { version: number; tweaks: Record<string, unknown> } };
 type VisibleDraft = { gameId: string; code: number; draft: number };
 
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'release' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | null;
+const TRAY = new Set<Drawer>(['history','board','test','assets']);
+const TITLES: Record<Exclude<Drawer,null>,string> = { history:'History', board:'Wish board', test:'Playtest lab', details:'Project details', release:'Release', code:'Code', inspect:'Diagnostics & settings', edit:'World editor', assets:'Content library', token:'Token', budget:'Budget', builders:'Builders', multiplayer:'Multiplayer' };
+const draftKeyFor=(id:string)=>`buidl.wish-draft:${auth.get().user?.id??'guest'}:${id}`;
+const draftText=(id:string,field:'text'|'constraints')=>{try{const d=JSON.parse(sessionStorage.getItem(draftKeyFor(id))??'null');return typeof d?.[field]==='string'?d[field].slice(0,field==='text'?MAX_WISH:800):'';}catch{return '';}};
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
-  const run = runs.use()[id] ?? idle;
+  const run = useRun(id);
   const [game, setGame] = useState<Game | null>(null);
   const [team, setTeam] = useState<Team | null>(null); // null: not one of its builders
   const [suggested, setSuggested] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
   const [draftKey, setDraftKey] = useState('');
   const [error, setError] = useState('');
-  const [drawer, setDrawer] = useState<Drawer>(() => (fromLink().launch ? 'token' : null));
+  const [drawer, setRightDrawer] = useState<Drawer>(() => (fromLink().launch ? 'token' : null));
+  const [tray, setTray] = useState<Drawer>(() => new URLSearchParams(location.search).get('view') === 'history' ? 'history' : null);
+  const setDrawer = (d: Drawer) => { if (TRAY.has(d)) setTray(d); else setRightDrawer(d); };
+  const [maker, setMaker] = useState(() => { try { return localStorage.getItem('buidl.workspace.mode') === 'maker'; } catch { return false; } });
+  const [genieOpen, setGenieOpen] = useState(true);
+  const [context, setContext] = useState<WishContext[]>([]);
+  const [constraints, setConstraints] = useState(()=>draftText(id,'constraints'));
+  const [review, setReview] = useState(true);
+  const [contextBase, setContextBase] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(()=>draftText(id,'text'));
+  useEffect(()=>{try{sessionStorage.setItem(draftKeyFor(id),JSON.stringify({text,constraints}));}catch{}},[id,text,constraints]);
   const [reload, setReload] = useState(0);
   const [handoffRetry, setHandoffRetry] = useState(0);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
@@ -145,14 +164,24 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     return () => { gone = true; clearTimeout(timer); };
   }, [id, builds]);
   useEffect(() => {
-    if (!builds || drawer !== 'history') return;
+    if (!builds || tray !== 'history') return;
     let gone = false;
     api.versions(id).then(
       (list) => { if (!gone) setVersions(list); },
       (e) => { if (!gone) setError(e.message); },
     );
     return () => { gone = true; };
-  }, [id, builds, drawer, game?.draft]);
+  }, [id, builds, tray, game?.draft]);
+  useEffect(() => {
+    if (!builds || !user) return;
+    let gone = false, timer = 0;
+    const poll = async () => {
+      let active=false;
+      if (!document.hidden) try { active=await syncWishRuns(id); } catch { /* legacy server or a temporary connection problem */ }
+      if (!gone) timer = window.setTimeout(poll, active?2000:8000);
+    };
+    void poll(); return () => { gone = true; clearTimeout(timer); };
+  }, [id, builds, user?.id]);
 
   // Observe new server drafts, but don't remount the playing iframe. The frame owns transactional handoff.
   const seen = useRef(run.finished);
@@ -255,49 +284,55 @@ export function Studio({ config, id }: { config: Config; id: string }) {
 
   const onInspect = useCallback((d: Inspection) => {
     setInspection(d);
-    const fresh = d.lines.map((l) => ({ ...l, key: ++lineKey.current }));
-    if (d.dropped) fresh.unshift({ key: ++lineKey.current, level: 'warn', text: `(${d.dropped} lines skipped)` });
+    const fresh = d.lines.map((l) => ({ ...l, key: ++lineKey.current, at: Date.now() }));
+    if (d.dropped) fresh.unshift({ key: ++lineKey.current, level: 'warn', text: `(${d.dropped} lines skipped)`, at: Date.now() });
     if (fresh.length) setLines((old) => [...old, ...fresh].slice(-200));
   }, []);
 
-  const wish = (value: string, wishId?: string) => {
-    setDrawer(null);
-    void runWish(id, value, wishId);
+  const focusWish = () => { setGenieOpen(true); window.setTimeout(() => input.current?.focus(), 0); };
+  const attach = (item: WishContext) => {
+    if (!game) return;
+    // Never silently retarget earlier attachments to a different revision.
+    setContext((old) => {
+      const base = contextBase === game.draft ? old : [];
+      return [...base.filter((x) => JSON.stringify(x) !== JSON.stringify(item)), item].slice(-8);
+    });
+    setContextBase(game.draft); focusWish();
+  };
+  const wish = (value: string, wishId?: string, planConstraints?: string): string | undefined => {
+    if (!game || locked) return;
+    if (wishId) { void runWish(id, value, wishId); return; }
+    if (context.length && contextBase !== game.draft) { setError('The draft changed. Remove or reselect attached context before wishing.'); return; }
+    const request: WishRequest = { runId: crypto.randomUUID(), base: game.draft, review: planConstraints !== undefined || review, context, constraints: (planConstraints ?? constraints).slice(0,800) };
+    void runWish(id, value, undefined, request);
+    setGenieOpen(true);
+    return request.runId;
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim() || (wishes && locked)) return;
     setSuggested(false);
     if (!wishes) return void change(async () => { await api.pitch(id, text.trim()); setText(''); setSuggested(true); });
-    wish(text.trim());
-    setText('');
+    if (wish(text.trim())) { setText(''); setContext([]); setContextBase(null); }
   };
   const planIt = async () => {
     const goal = text.trim();
     setPlanning(true);
     setError('');
     try {
-      const { steps } = await api.plan(id, goal);
-      setPlan({ goal, steps, next: 0, sent: false });
+      const { steps } = await api.plan(id, `${goal}${constraints ? `\nConstraints: ${constraints}` : ''}`.slice(0,MAX_WISH));
+      setPlan({ goal, steps, next: 0, base: game?.draft ?? 1, criteria: '', scope: constraints });
       setText('');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
     setPlanning(false);
   };
-  const testIt = async () => {
-    setDrawer('test');
-    setReport('playing');
-    try {
-      setReport(await api.playtest(id));
-    } catch (e) {
-      setReport({ ok: false, errors: [e instanceof Error ? e.message : String(e)] });
-    }
-  };
+  const testIt = () => setTray('test');
   // Never sent directly: the text comes from game code, so the owner reads it in the composer first.
   const fix = () => {
-    setText(errorWish(frameErrors));
-    input.current?.focus();
+    setText('Fix the attached runtime error without changing unrelated gameplay.');
+    attach({kind:'error',text:errorWish(frameErrors).slice(0,1200)});
   };
 
   const change = async (action: () => Promise<unknown>) => {
@@ -341,39 +376,39 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       : { mood: 'idle' as const, text: off ? 'Zzz… wishes are closed here for now.' : 'What do you wish for?' };
   // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
-  const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
+  const toggle = (d: Drawer) => { if (TRAY.has(d)) setTray((open) => open === d ? null : d); else setRightDrawer((open) => open === d ? null : d); };
   return (
-    <main className="studio">
-      <div className="bar">
-        <strong>{game.title}</strong>
+    <main className={`studio creator-workspace ${maker ? 'creator-maker' : 'creator-simple'} ${drawer ? 'creator-has-inspector' : ''} ${tray ? 'creator-has-tray' : ''} ${genieOpen ? 'creator-has-genie' : ''}`}>
+      <header className="creator-top">
+        <div className="creator-identity"><Link href="/games">Projects</Link><span aria-hidden="true">/</span><strong>{game.title}</strong></div>
+        <div className="creator-revisions"><span>Draft v{game.draft}</span><span>Playing {playing ? `v${playing.draft}` : '—'}</span><span>Published {game.live === null ? '—' : `v${game.live}`}</span></div>
         {players > 0 && <span className="muted">{players} here</span>}
         <HereNow here={t.here} onOpen={() => setDrawer('builders')} />
-        <span className="spacer" />
-        <div className="tools" role="group" aria-label="Build">
+        <div className="creator-top-actions">
+          <button aria-pressed={!maker} onClick={() => { setMaker(false); try { localStorage.setItem('buidl.workspace.mode','simple'); } catch {} }}>Simple</button>
+          <button aria-pressed={maker} onClick={() => { setMaker(true); try { localStorage.setItem('buidl.workspace.mode','maker'); } catch {} }}>Maker</button>
+          {owner && <button className="primary" disabled={busy||locked||!previewReady} onClick={() => setDrawer('release')}>{game.live === game.draft ? 'Published' : 'Publish'}</button>}
+        </div>
+      </header>
+      <nav className="creator-toolbar" aria-label="Studio tools">
+        <div className="creator-toolbar-group" role="group" aria-label="Build">
         <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
-        <button aria-pressed={drawer === 'assets'} onClick={() => toggle('assets')}>Library</button>
+        <button aria-pressed={genieOpen} onClick={() => setGenieOpen((v) => !v)}>Genie</button>
+        <button aria-pressed={tray === 'assets'} onClick={() => toggle('assets')}>Library</button>
         <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         </div>
-        <div className="tools" role="group" aria-label="Project">
-        <button aria-pressed={drawer === 'builders'} onClick={() => toggle('builders')}>Builders</button>
-        {owner && <button aria-pressed={drawer === 'multiplayer'} onClick={() => toggle('multiplayer')}>Multiplayer</button>}
-        {owner && <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>}
-        {owner && <button aria-pressed={drawer === 'token'} onClick={() => toggle('token')}>Token</button>}
-        {owner && <button aria-pressed={drawer === 'budget'} onClick={() => toggle('budget')}>Budget</button>}
-        <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
-        <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
+        <div className="creator-toolbar-group" role="group" aria-label="Playback">
+          <button disabled={run.running} aria-pressed={tray==='test'} onClick={testIt}>Test it</button>
+          <button aria-pressed={tray==='history'} onClick={() => toggle('history')}>History</button>
+          <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
+          <button onClick={() => { if (window.confirm('Restart the playable preview and reset your current position?')) { forgetPlace(id); restart(); } }}>Restart</button>
         </div>
-        <div className="tools" role="group" aria-label="Playback">
-        <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
-        <button onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-        <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
-        </div>
-        {/* the version on screen, which may not be the newest: nobody publishes what they have not seen */}
-        {owner && <button className="primary" disabled={busy || locked || !previewReady || game.live === game.draft} onClick={() => change(() => api.publish(id, game.draft))}>
-          {game.live === game.draft ? 'Published' : 'Publish'}
-        </button>}
-      </div>
+        <label className="creator-project-menu"><span className="muted">Project</span><select aria-label="Project tools" value={drawer && ['builders','multiplayer','details','token','budget','release'].includes(drawer) ? drawer : tray==='board' ? 'board' : ''} onChange={(e)=>setDrawer((e.target.value || null) as Drawer)}>
+          <option value="">Tools…</option><option value="builders">Builders</option><option value="board">Wish board</option>{owner && <><option value="multiplayer">Multiplayer</option><option value="details">Details</option><option value="release">Release</option><option value="token">Token</option><option value="budget">Budget</option></>}
+        </select></label>
+      </nav>
+      <CreatorOnboarding gameId={id} previewReady={previewReady} draft={game.draft} onEdit={() => setDrawer('edit')} onTest={testIt} tested={!!report && report !== 'playing' && report.ok && (report as Playtest & {version?:number}).version===game.draft} locked={locked || busy || report==='playing'} />
       {error && <Notice bad>{error}</Notice>}
       {previewReady ? (
         <div className="notice" role="status">Playing v{game.draft}{target?.code !== game.draft ? ` (live edits on code v${target?.code})` : ''}.</div>
@@ -386,12 +421,6 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       ) : (
         <div className="notice" role="status">{playing ? `Playing v${playing.draft} while preparing v${game.draft}…` : `Preparing v${game.draft}…`}</div>
       )}
-      {game.live !== null && (
-        <div className="published">
-          <Link href={playPath(game)}>Play the published version</Link>
-          <ShareLink path={playPath(game)} />
-        </div>
-      )}
       {t.news && !(drawer === 'edit' && t.news.sameCode) && !locked && (
         <div className="notice team-news" role="status">
           {t.news.by} saved a newer version (v{t.news.draft}).
@@ -399,7 +428,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         </div>
       )}
       <LiveFrame gameOrigin={config.gameOrigin} t={t} />
-      <div className="stage">
+      <div className="creator-grid">
+      <div className="stage creator-viewport" aria-label="Live playable game"><span className="creator-viewport-hint">{drawer==='edit'?'Authoring view · live game stays in its room':'Shift+Tab to leave game focus'}</span>
         {draftKey && <GameFrame
           key={`${id}:${reload}`}
           gameOrigin={config.gameOrigin}
@@ -418,7 +448,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           onInspect={drawer === 'inspect' ? onInspect : undefined}
           genie={genie}
           tweaks={target?.live?.tweaks}
-          onSummon={() => input.current?.focus()}
+          onSummon={focusWish}
         />}
           {frameErrors.length > 0 && (
             <div className="errors" role="alert">
@@ -431,93 +461,73 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               </button>
             </div>
           )}
+      </div>
         {drawer && (
-          <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
+          <aside className="creator-panel creator-inspector" aria-label={TITLES[drawer]}>
+            <div className="creator-panel-head"><strong>{TITLES[drawer]}</strong><button type="button" className="quiet" onClick={() => setRightDrawer(null)}>Close</button></div>
+            <div className="creator-panel-body">
             {drawer === 'edit' ? (
-              !locked && editLocked ? <p className="muted">The world editor will reopen when the current draft is running.</p> : <Editor key={`${reload}:${editLocked}`} gameId={id} draft={game.draft} link={link} locked={editLocked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
-            ) : drawer === 'assets' ? (
-              <Assets gameId={id} gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
+              !locked && editLocked ? <p className="muted">The world editor will reopen when the current draft is running.</p> : <><button type="button" disabled={!picked} onClick={() => attach({kind:'selection',id:picked})}>Attach selected object to wish</button><Editor isolated key={`${reload}:${editLocked}`} gameId={id} draft={game.draft} link={link} locked={editLocked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} /></>
             ) : drawer === 'code' ? (
               <>
                 {t.here.filter((p) => p.at === 'code').map((p) => <p key={p.id} className="muted">{p.name} has the code open too. Whoever saves first goes through.</p>)}
-                <CodeEditor gameId={id} draft={t.news?.draft ?? game.draft} locked={locked} onSaved={saved} />
+                <CodeEditor gameId={id} draft={t.news?.draft ?? game.draft} locked={locked} onSaved={saved} onContext={(from,to)=>attach({kind:'code',from,to})} />
               </>
             ) : drawer === 'inspect' ? (
-              <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={saved} />
+              <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} playing={playing?.draft} handoff={handoff} onClear={() => setLines([])} onSaved={saved} />
             ) : drawer === 'builders' ? (
-              <Builders gameId={id} team={team} t={t} onChanged={refresh} />
+              <Builders gameId={id} team={team} t={t} revision={game.draft} players={players} onChanged={refresh} />
             ) : drawer === 'token' && owner ? (
               <Token gameId={id} published={game.live !== null} />
             ) : drawer === 'multiplayer' ? (
               <HostingPanel gameId={id} />
             ) : drawer === 'budget' ? (
               <Budget gameId={id} finished={run.finished} />
+            ) : drawer === 'release' ? (
+              <ReleaseDesk game={game} owner={owner} playing={playing?.draft} ready={previewReady} busy={busy||locked} onChanged={saved}/>
             ) : drawer === 'details' ? (
-              <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))}
+              <><Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => setDrawer('release')}
                 onCopy={() => change(async () => navigate(`/g/${(await api.remix(id)).id}`))}
                 onDelete={() => change(async () => {
                   await api.remove(id);
                   justDeleted.current = { id, title: game.title };
                   navigate('/');
-                })} />
-            ) : drawer === 'test' ? (
-              <TestReport report={report} onFix={(errors) => { setText(errorWish(errors.map((message) => ({ message, stack: '' })))); setDrawer(null); input.current?.focus(); }} />
-            ) : drawer === 'history' ? (
-            <ul className="history">
-              {[...versions].reverse().map((v) => (
-                <li key={v.n} className={v.n === game.draft ? 'current' : ''}>
-                  <div>
-                    <p>{v.note}</p>
-                    <small>
-                      v{v.n} · {v.by && `${v.by} · `}{new Date(v.at).toLocaleString()}
-                      {v.n === game.draft ? ' · draft' : ''}
-                      {v.n === playing?.draft ? ' · on screen' : ''}
-                      {v.n === game.live ? ' · published' : ''}
-                    </small>
-                  </div>
-                  {v.n !== game.draft && (
-                    <button disabled={busy || locked} onClick={() => { if (run.live) consumeLive(id, run.live); arrangedLive.current = undefined; void change(() => api.undo(id, v.n)); }}>
-                      Restore
-                    </button>
-                  )}
-                  {owner && game.live !== null && v.n !== game.live && (
-                    <button title={v.n !== playing?.draft ? 'Restore this version and preview it before publishing' : undefined} disabled={busy || locked || !previewReady || v.n !== playing?.draft} onClick={() => change(() => api.publish(id, v.n))}>
-                      Make live
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            ) : (
-              <WishBoard gameId={id} busy={locked || off} refresh={run.finished} onGrant={owner ? (w) => wish(w.text, w.id) : undefined} />
-            )}
+                })} />{owner&&<DiscoveryMetadata game={game} disabled={busy} onSaved={refresh}/>}</>
+            ) : null}
+            </div>
           </aside>
         )}
-      </div>
-      <form className="wishline" onSubmit={submit}>
+        {tray && <section className="creator-panel creator-tray" aria-label={TITLES[tray]}><div className="creator-panel-head"><strong>{TITLES[tray]}</strong><button className="quiet" onClick={()=>setTray(null)}>Return to game</button></div><div className="creator-panel-body">
+          {tray==='assets' ? <Assets gameId={id} draft={game.draft} owner={owner} gameOrigin={config.gameOrigin} onDraftChanged={saved} onContext={(a)=>attach({kind:'asset',id:a.id})} onPlace={(a) => { setPlace(a); setDrawer('edit'); setTray(null); }} onWish={(words) => { setText(words); focusWish(); }} /> : tray==='test' ? <PlaytestLab game={game} onCompleted={setReport} onFix={(errors) => { setText('Fix the attached playtest failure without changing unrelated gameplay.'); attach({kind:'error',text:errorWish(errors.map((message)=>({message,stack:''}))).slice(0,1200)}); }} /> : tray==='history' ? <RevisionExplorer game={game} versions={versions} playing={playing?.draft} busy={busy||locked} onRestored={()=>{if(run.live)consumeLive(id,run.live);arrangedLive.current=undefined;saved();}}/> : tray==='board' ? <WishBoard gameId={id} busy={locked||off} refresh={run.finished} onContext={(w)=>attach({kind:'wish',id:w.id})} onGrant={owner ? (w)=>wish(w.text,w.id) : undefined}/> : null}
+        </div></section>}
+      {genieOpen && <section className="creator-panel creator-genie" aria-label="Genie collaborator"><div className="creator-panel-head"><strong>Genie</strong><button className="quiet" type="button" onClick={()=>setGenieOpen(false)}>Collapse</button></div>
+      <div className="creator-panel-body">
+      <form className="creator-composer" onSubmit={submit}>
         {/* The bubble carries the greeting; this line repeats only what matters if the game cannot show it. */}
         {(genie.mood !== 'idle' || off) && (
           <p className={`said${genie.mood === 'sad' ? ' bad' : ''}`} aria-live="polite">{genie.text}</p>
         )}
         {suggested && !text && <p className="said" aria-live="polite">Added to the wish board. The owner can hand it to the genie.</p>}
-        {focused && !text && !run.running && (
-          <div className="ideas">
+        {!text && !run.running && (
+          <details className="creator-context-preview"><summary>Wish ideas</summary><div className="ideas">
             {IDEAS.map((idea) => (
-              // mousedown, so the click lands before the input loses focus
-              <button type="button" key={idea} onMouseDown={(e) => { e.preventDefault(); setText(idea); }}>
+              <button type="button" key={idea} onMouseDown={(e)=>e.preventDefault()} onClick={()=>setText(idea)}>
                 {idea}
               </button>
             ))}
-          </div>
+          </div></details>
         )}
-        {plan && <Steps plan={plan} running={run.running} failed={last?.kind === 'error'} onBuild={(step) => wish(step)} onChange={setPlan} />}
+        {plan && <Steps plan={plan} running={run.running} receipts={run.receipts??[]} draft={game.draft} onBuild={(step,scope)=>wish(step,undefined,scope)} onChange={setPlan} />}
+        <p className="creator-provider"><b>{off ? 'Genie unavailable' : config.genie === 'api' ? 'Configured model API' : 'Configured local CLI'}</b> · {off?'Manual editing still works.':'Auto routes requests; budgets apply.'} <button type="button" className="quiet" onClick={()=>setDrawer('inspect')}>Manual settings · no AI</button>{owner&&<button type="button" className="quiet" onClick={()=>setDrawer('budget')}>Budget & caps</button>}</p>
+        {!!context.length&&<div className="creator-chips" aria-label="Wish context">{context.map((c,i)=><button type="button" key={JSON.stringify(c)} title={c.kind==='error'?c.text:JSON.stringify(c)} onClick={()=>setContext(old=>old.filter((_,n)=>n!==i))}>{c.kind==='code'?`Code ${c.from}–${c.to}`:c.kind==='error'?'Diagnostic':`${c.kind}: ${c.id}`} ×</button>)}</div>}
+        {!!context.length&&contextBase!==game.draft&&<p className="bad" role="alert">Attachments from v{contextBase} are stale. <button type="button" onClick={()=>{setContext([]);setContextBase(null);}}>Clear context</button></p>}
         <div className="line">
           <Cubes size={40} state={cubes} label={`Genie: ${cubes}`} />
           <textarea
             ref={input}
             value={text}
             maxLength={MAX_WISH}
-            rows={text.includes('<error_output>') ? 8 : 1}
+            rows={3}
             aria-label="Your wish"
             placeholder={wishes ? 'I wish…' : 'Suggest a wish to the owner…'}
             onFocus={() => setFocused(true)}
@@ -528,7 +538,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) submit(e);
             }}
           />
-          <button className="primary" disabled={wishes ? off || locked || !text.trim() : busy || !text.trim()}>
+          <button className="primary" disabled={wishes ? off || locked || !text.trim() || (!!context.length&&contextBase!==game.draft) : busy || !text.trim()}>
             {!wishes ? 'Suggest' : locked ? 'Working' : 'Wish'}
           </button>
           {wishes && text.trim() && !plan && (
@@ -537,27 +547,12 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             </button>
           )}
         </div>
+        {wishes&&<><label className="creator-field">Constraints (optional)<textarea rows={2} maxLength={800} value={constraints} onChange={e=>setConstraints(e.target.value)} placeholder="Keep controls, saves and other systems unchanged"/></label><label className="creator-checkbox"><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> Review proposed code before applying</label><details className="creator-context-preview"><summary>What gets sent</summary><p>Goal, constraints and selected context at draft v{game.draft}; the project's authorized code and existing Genie game context. No player saves or credentials are attached by this composer.</p>{context.map((c,i)=><pre key={i}>{JSON.stringify(c,null,2)}</pre>)}<p>Model work may use the configured budget even if you reject a candidate. Plan steps send goal and constraints only.</p></details></>}
       </form>
+      <RunTimeline gameId={id} draft={game.draft} playing={playing?.draft} run={run} onRetry={(r)=>{setText(r.prompt);setConstraints(r.constraints);setContext([]);setContextBase(null);setReview(true);focusWish();}}/>
+      </div></section>}
+      </div>
     </main>
-  );
-}
-
-function TestReport({ report, onFix }: { report: Playtest | 'playing' | null; onFix(errors: string[]): void }) {
-  if (!report || report === 'playing') return <p className="muted">A bot is playing your game for 20 seconds…</p>;
-  const { stats } = report;
-  return (
-    <div className="report">
-      <p><b>{report.ok ? 'Nothing broke' : 'The bot found problems'}</b></p>
-      {report.errors.map((e) => <p key={e} className="bad">{e.slice(0, 200)}</p>)}
-      {!report.ok && <button className="primary" onClick={() => onFix(report.errors.slice(0, 3))}>Ask the genie to fix</button>}
-      {stats && (
-        <p className="muted">
-          {stats.calls} draw calls, {stats.triangles.toLocaleString()} triangles, {stats.fps} frames a second in the test browser
-          {(stats.calls > 500 || stats.triangles > 500_000) && '. Heavy for a phone.'}
-        </p>
-      )}
-      {report.screenshot && <img src={`data:image/png;base64,${report.screenshot}`} alt="Where the bot ended up" />}
-    </div>
   );
 }
 

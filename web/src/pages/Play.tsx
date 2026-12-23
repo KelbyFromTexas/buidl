@@ -124,6 +124,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
       <div className="bar">
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
+        <small className="muted" title="Return keyboard focus from the game">Shift+Tab exits game controls</small>
         {room && <span className="muted">Private room</span>}
         {watch && <span className="muted">Watching</span>}
         <span className="spacer" />
@@ -171,6 +172,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             gameOrigin={config.gameOrigin}
             gameId={id}
             version="live"
+            publicRevision={game.live!}
             draftKey={pass.key ?? undefined}
             room={room}
             seat={seat}
