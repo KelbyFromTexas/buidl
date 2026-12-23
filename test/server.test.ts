@@ -17,6 +17,8 @@ let tmp: string;
 let s: Awaited<ReturnType<typeof startServers>>;
 
 const privyKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const nextKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' }); // the one Privy changes over to
+const pem = (k: typeof privyKeys) => k.publicKey.export({ type: 'spki', format: 'pem' }) as string;
 const APP_ID = 'test-app';
 
 // A stand-in genie. The wish text picks how it behaves.
@@ -43,7 +45,7 @@ async function options(extra: ServerOptions = {}): Promise<ServerOptions> {
   return {
     port: 0, gamePort: 0, host: '127.0.0.1',
     engineDir: path.join(tmp, 'engine'), webDir: path.join(tmp, 'web'),
-    privyAppId: APP_ID, privyKey: privyKeys.publicKey.export({ type: 'spki', format: 'pem' }) as string,
+    privyAppId: APP_ID, privyKey: pem(privyKeys).replace(/\n/g, '\\n') + pem(nextKeys).replace(/\n/g, ''),
     loadGenie: async () => fakeGenie,
     writesPerMinute: 10_000, guestsPerMinute: 10_000,
     // Every test client is 127.0.0.1; the per-address caps have tests of their own.
@@ -144,6 +146,7 @@ describe('auth', () => {
     const ok = await api('/api/games', { token: make({}), body: { title: 'p', template: 'blank' } });
     assert.equal(ok.status, 201);
     assert.equal(ok.json.ownerId, 'did:privy:abc');
+    assert.equal((await api('/api/games?mine=1', { token: make({}, nextKeys.privateKey) })).status, 200);
     const wrongKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
     const bad = [make({ exp: 1 }), make({ aud: 'other' }), make({ iss: 'evil' }), make({}, wrongKey), make({ sub: 'g_aaaaaaaaaa' })];
     for (const token of bad) assert.equal((await api('/api/games?mine=1', { token })).status, 401);

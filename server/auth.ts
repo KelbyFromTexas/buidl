@@ -25,11 +25,18 @@ async function loadSecret(dir: string): Promise<Buffer> {
 
 const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
+/** Reads one or more PEM public keys, also with \n written out or no line breaks. Privy publishes a second key to change over to. */
+function publicKeys(text: string): KeyObject[] {
+  const bodies = [...text.replace(/\\n/g, '\n').matchAll(/-----BEGIN PUBLIC KEY-----([^-]+)-----END PUBLIC KEY-----/g)];
+  if (!bodies.length) throw new Error('PRIVY_VERIFICATION_KEY holds no public key');
+  return bodies.map((m) => createPublicKey({ key: Buffer.from(m[1]!.replace(/\s/g, ''), 'base64'), format: 'der', type: 'spki' }));
+}
+
 export async function createAuth(o: { dataDir: string; privyAppId?: string; privyKey?: string }) {
   const secret = await loadSecret(o.dataDir);
-  let privy: { appId: string; key: KeyObject } | null = null;
+  let privy: { appId: string; keys: KeyObject[] } | null = null;
   if (o.privyAppId && o.privyKey) {
-    privy = { appId: o.privyAppId, key: createPublicKey(o.privyKey.replace(/\\n/g, '\n')) };
+    privy = { appId: o.privyAppId, keys: publicKeys(o.privyKey) };
   }
   const sign = (body: string) => createHmac('sha256', secret).update(body).digest();
 
@@ -50,7 +57,7 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     if (parts.length !== 3) return null;
     const [h, p, s] = parts as [string, string, string];
     if (decode(h).alg !== 'ES256') return null;
-    const ok = verify('sha256', Buffer.from(`${h}.${p}`), { key: privy.key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url'));
+    const ok = privy.keys.some((key) => verify('sha256', Buffer.from(`${h}.${p}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')));
     if (!ok) return null;
     const c = decode(p);
     const now = Date.now() / 1000;
