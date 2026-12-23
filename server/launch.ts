@@ -32,11 +32,31 @@ export function divide(total: bigint): Shares {
 type Pad = { config: string; quote: string };
 type Launch = {
   network: string; mint: string; pool: string; config: string; quote: string; wallet: string; owner: string; name: string; symbol: string;
+  website?: string; x?: string; about?: string;
   hash: string; lastValid: string; signature?: string; status: 'open' | 'sent' | 'done'; at: number;
 };
 
 const AMM = k.address('cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG'); // Meteora's open market
 const padsFile = () => path.join(dataDir(), 'launch.json');
+/** A link that is written down with a token: https only, or nothing. */
+function link(raw: unknown, what: string): string {
+  const said = String(raw ?? '').trim();
+  if (!said) return '';
+  let u: URL | null = null;
+  try { u = new URL(/^https?:\/\//i.test(said) ? said : `https://${said}`); } catch { /* said below */ }
+  if (!u || u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || u.href.length > 200) throw new HttpError(400, `${what} must be a normal https link`);
+  return u.href;
+}
+/** "x.com/name", "@name" and "name" are all the same account. */
+function xLink(raw: unknown): string {
+  const said = String(raw ?? '').trim();
+  if (!said) return '';
+  const m = /^(?:(?:https:\/\/)?(?:www\.)?(?:x|twitter)\.com\/|@)?([A-Za-z0-9_]{1,15})\/?$/.exec(said);
+  if (!m) throw new HttpError(400, 'The X account looks like x.com/name');
+  return `https://x.com/${m[1]}`;
+}
+/** A picture that whoever runs the site laid down for a game's token. Without one, the game's own cover is used. */
+export const coinPicture = (id: string) => { if (!isId(id)) throw new HttpError(404, 'No such game'); return path.join(dataDir(), 'coins', `${id}.png`); };
 const file = (id: string) => { if (!isId(id)) throw new HttpError(404, 'No such game'); return path.join(dataDir(), 'launches', `${id}.json`); };
 const read = (id: string) => readJson<Launch | null>(file(id), null);
 const write = (id: string, l: Launch | null) => writeAtomic(file(id), JSON.stringify(l));
@@ -69,7 +89,7 @@ const tipFor = (limit: number, net: Network) => (net.test ? 0n : BigInt(Math.cei
 /** The parts of a price that both markets give. */
 type Quoted = { includedFeeInputAmount: object; outputAmount: object; minimumAmountOut: object; protocolFee: object; tradingFee?: object; claimingFee?: object; compoundingFee?: object };
 
-export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint; feeKeyFile?: string }) {
+export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint; feeKeyFile?: string; feesTo?: string; origin?: string }) {
   const least = o.least ?? 1_000_000n; // fees under a dollar wait: collecting them costs more than they are worth
   const checked = new Set<string>();
   const clients = new Map<string, ReturnType<Awaited<ReturnType<typeof load>>['connect']>>();
@@ -116,13 +136,13 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   }
 
   /** Writes the terms to the chain, once for each network. They can never be changed after. Without `send` it only tries. */
-  async function setUp(id: string, w: { quote?: string; start: number; graduate: number; send: boolean }) {
+  async function setUp(id: string, w: { quote?: string; start: number; graduate: number; send: boolean; payer?: k.KeyPairSigner }) {
     const { m, key, dbc, net } = await on(id);
     mustBeOn(net);
     const quote = w.quote ?? USDC[id];
     if (!quote) throw new Error('Which token is the dollar on this network?');
     if ((await pads())[id]) throw new Error(`${id} is set up already, see ${padsFile()}`);
-    const claimer = await claimerKey(id), config = await k.generateKeyPairSigner();
+    const claimer = await claimerKey(id), config = await k.generateKeyPairSigner(), payer = w.payer ?? claimer;
     const terms = m.buildCurveWithMarketCap({
       token: { tokenType: m.TokenType.SPLToken, tokenBaseDecimal: DECIMALS, tokenQuoteDecimal: DECIMALS, tokenAuthorityOption: m.TokenAuthorityOption.Immutable, totalTokenSupply: SUPPLY, leftover: 0 },
       fee: {
@@ -145,8 +165,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     } as never);
     const me = key(claimer.address);
     m.validateConfigParameters({ ...terms, leftoverReceiver: me } as never);
-    const tx = await dbc.partner.createConfig({ ...terms, config: key(config.address), feeClaimer: me, leftoverReceiver: me, payer: me, quoteMint: key(quote) } as never);
-    const made = await o.chain.steps(id, claimer.address, [...room(200_000, net), ...steps(tx as never)], [claimer, config]);
+    const tx = await dbc.partner.createConfig({ ...terms, config: key(config.address), feeClaimer: me, leftoverReceiver: me, payer: key(payer.address), quoteMint: key(quote) } as never);
+    const made = await o.chain.steps(id, payer.address, [...room(60_000, net), ...steps(tx as never)], [payer, config]);
     const raised = shown(BigInt(terms.migrationQuoteThreshold.toString()), DECIMALS);
     if (!w.send) return { config: null, claimer: claimer.address, raised };
     const { signature } = await o.chain.send(id, made.tx);
@@ -167,6 +187,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const pad = await padOf(network);
     const name = cleanText(raw.name, 32), symbol = cleanText(raw.symbol, 10), wallet = String(raw.from);
     if (!name || !symbol || Buffer.byteLength(name) > 32 || Buffer.byteLength(symbol) > 10) throw new HttpError(400, 'A token needs a name (32 letters) and a short symbol (10 letters)');
+    const website = link(raw.website, 'The website'), x = xLink(raw.x), about = cleanText(raw.about, 200);
     // the creator's share is sent here for as long as the token trades, so it has to be theirs
     if (!(await walletsOf(owner.id)).some((w) => w.address === wallet)) throw new HttpError(400, 'Add this wallet to your account first');
     if (await tokens.settings(gameId)) throw new HttpError(409, 'This game has a token already. Stop using that one first.');
@@ -174,14 +195,14 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const { m, key, dbc } = await on(network);
     const mint = await k.generateKeyPairSigner(); // signs its own birth just below, and is then forgotten
     const pot = (await tokens.rewardKey(gameId)).address, payer = k.createNoopSigner(k.address(wallet)), quote = k.address(pad.quote);
-    const tx = await ask(dbc.creator.createPool({ name, symbol, uri: '', payer: key(wallet), poolCreator: key(wallet), config: key(pad.config), baseMint: key(mint.address) }));
+    const tx = await ask(dbc.creator.createPool({ name, symbol, uri: o.origin ? `${o.origin}/api/games/${gameId}/coin.json` : '', payer: key(wallet), poolCreator: key(wallet), config: key(pad.config), baseMint: key(mint.address) }));
     const accounts = await Promise.all([wallet, pot].map(async (who) => t.getCreateAssociatedTokenIdempotentInstruction({ payer, ata: await ata(who, pad.quote), owner: k.address(who), mint: quote })));
     const made = await o.chain.steps(network, payer.address, [...room(700_000, net), ...steps(tx as never), ...accounts], [mint], tipFor(700_000, net));
     const pool = m.deriveDbcPoolAddress(key(pad.quote), key(mint.address), key(pad.config)).toBase58();
     await withLock(`launch:${gameId}`, async () => {
       const old = await read(gameId);
       if (old && old.status !== 'open') throw new HttpError(409, 'This game has launched its token');
-      await write(gameId, { network, mint: mint.address, pool, config: pad.config, quote: pad.quote, wallet, owner: owner.id, name, symbol, hash: tokens.messageHash(made.tx), lastValid: made.lastValid, status: 'open', at: Date.now() });
+      await write(gameId, { network, mint: mint.address, pool, config: pad.config, quote: pad.quote, wallet, owner: owner.id, name, symbol, website, x, about, hash: tokens.messageHash(made.tx), lastValid: made.lastValid, status: 'open', at: Date.now() });
     });
     return { ...made, opensAccount: false, token: { mint: mint.address, symbol, decimals: DECIMALS } };
   }
@@ -245,6 +266,15 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const address = await k.createAddressWithSeed({ baseAddress: base, programAddress: t.TOKEN_PROGRAM_ADDRESS, seed });
     const held = await o.chain.held(l.network, address);
     return { address, seed, held };
+  }
+
+  /** What wallets and markets show with the token. The token names this address for good, so it stays, also when the game is taken down. */
+  async function card(gameId: string) {
+    const l = await read(gameId);
+    if (!l) throw new HttpError(404, 'This game has no token');
+    const image = `${o.origin ?? ''}/api/games/${gameId}/coin.png`;
+    const links = { ...(l.website && { website: l.website }), ...(l.x && { twitter: l.x }) };
+    return { name: l.name, symbol: l.symbol, description: l.about ?? '', image, ...(l.website && { external_url: l.website }), ...links, extensions: links, properties: { files: [{ uri: image, type: 'image/png' }], category: 'image' } };
   }
 
   /** What anybody may see: the token and how it is doing. Collected fees are for the owner. */
@@ -345,9 +375,11 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** Sends one claim together with everybody's part of it, and says whether it landed. */
   async function share(gameId: string, l: Launch, claimer: k.KeyPairSigner, claim: k.Instruction[], source: k.Address, total: bigint): Promise<boolean> {
     const s = divide(total), quote = k.address(l.quote), mine = await ata(claimer.address, l.quote);
+    // the site's own part goes on at once to the wallet that keeps it, so the key on this server never has much to lose
+    const to = (netOf(l.network).test ? '' : o.feesTo ?? process.env.FEES_TO) || claimer.address, theirs = await ata(to, l.quote);
     // these accounts were opened at launch. They are not opened again here, or closing one would be a way to drain the site
     const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
-    const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(source === mine ? [] : [pay(claimer.address, s.inference + s.platform)])]);
+    const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(theirs === mine && source === mine ? [] : [pay(to, s.inference + s.platform)])]);
     const made = await o.chain.steps(l.network, claimer.address, [...room(400_000, netOf(l.network)), ...claim, ...parts], [claimer]);
     o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, real: !netOf(l.network).test, ...s });
     await o.chain.send(l.network, made.tx).catch((err: Error) => console.error('fees:', err.message));
@@ -371,6 +403,6 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** What counts as the dollar on a network, if anything does. */
   const dollar = async (id: string): Promise<string | null> => (await pads())[id]?.quote ?? USDC[id] ?? null;
 
-  return { dollar, claimer: async (id = '') => (await claimerKey(id)).address as string, setUp, prepare, send, view, trade, collect, collectAll };
+  return { dollar, claimer: async (id = '') => (await claimerKey(id)).address as string, setUp, prepare, send, card, view, trade, collect, collectAll };
 }
 export type Launcher = ReturnType<typeof createLauncher>;

@@ -21,7 +21,7 @@ export type Answer = { ok: boolean; error?: string; warning?: string; signature?
 
 /** What people do with a game's token on our own pages. A game cannot ask for these. */
 export type OwnAsk =
-  | { do: 'launch'; name: string; symbol: string }
+  | { do: 'launch'; name: string; symbol: string; website: string; x: string }
   | { do: 'fund'; amount: string }
   | { do: 'trade'; side: 'buy' | 'sell'; amount: string; symbol: string; out?: string; atLeast?: string; fee?: string }
   | { do: 'create'; name: string; symbol: string; supply: string; decimals: number } | { do: 'allow'; to: string; amount: string; mint: string };
@@ -305,7 +305,7 @@ export function ownTransaction(id: string, asked: OwnAsk, network: Network, from
       if (!link) return null;
       if (from && link.address !== from) throw new Error(`Use this wallet for it: ${short(from)}`);
       if (ask.do === 'launch') {
-        const done = await approve(game, ask, link, async () => ({ prepared: await api.launch(id, { network: network.id, name: ask.name, symbol: ask.symbol, from: link.address }) }));
+        const done = await approve(game, ask, link, async () => ({ prepared: await api.launch(id, { network: network.id, name: ask.name, symbol: ask.symbol, website: ask.website, x: ask.x, from: link.address }) }));
         if (!done) return null;
         for (let i = 0; i < 90; i++) {
           if (i % 5 === 0) await api.sendLaunch(id, done.tx); // the same one: it can only ever count once

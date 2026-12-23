@@ -7,9 +7,9 @@ const usd = (n: number | string) => `$${Number(n).toLocaleString('en', { maximum
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What a link filled in, such as one an agent made. It only fills in: the person still presses the button and signs. */
-export function fromLink(): { launch?: { name: string; symbol: string }; trade?: { side: 'buy' | 'sell'; amount: string } } {
+export function fromLink(): { launch?: { name: string; symbol: string; website: string; x: string }; trade?: { side: 'buy' | 'sell'; amount: string } } {
   const q = new URLSearchParams(location.search), side = q.get('trade'), amount = q.get('amount') ?? '';
-  if (q.get('launch') === '1') return { launch: { name: (q.get('name') ?? '').slice(0, 32), symbol: (q.get('symbol') ?? '').slice(0, 10).toUpperCase() } };
+  if (q.get('launch') === '1') return { launch: { name: (q.get('name') ?? '').slice(0, 32), symbol: (q.get('symbol') ?? '').slice(0, 10).toUpperCase(), website: (q.get('website') ?? '').slice(0, 200), x: (q.get('x') ?? '').slice(0, 60) } };
   if (side === 'buy' || side === 'sell') return { trade: { side, amount: /^\d{1,12}(\.\d{1,6})?$/.test(amount) ? amount : '' } };
   return {};
 }
@@ -22,7 +22,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
   const { networks } = desk.use();
   const [v, setV] = useState<Launched | null>(null);
   const [given] = useState(() => fromLink().launch);
-  const [f, setF] = useState({ name: given?.name ?? '', symbol: given?.symbol ?? '', from: '' });
+  const [f, setF] = useState({ name: given?.name ?? '', symbol: given?.symbol ?? '', website: given?.website ?? '', x: given?.x ?? '', from: '' });
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const look = () => api.launched(gameId).then(setV);
@@ -47,6 +47,9 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
         <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to BUIDL and 0.5% to Meteora, which runs the market.</p>
         <label>Name<input value={f.name} maxLength={32} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label>Symbol<input value={f.symbol} maxLength={10} onChange={(e) => setF({ ...f, symbol: e.target.value.toUpperCase() })} /></label>
+        <label>Website (if any)<input value={f.website} maxLength={200} placeholder="https://" onChange={(e) => setF({ ...f, website: e.target.value })} /></label>
+        <label>X account (if any)<input value={f.x} maxLength={60} placeholder="x.com/name" onChange={(e) => setF({ ...f, x: e.target.value })} /></label>
+        <p className="row muted"><img src={`/api/games/${gameId}/coin.png`} alt="The token’s picture" width={48} height={48} style={{ borderRadius: 8, objectFit: 'cover' }} onError={(e) => { e.currentTarget.hidden = true; }} /> Wallets show this picture and these links. They cannot be changed after the launch.</p>
         {wallets.length > 1 && (
           <label>Your share goes to
             <select value={from} onChange={(e) => setF({ ...f, from: e.target.value })}>{wallets.map((w) => <option key={w.address} value={w.address}>{short(w.address)}</option>)}</select>
@@ -56,7 +59,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
         {said}
         {!wallets.length && <p className="muted">Add your wallet first, further down.</p>}
         <button type="button" className="primary" disabled={busy || !net || !from || !f.name.trim() || !f.symbol.trim()} onClick={() => act(async () => {
-          if (!(await ownTransaction(gameId, { do: 'launch', name: f.name.trim(), symbol: f.symbol.trim() }, net!, from))) return;
+          if (!(await ownTransaction(gameId, { do: 'launch', name: f.name.trim(), symbol: f.symbol.trim(), website: f.website.trim(), x: f.x.trim() }, net!, from))) return;
           if (given) usedLink();
           onLaunched();
           return `${f.symbol} is launched, and this game uses it now.`;

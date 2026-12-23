@@ -182,7 +182,9 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
   written down before it is sent, so a crash is looked up and never repeated. Run `scripts/launch-setup.ts <network>` once for
   each network first. On the real network only with `SOLANA_MAINNET_LAUNCHES=1` and
   `FEE_KEY_FILE`, the key file of the wallet that collects every fee there; that wallet is written into the terms for good. Switching launches off again stops new ones and buying;
-  holders can still sell and fees are still collected, as long as `FEE_KEY_FILE` stays. This has had
+  holders can still sell and fees are still collected, as long as `FEE_KEY_FILE` stays. With `FEES_TO=<address>`
+  the site's own part of each collection goes on to that wallet in the same transaction; it must hold a USDC account. A token's picture is
+  `data/coins/<game id>.png` if there is one, or else the game's cover. This has had
   no independent review.
   A token starts at a value of $3,000 and moves to Meteora's open market at $25,000. Its liquidity stays locked there under the
   site's key, so trading, the 2.5% and its shares go on as before. Not done yet: paying anything out of the reward pot.

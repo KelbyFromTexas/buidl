@@ -62,7 +62,7 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
 
     const o = owner.page;
     // as an agent's link fills it in
-    await o.goto(`${s.appOrigin}/g/${g.id}?launch=1&name=Lamp+Coin&symbol=lamp`);
+    await o.goto(`${s.appOrigin}/g/${g.id}?launch=1&name=Lamp+Coin&symbol=lamp&website=lamp.example%2Fplay&x=x.com%2Flamp`);
     const f = o.locator('.token fieldset', { hasText: 'Launch a token for this game' });
     await f.getByText('A link filled this in').waitFor();
     assert.deepEqual([await f.getByLabel('Name').inputValue(), await f.getByLabel('Symbol').inputValue()], ['Lamp Coin', 'LAMP']);
@@ -75,6 +75,12 @@ for (const real of [false, true]) test(`a launch from the studio to a player and
     await shot(o, 'l2');
     await owner.desk.getByRole('button', { name: 'Approve' }).click();
     await o.getByText('LAMP, launched by this game').waitFor();
+    const card = await (await fetch(`${s.appOrigin}/api/games/${g.id}/coin.json`)).json() as any;
+    assert.deepEqual([card.name, card.symbol, card.website, card.twitter], ['Lamp Coin', 'LAMP', 'https://lamp.example/play', 'https://x.com/lamp']);
+    assert.equal((await fetch(card.image)).status, 404, 'no picture yet');
+    await mkdir(path.join(tmp, 'coins'), { recursive: true });
+    await writeFile(path.join(tmp, 'coins', `${g.id}.png`), 'png');
+    assert.deepEqual(await fetch(card.image).then(async (r) => [r.status, r.headers.get('content-type'), await r.text()]), [200, 'image/png', 'png']);
 
     const a = ann.page;
     const { key } = await post('keys', { scopes: ['read'] });
