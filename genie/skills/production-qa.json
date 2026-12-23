@@ -12,7 +12,7 @@
       "Prefer one coherent mechanic and reusable content over disconnected feature promises; account for BUIDL's engine API and available assets rather than assuming a native engine or arbitrary plugins."
     ],
     "checks": ["Brief names the core loop and target controls/device.", "At least one observable success criterion describes each essential mechanic.", "Existing behavior to preserve and excluded work are explicit."],
-    "sources": [{"title":"Unity Learn: The real-time production cycle","url":"https://learn.unity.com/tutorial/the-real-time-production-cycle?uv=2021.3"}]
+    "sources": [{"title":"GDC Vault: Prototyping Based Design — A Better, Faster Way to Design Your Game","url":"https://gdcvault.com/play/1012473/Prototyping-Based-Design-A-Better"},{"title":"The Scrum Guide: Product goals, inspection and definition of done","url":"https://scrumguides.org/scrum-guide.html"}]
   },
   {
     "id": "qa-vertical-slice",
@@ -27,7 +27,7 @@
       "Use Studio's current draft and Playtest Lab when available; human feel, difficulty and comprehension remain separate from automated smoke evidence."
     ],
     "checks": ["A fresh player can start, complete or fail the slice and restart.", "At least one representative challenge and its feedback work through every supported input mode.", "Unimplemented future content and untested device or multiplayer cases are labeled."],
-    "sources": [{"title":"Unity USC Games Unlocked: Milestones and vertical slice","url":"https://learn.unity.com/course/design-and-publish-your-original-game-unity-usc-games-unlocked/unit/milestones"}]
+    "sources": [{"title":"GDC Vault: Prototyping Based Design — A Better, Faster Way to Design Your Game","url":"https://gdcvault.com/play/1012473/Prototyping-Based-Design-A-Better"},{"title":"GDC Vault: Rapid, Iterative Prototyping Best Practices","url":"https://www.gdcvault.com/play/1016000/Rapid-Iterative-Prototyping-Best"}]
   },
   {
     "id": "qa-milestones-risk",
@@ -372,6 +372,6 @@
       "Prepare concise patch notes and a follow-up review window; no automatic publishing, mass messaging, external analytics or live events unless explicitly authorized and supported by the platform."
     ],
     "checks": ["Next release has a small hypothesis, audience, measurable acceptance and preservation boundary.", "Patch notes match an actual tested revision and clearly identify future work.", "Retention or engagement claims include cohort, observation period and source, or are marked unmeasured."],
-    "sources": [{"title":"Microsoft PlayFab: Thirty-day retention and cohort interpretation","url":"https://learn.microsoft.com/en-us/gaming/playfab/data-analytics/learn-data/reports/thirty-day-retention-report"},{"title":"Steamworks: Marketing tools and game updates","url":"https://partner.steamgames.com/doc/marketing/tools"}]
+    "sources": [{"title":"GDC: Cohort-based retention measurement","url":"https://media.gdcvault.com/gdc2012/slides/Business%20Track/Fiden_Dan_FreeToPlay.pdf#page=35"},{"title":"Steamworks: Marketing tools and game updates","url":"https://partner.steamgames.com/doc/marketing/tools"}]
   }
 ]

@@ -79,10 +79,6 @@
     ],
     "sources": [
       {
-        "title": "GDC: The Vertical Slice Challenge, Volition",
-        "url": "https://www.gdcvault.com/play/1022329/Inside-Unity-5-Engine-Architecture"
-      },
-      {
         "title": "GDC: Rapid, Iterative Prototyping Best Practices",
         "url": "https://www.gdcvault.com/play/1016000/Rapid-Iterative-Prototyping-Best"
       }

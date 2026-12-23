@@ -36,12 +36,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: UI and UX design",
-        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+        "title": "Digital.gov: Usability testing",
+        "url": "https://digital.gov/guides/research-collaboration/testing/usability/"
       },
       {
-        "title": "Roblox Creator Hub: Prototyping",
-        "url": "https://create.roblox.com/docs/production/game-design/prototyping"
+        "title": "Digital.gov: How to conduct a usability test",
+        "url": "https://digital.gov/resources/how-conduct-usability-test"
       }
     ]
   },
@@ -98,10 +98,6 @@
       {
         "title": "Apple Human Interface Guidelines: Design principles",
         "url": "https://developer.apple.com/design/human-interface-guidelines/design-principles"
-      },
-      {
-        "title": "Roblox Creator Hub: UI and UX design",
-        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
       }
     ]
   },
@@ -191,10 +187,6 @@
       "At zero, full and invalid resource values no misleading fraction, NaN or overlapping meter appears."
     ],
     "sources": [
-      {
-        "title": "Roblox Creator Hub: Create HUD meters",
-        "url": "https://create.roblox.com/docs/tutorials/use-case-tutorials/ui/create-hud-meters"
-      },
       {
         "title": "Xbox Accessibility Guideline 101: Text display",
         "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/101"
@@ -286,10 +278,6 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: UI and UX design",
-        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
-      },
-      {
         "title": "Apple Human Interface Guidelines: Design principles",
         "url": "https://developer.apple.com/design/human-interface-guidelines/design-principles"
       }
@@ -379,10 +367,6 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Gamepad input",
-        "url": "https://create.roblox.com/docs/input/gamepad"
-      },
-      {
         "title": "Apple Human Interface Guidelines: Game controls",
         "url": "https://developer.apple.com/design/human-interface-guidelines/game-controls"
       }
@@ -426,10 +410,6 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Mobile input",
-        "url": "https://create.roblox.com/docs/input/mobile"
-      },
-      {
         "title": "W3C WCAG 2.2: Understanding Target Size (Minimum)",
         "url": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html"
       }
@@ -472,12 +452,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Onboarding",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding"
+        "title": "Microsoft game accessibility guideline 109: Objectives and tutorials",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/109"
       },
       {
-        "title": "Roblox Creator Hub: Onboarding techniques",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+        "title": "W3C WAI: Use clear step-by-step instructions",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o4p07-step-instructions/"
       }
     ]
   },
@@ -847,12 +827,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Matchmaking",
-        "url": "https://create.roblox.com/docs/matchmaking"
+        "title": "Microsoft game development: Common multiplayer scenarios",
+        "url": "https://learn.microsoft.com/en-us/gaming/gdk/docs/services/multiplayer/overviews/live-common-multiplayer-scenarios"
       },
       {
-        "title": "Roblox Creator Hub: Studio testing modes",
-        "url": "https://create.roblox.com/docs/studio/testing-modes"
+        "title": "W3C WAI: Make each step clear",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o1p04-clear-steps/"
       }
     ]
   },
@@ -895,12 +875,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: UI and UX design",
-        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+        "title": "W3C WAI: Provide feedback",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o4p10-status-feedback/"
       },
       {
-        "title": "Roblox Creator Hub: Onboarding techniques",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+        "title": "W3C WAI: Understanding status messages",
+        "url": "https://www.w3.org/WAI/WCAG21/Understanding/status-messages"
       }
     ]
   },
@@ -944,10 +924,6 @@
       {
         "title": "Xbox Accessibility Guideline 120: Communication experiences",
         "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/120"
-      },
-      {
-        "title": "Roblox Creator Hub: Design for Roblox",
-        "url": "https://create.roblox.com/docs/production/game-design/design-for-roblox"
       }
     ]
   },
@@ -989,12 +965,16 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Add source content",
-        "url": "https://create.roblox.com/docs/production/localization/add-source-content"
+        "title": "W3C: Localization vs. internationalization",
+        "url": "https://www.w3.org/International/questions/qa-i18n.var"
       },
       {
-        "title": "Roblox Creator Hub: Translate dynamic content",
-        "url": "https://create.roblox.com/docs/production/localization/translate-dynamic-content"
+        "title": "W3C: Guide to the ECMAScript Internationalization API",
+        "url": "https://www.w3.org/International/articles/intl/index.en.html"
+      },
+      {
+        "title": "W3C: Internationalization quick tips for the web",
+        "url": "https://www.w3.org/International/quicktips/"
       }
     ]
   },
@@ -1037,12 +1017,16 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Design for Roblox",
-        "url": "https://create.roblox.com/docs/production/game-design/design-for-roblox"
+        "title": "Microsoft game accessibility guideline 109: Objectives and tutorials",
+        "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/109"
       },
       {
-        "title": "Roblox Creator Hub: UI and UX design",
-        "url": "https://create.roblox.com/docs/production/game-design/ui-ux-design"
+        "title": "W3C WAI: Use a familiar hierarchy and design",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o1p02-familiar-design/"
+      },
+      {
+        "title": "W3C WAI: Make the relationship clear between controls and the content they affect",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o1p06-control-actions/"
       }
     ]
   },
@@ -1131,12 +1115,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Test on hardware",
-        "url": "https://create.roblox.com/docs/performance-optimization/test-on-hardware"
+        "title": "W3C: Event Timing API",
+        "url": "https://www.w3.org/TR/event-timing/"
       },
       {
-        "title": "Roblox Creator Hub: Adaptive design guidelines",
-        "url": "https://create.roblox.com/docs/production/publishing/adaptive-design"
+        "title": "W3C WAI: Provide feedback",
+        "url": "https://www.w3.org/WAI/WCAG2/supplemental/patterns/o4p10-status-feedback/"
       }
     ]
   },
@@ -1176,10 +1160,6 @@
       "Remaining device/accessibility coverage gaps are explicit with the concrete next manual checks."
     ],
     "sources": [
-      {
-        "title": "Roblox Creator Hub: Test on hardware",
-        "url": "https://create.roblox.com/docs/performance-optimization/test-on-hardware"
-      },
       {
         "title": "Xbox Accessibility Guidelines",
         "url": "https://learn.microsoft.com/en-us/xbox/accessibility/guidelines"

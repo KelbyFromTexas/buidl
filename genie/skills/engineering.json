@@ -35,8 +35,12 @@
     ],
     "sources": [
       {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+        "title": "Parnas: On the criteria to be used in decomposing systems into modules",
+        "url": "https://experts.mcmaster.ca/scholarly-works/2169027"
+      },
+      {
+        "title": "Three.js: Scene graph hierarchy",
+        "url": "https://threejs.org/manual/pages/scenegraph.html"
       }
     ]
   },
@@ -77,12 +81,8 @@
     ],
     "sources": [
       {
-        "title": "Unity: state machine transitions",
-        "url": "https://docs.unity3d.com/530/Documentation/Manual/class-Transition.html"
-      },
-      {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+        "title": "W3C: State Chart XML state machine notation and transitions",
+        "url": "https://www.w3.org/TR/scxml/"
       }
     ]
   },
@@ -167,10 +167,6 @@
       "Keyboard and touch controls work and falling restores safe spawn."
     ],
     "sources": [
-      {
-        "title": "Godot: movement patterns",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/2d/2d_movement.html"
-      },
       {
         "title": "Glenn Fiedler: Fix Your Timestep",
         "url": "https://gafferongames.com/post/fix_your_timestep/"
@@ -404,12 +400,8 @@
     ],
     "sources": [
       {
-        "title": "Roblox: securing the client-server boundary",
-        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
-      },
-      {
-        "title": "Roblox: remote events and callbacks",
-        "url": "https://create.roblox.com/docs/scripting/events/remote"
+        "title": "OWASP: WebSocket security and message-level authorization",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html"
       }
     ]
   },
@@ -451,10 +443,6 @@
       {
         "title": "Glenn Fiedler: snapshot interpolation",
         "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
-      },
-      {
-        "title": "Roblox: remote events and callbacks",
-        "url": "https://create.roblox.com/docs/scripting/events/remote"
       }
     ]
   },
@@ -497,10 +485,6 @@
       {
         "title": "Glenn Fiedler: snapshot interpolation",
         "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
-      },
-      {
-        "title": "Roblox: remote events and callbacks",
-        "url": "https://create.roblox.com/docs/scripting/events/remote"
       },
       {
         "title": "MDN: hidden-tab and visibility behavior",
@@ -549,10 +533,6 @@
         "url": "https://threejs.org/manual/pages/picking.html"
       },
       {
-        "title": "Roblox: securing the client-server boundary",
-        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
-      },
-      {
         "title": "Glenn Fiedler: snapshot interpolation",
         "url": "https://new.gafferongames.com/post/snapshot_interpolation/"
       }
@@ -595,12 +575,12 @@
     ],
     "sources": [
       {
-        "title": "Godot: saving and loading game data",
-        "url": "https://docs.godotengine.org/en/latest/tutorials/io/saving_games.html"
+        "title": "JSON Schema: object property validation",
+        "url": "https://json-schema.org/understanding-json-schema/reference/object"
       },
       {
-        "title": "Roblox: securing the client-server boundary",
-        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
+        "title": "Protocol Buffers: safe JSON schema evolution",
+        "url": "https://protobuf.dev/programming-guides/json/"
       }
     ]
   },
@@ -639,14 +619,6 @@
       "Staged setup emits no duplicate transaction or reward and explicit Restart starts fresh."
     ],
     "sources": [
-      {
-        "title": "Godot: saving and loading game data",
-        "url": "https://docs.godotengine.org/en/latest/tutorials/io/saving_games.html"
-      },
-      {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
-      },
       {
         "title": "MDN: secure cross-window messaging",
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
@@ -689,12 +661,12 @@
     ],
     "sources": [
       {
-        "title": "Godot: reproducible random number generation",
-        "url": "https://docs.godotengine.org/en/stable/classes/class_randomnumbergenerator.html"
+        "title": "O’Neill: PCG family of reproducible pseudorandom generators",
+        "url": "https://www.pcg-random.org/paper.html"
       },
       {
-        "title": "Godot: grid and navigation approaches",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/navigation/navigation_introduction_2d.html"
+        "title": "Hart, Nilsson and Raphael: A formal basis for heuristic minimum-cost path search",
+        "url": "https://ai.stanford.edu/~nilsson/OnlinePubs-Nils/PublishedPapers/astar.pdf"
       }
     ]
   },
@@ -735,12 +707,12 @@
     ],
     "sources": [
       {
-        "title": "Godot: grid and navigation approaches",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/navigation/navigation_introduction_2d.html"
+        "title": "Hart, Nilsson and Raphael: A formal basis for heuristic minimum-cost path search",
+        "url": "https://ai.stanford.edu/~nilsson/OnlinePubs-Nils/PublishedPapers/astar.pdf"
       },
       {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
+        "title": "W3C: State Chart XML state machine notation and transitions",
+        "url": "https://www.w3.org/TR/scxml/"
       }
     ]
   },
@@ -831,10 +803,6 @@
       {
         "title": "Three.js: resource disposal",
         "url": "https://threejs.org/manual/pages/how-to-dispose-of-objects.html"
-      },
-      {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
       }
     ]
   },
@@ -876,10 +844,6 @@
       {
         "title": "Three.js: instanced meshes",
         "url": "https://threejs.org/docs/pages/InstancedMesh.html"
-      },
-      {
-        "title": "Godot: visibility ranges and hierarchical LOD",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/3d/visibility_ranges.html"
       },
       {
         "title": "Three.js: renderer statistics",
@@ -1020,16 +984,8 @@
     ],
     "sources": [
       {
-        "title": "Godot: 3D viewport and editing workflow",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/3d/introduction_to_3d.html"
-      },
-      {
         "title": "Three.js: scene graph objects and transforms",
         "url": "https://threejs.org/docs/pages/Object3D.html"
-      },
-      {
-        "title": "Godot: scene organization",
-        "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html"
       }
     ]
   },
@@ -1077,10 +1033,6 @@
       {
         "title": "MDN: same-origin policy",
         "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy"
-      },
-      {
-        "title": "Roblox: securing the client-server boundary",
-        "url": "https://create.roblox.com/docs/scripting/security/client-server-boundary"
       }
     ]
   },
@@ -1177,10 +1129,6 @@
       {
         "title": "MDN: secure cross-window messaging",
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
-      },
-      {
-        "title": "Roblox: remote events and callbacks",
-        "url": "https://create.roblox.com/docs/scripting/events/remote"
       }
     ]
   }

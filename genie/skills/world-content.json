@@ -33,12 +33,12 @@
     ],
     "sources": [
       {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+        "title": "GDC Vault: Level Design Fundamentals & Techniques",
+        "url": "https://gdcvault.com/play/1022443/Level-Design-Fundamentals"
       },
       {
-        "title": "Epic Games: Level Design Best Practices",
-        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+        "title": "GDC Vault: Iterative Level Design",
+        "url": "https://www.gdcvault.com/play/1012156/Iterative-Level"
       }
     ]
   },
@@ -123,10 +123,6 @@
       {
         "title": "GDC Vault: Rewarding Exploration in Deus Ex: Mankind Divided",
         "url": "https://gdcvault.com/play/1024305/Level-Design-Workshop-Rewarding-Exploration"
-      },
-      {
-        "title": "Roblox Creator Hub: Introduction to quest design",
-        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
       }
     ]
   },
@@ -165,12 +161,12 @@
     ],
     "sources": [
       {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+        "title": "GDC Vault: Level Design Fundamentals & Techniques",
+        "url": "https://gdcvault.com/play/1022443/Level-Design-Fundamentals"
       },
       {
-        "title": "Epic Games: Level Design Best Practices",
-        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
+        "title": "GDC Vault: Iterative Level Design",
+        "url": "https://www.gdcvault.com/play/1012156/Iterative-Level"
       }
     ]
   },
@@ -211,10 +207,6 @@
       {
         "title": "GDC Vault: End-to-End Procedural Generation in Caves of Qud",
         "url": "https://www.gdcvault.com/play/1025914"
-      },
-      {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
       }
     ]
   },
@@ -477,10 +469,6 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Introduction to quest design",
-        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
-      },
-      {
         "title": "GDC Vault: 10 Key Quest Design Lessons from The Witcher 3 and Cyberpunk 2077",
         "url": "https://gdcvault.com/play/1028897/10-Key-Quest-Design-Lessons"
       }
@@ -567,10 +555,6 @@
       {
         "title": "GDC Vault: 360 Approach for Open World Mission Design",
         "url": "https://www.gdcvault.com/play/1023550/Level-Design-Workshop-360-Approach"
-      },
-      {
-        "title": "Epic Games: Level Design Best Practices",
-        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
       }
     ]
   },
@@ -611,10 +595,6 @@
       {
         "title": "GDC Vault: Level Design Fundamentals and Techniques",
         "url": "https://www.gdcvault.com/play/1022456/Level-Design-Fundamentals"
-      },
-      {
-        "title": "Epic Games: Level Design Best Practices",
-        "url": "https://dev.epicgames.com/documentation/en-us/fortnite/level-design-best-practices-in-fortnite-creative"
       }
     ]
   },
@@ -653,12 +633,12 @@
     ],
     "sources": [
       {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
+        "title": "GDC Vault: Prime, Teach, Observe — Tutorializing Innovative Mechanics",
+        "url": "https://www.gdcvault.com/play/1020512/Prime-Teach-Observe-Tutorializing-Innovative"
       },
       {
-        "title": "Roblox Creator Hub: Onboarding techniques",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+        "title": "GDC Vault: Teaching by Design — Tips for Effective Tutorials",
+        "url": "https://www.gdcvault.com/play/1024187/Teaching-by-Design-Tips-for"
       }
     ]
   },
@@ -697,12 +677,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Onboarding techniques",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
+        "title": "GDC Vault: Prime, Teach, Observe — Tutorializing Innovative Mechanics",
+        "url": "https://www.gdcvault.com/play/1020512/Prime-Teach-Observe-Tutorializing-Innovative"
       },
       {
-        "title": "Roblox Creator Hub: Core loops",
-        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
+        "title": "GDC Vault: Teaching by Design — Tips for Effective Tutorials",
+        "url": "https://www.gdcvault.com/play/1024187/Teaching-by-Design-Tips-for"
       }
     ]
   },
@@ -740,10 +720,6 @@
       "Portrait/touch and desktop screenshots show readable goal text and unobstructed interaction controls."
     ],
     "sources": [
-      {
-        "title": "Roblox Creator Hub: Onboarding techniques",
-        "url": "https://create.roblox.com/docs/production/game-design/onboarding-techniques"
-      },
       {
         "title": "GDC Vault: Invisible Intuition — Blockmesh and Lighting Tips to Guide Players",
         "url": "https://www.gdcvault.com/play/1025360/Level-"
@@ -785,10 +761,6 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Introduction to quest design",
-        "url": "https://create.roblox.com/docs/production/game-design/introduction-to-quest-design"
-      },
-      {
         "title": "GDC Vault: Rewarding Exploration in Deus Ex: Mankind Divided",
         "url": "https://gdcvault.com/play/1024305/Level-Design-Workshop-Rewarding-Exploration"
       }
@@ -829,12 +801,12 @@
     ],
     "sources": [
       {
-        "title": "Roblox Creator Hub: Balance virtual economies",
-        "url": "https://create.roblox.com/docs/production/game-design/balance-virtual-economies"
+        "title": "GDC: Gameplay System Design for Indies",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
       },
       {
-        "title": "Roblox Creator Hub: Core loops",
-        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
+        "title": "GDC Vault: Economic Balancing and Improved Monetization Through Clever Sink Design",
+        "url": "https://www.gdcvault.com/play/1021008/Economic-Balancing-and-Improved-Monetization"
       }
     ]
   },
@@ -1011,10 +983,6 @@
       {
         "title": "GDC Vault: Level Design Fundamentals and Techniques",
         "url": "https://www.gdcvault.com/play/1022456/Level-Design-Fundamentals"
-      },
-      {
-        "title": "Roblox Creator Hub: Core loops",
-        "url": "https://create.roblox.com/docs/production/game-design/core-loops"
       }
     ]
   },
@@ -1053,10 +1021,6 @@
       "Adding a reusable feature preserves existing user-arranged layout and unrelated game rules."
     ],
     "sources": [
-      {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
-      },
       {
         "title": "GDC Vault: Greyboxing Narrative with Story Languages",
         "url": "https://gdcvault.com/play/1027215/Game-Narrative-Summit-Turn-Your"
@@ -1104,10 +1068,6 @@
       {
         "title": "GDC Vault: Set this Game in Order — Organizing Hundreds of Levels and Mechanics",
         "url": "https://www.gdcvault.com/play/1025528/Spatial-Audio-in-Games-A"
-      },
-      {
-        "title": "Epic Games: Project Setup and Level Blockout",
-        "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine"
       }
     ]
   }
