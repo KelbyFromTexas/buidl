@@ -3,6 +3,7 @@
 import { createKit } from './kit.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { installAnim } from './anim.js';
 import { installControls, LOOKING } from './controls.js';
 
 const MAX_DT = 0.05;
@@ -69,6 +70,13 @@ export function keyCode(code) {
 function createInput() {
   const held = new Set();
   const fresh = new Set();
+  const remap = new Map(); // physical key -> the key it acts as
+  const actions = new Map(); // name -> key codes
+  const padHeld = new Set();
+  const acts = (code) => remap.get(keyCode(code)) ?? keyCode(code);
+  // the standard gamepad layout: face buttons, bumpers, triggers, sticks, d-pad
+  const PAD = ['Space', 'KeyF', 'KeyE', 'KeyQ', 'ShiftLeft', 'KeyR', 'ShiftLeft', 'Mouse0', 'Tab', 'Enter',
+    'ShiftLeft', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   const input = {
     mouse: { dx: 0, dy: 0, x: 0, y: 0, down: false, clicked: false },
     move: { x: 0, z: 0 },
@@ -77,11 +85,43 @@ function createInput() {
     down: (code) => held.has(keyCode(code)),
     pressed: (code) => fresh.has(keyCode(code)),
     keyDown(code) {
-      const c = keyCode(code);
+      const c = acts(code);
       if (!held.has(c)) fresh.add(c);
       held.add(c);
     },
-    keyUp: (code) => { held.delete(keyCode(code)); },
+    keyUp: (code) => { held.delete(acts(code)); },
+    /** Make one key act as another, e.g. rebind('KeyI', 'KeyW'). No second argument undoes it. */
+    rebind(key, as) {
+      held.delete(acts(key));
+      if (as === undefined) remap.delete(keyCode(key));
+      else remap.set(keyCode(key), keyCode(as));
+    },
+    /** Named actions: bind('dash', 'ShiftLeft', 'KeyK'), then action('dash') or actionPressed('dash'). */
+    bind(name, ...codes) { actions.set(String(name), codes.map(keyCode)); },
+    action: (name) => (actions.get(name) ?? []).some((c) => held.has(c)),
+    actionPressed: (name) => (actions.get(name) ?? []).some((c) => fresh.has(c)),
+    pad: { x: 0, z: 0, connected: false },
+    /** Feed one navigator.getGamepads() entry per frame, or null when there is none. */
+    gamepad(pad) {
+      const dead = (v) => (Math.abs(v ?? 0) < 0.18 ? 0 : v);
+      input.pad.connected = Boolean(pad);
+      input.pad.x = dead(pad?.axes[0]);
+      input.pad.z = dead(pad?.axes[1]);
+      input.mouse.dx += dead(pad?.axes[2]) * 16;
+      input.mouse.dy += dead(pad?.axes[3]) * 12;
+      const now = new Set();
+      (pad?.buttons ?? []).forEach((b, i) => { if (b.pressed && PAD[i]) now.add(PAD[i]); });
+      for (const code of now) if (!padHeld.has(code)) {
+        if (code === 'Mouse0') input.mouseDown();
+        else input.keyDown(code);
+      }
+      for (const code of padHeld) if (!now.has(code)) {
+        if (code === 'Mouse0') input.mouseUp();
+        else input.keyUp(code);
+      }
+      padHeld.clear();
+      for (const code of now) padHeld.add(code);
+    },
     mouseDown() {
       if (!input.mouse.down) input.mouse.clicked = true;
       input.mouse.down = true;
@@ -90,13 +130,15 @@ function createInput() {
     releaseAll() {
       held.clear();
       fresh.clear();
+      padHeld.clear();
+      input.pad.x = input.pad.z = 0;
       input.mouse.down = false;
       input.stick.x = input.stick.z = 0;
     },
     readMove() {
       const axis = (neg, pos) => (neg.some((k) => held.has(k)) ? -1 : 0) + (pos.some((k) => held.has(k)) ? 1 : 0);
-      let x = axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']) + input.stick.x;
-      let z = axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) + input.stick.z;
+      let x = axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']) + input.stick.x + input.pad.x;
+      let z = axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) + input.stick.z + input.pad.z;
       const len = Math.hypot(x, z);
       if (len > 1) { x /= len; z /= len; }
       input.move.x = x;
@@ -316,7 +358,10 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       return num(y) ? y : -Infinity;
     },
 
-    sound(name) { if (world.sounds.length < 16) world.sounds.push(String(name)); },
+    sound(name, { at } = {}) {
+      if (world.sounds.length >= 16) return;
+      world.sounds.push(at ? { name: String(name), ...spatial(at) } : String(name));
+    },
     shake(amount = 0.3) { shake = Math.min(1.5, Math.max(shake, amount)); },
     burst(pos, opts) { particles.burst(pos, opts); },
     sky(top = 0x1b1b4b, horizon = 0xff9e7a) { skyDome(world, top, horizon); },
@@ -1120,6 +1165,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
   }
 
+  // where a sound comes from, as heard by the camera
+  const heard = new THREE.Vector3();
+  function spatial(at) {
+    camera.updateMatrixWorld();
+    heard.copy(Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at).applyMatrix4(camera.matrixWorldInverse);
+    const d = heard.length();
+    return { pan: clamp(heard.x / Math.max(d, 1), -1, 1), gain: clamp(1 - (d - 4) / 46, 0, 1) };
+  }
+
   // ---- edge markers ----
   const seenAt = new THREE.Vector3();
   /** Where on the screen edge (-1..1) to point at something out of view, or null if it is in view. */
@@ -1246,6 +1300,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     try {
       stepCore(dt);
+      stepAnim(dt);
       game.update?.(world, dt);
       world.physics?.step(dt);
       updateThings(dt);
@@ -1274,6 +1329,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.fx = createFx(world);
+  const stepAnim = installAnim(world);
   const controls = installControls(world, { walk, pushOut, clamp });
   return world;
 }

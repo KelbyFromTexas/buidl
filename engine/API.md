@@ -209,7 +209,15 @@ world.interact('door', { label: 'Open / close', onUse: () => world.act('door', '
 - `hud.text(key, text, pos = 'top-left')` (newlines allowed), `hud.bar(key, 0..1, label, pos = 'top')`,
   `hud.toast(text)`, `hud.clear(key)`. Calling every frame with the same key is fine.
   Positions: `top-left, top, top-right, center, bottom-left, bottom, bottom-right`.
-- `sound(name)`: `'hit' 'jump' 'coin' 'boom' 'win' 'lose'`.
+- `sound(name, { at })`: `'hit' 'jump' 'coin' 'boom' 'win' 'lose'`; with `at` it is heard from there.
+- `audio.music('happy'|'calm'|'battle'|'mystery')`, or `{ bpm, lead: [midi or null, ...], bass: [...] }`, or `null`
+  to stop. `audio.volume('master'|'music'|'sfx', 0..1)`.
+- A gamepad works by itself (sticks move and look, A jumps). `input.bind('dash', 'ShiftLeft', 'KeyK')` then
+  `input.action('dash')` / `input.actionPressed('dash')`; `input.rebind('KeyI', 'KeyW')` remaps a key.
+- `anim.tween(object.position, { y: 3 }, seconds, 'inOut'|'out'|'back'|'linear', done)`.
+- `anim.clip(name, { partName: [[time, [rx, ry, rz]], ...] })`, `anim.mixer(object, clips).play(name, fade)` blends
+  between clips on the object's named children. `anim.retarget(clip, { partName: 'otherName' })`.
+- `anim.ik([upper, lower], hand, target)`: bend a jointed limb so its end reaches a point.
 - `burst(vector3, { color, count = 16, speed = 6, life = 0.7, size = 0.15, gravity = 14 })`: particles.
 - `shake(amount)`: camera shake, 0.3 small, 1 big.
 - `rand()`: seeded 0..1, the same sequence for every player. Use it in setup for level layout. Use `Math.random()`

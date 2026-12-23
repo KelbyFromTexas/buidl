@@ -164,6 +164,8 @@ export async function boot({ appOrigin, gameUrl }) {
   // ---- loop ----
   let last = performance.now();
   const advance = (dt) => {
+    // needs the frame's allow="gamepad"; where it is missing there is simply no gamepad
+    try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
   };
   // Glow is loaded only for games that ask for it.
@@ -264,11 +266,24 @@ function showError(message) {
 // ---------------- sound ----------------
 function createAudio() {
   let ctx = null;
+  let buses = null; // master <- sfx, music
+  let out = null; // where the next sound plays
+  let tune = null;
+  let beat = 0;
+  let nextAt = 0;
   let noise = null;
   const unlock = () => {
     try {
       ctx ??= new AudioContext();
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (!buses) {
+        const master = ctx.createGain(), sfx = ctx.createGain(), music = ctx.createGain();
+        master.connect(ctx.destination);
+        sfx.connect(master);
+        music.connect(master);
+        buses = { master, sfx, music };
+        out = sfx;
+      }
     } catch { /* no audio device */ }
   };
   const tone = (type, from, to, dur, gain, at = 0) => {
@@ -279,7 +294,7 @@ function createAudio() {
     o.frequency.exponentialRampToValueAtTime(to, t + dur);
     g.gain.setValueAtTime(gain, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(ctx.destination);
+    o.connect(g).connect(out);
     o.start(t);
     o.stop(t + dur);
   };
@@ -295,7 +310,7 @@ function createAudio() {
     f.frequency.value = cutoff;
     g.gain.setValueAtTime(gain, ctx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    s.connect(f).connect(g).connect(ctx.destination);
+    s.connect(f).connect(g).connect(out);
     s.start();
     s.stop(ctx.currentTime + dur);
   };
@@ -309,8 +324,41 @@ function createAudio() {
   };
   return {
     unlock,
-    play(name) {
-      if (ctx?.state === 'running') sounds[name]?.();
+    /** A sound name, or { name, pan, gain } for one that comes from somewhere. */
+    play(sound) {
+      if (ctx?.state !== 'running' || !buses) return;
+      if (typeof sound === 'string') return void sounds[sound]?.();
+      const g = ctx.createGain(), p = ctx.createStereoPanner();
+      g.gain.value = sound.gain;
+      p.pan.value = sound.pan;
+      p.connect(g).connect(buses.sfx);
+      out = p;
+      try { sounds[sound.name]?.(); } finally { out = buses.sfx; }
+    },
+    /** Once a frame: volumes, and the next fifth of a second of music. */
+    update(world) {
+      if (ctx?.state !== 'running' || !buses) return;
+      for (const kind of ['master', 'sfx', 'music']) buses[kind].gain.value = world.volume[kind];
+      if (tune !== world.music) {
+        tune = world.music;
+        beat = 0;
+        nextAt = ctx.currentTime;
+      }
+      if (!tune) return;
+      const step = 30 / tune.bpm; // eighth notes
+      if (nextAt < ctx.currentTime) nextAt = ctx.currentTime;
+      while (nextAt < ctx.currentTime + 0.2) {
+        out = buses.music;
+        for (const [line, type, gain] of [[tune.lead, 'triangle', 0.09], [tune.bass, 'sine', 0.14]]) {
+          const note = line.length ? line[beat % line.length] : null;
+          if (!Number.isFinite(note)) continue;
+          const hz = 440 * 2 ** ((note - 69) / 12);
+          tone(type, hz, hz, step * 1.8, gain, nextAt - ctx.currentTime);
+        }
+        out = buses.sfx;
+        beat++;
+        nextAt += step;
+      }
     },
   };
 }
@@ -611,7 +659,8 @@ function createUi(world) {
       }
       showPrompt(world.prompt);
       showMarkers(world.markers);
-      for (const name of world.sounds.splice(0)) audio.play(name);
+      audio.update(world);
+      for (const sound of world.sounds.splice(0)) audio.play(sound);
     },
   };
 }

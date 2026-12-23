@@ -148,7 +148,7 @@ export function GameFrame(props: Props) {
           src={src}
           title="Game"
           sandbox="allow-scripts allow-pointer-lock"
-          allow="autoplay"
+          allow="autoplay; gamepad"
           referrerPolicy="no-referrer"
           // A second load means the game navigated its own frame somewhere else: stop talking to it.
           onLoad={() => {
