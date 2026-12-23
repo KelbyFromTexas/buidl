@@ -1,8 +1,7 @@
-# Genie — build contract
+# Pump Engine — build contract
 
 A browser platform: a player wishes for a change, the Genie (an AI agent) rewrites their
-three.js game, friends join by link. Original work only: take no code, docs, names or assets
-from spawn.co or any Spawn project on this machine, and do not open those folders.
+three.js game, friends join by link. Original work only: do not copy code, documentation, names or assets from unrelated projects. Keep unrelated workspaces private and use only authorized resources; preserve all required third-party credits.
 
 Node 24 runs the `.ts` files directly (type stripping): ESM, `import x from './y.ts'` with the
 extension, `import type` for types, no enums/namespaces/parameter properties. No new npm

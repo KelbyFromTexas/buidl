@@ -3,8 +3,7 @@
 Goal (from the owner): every game starts as **just a big open field**, cartoony and happy-go-lucky,
 multiplayer from the first second, and players build from there by wishing. No farm, no buildings, no
 animals in the starting world (the owner corrected an earlier "pasture" idea). Original work only
-(nothing from Spawn or any other project on this machine; no downloaded assets: everything is built
-from three.js code). CONTRACT.md still applies, including every security rule; do not weaken CSP or the
+(do not copy unrelated project assets or code; use original or properly licensed assets). CONTRACT.md still applies, including every security rule; do not weaken CSP or the
 frame sandbox. Some files may be half-written by an earlier, stopped run: review and finish them.
 
 ## Feel
