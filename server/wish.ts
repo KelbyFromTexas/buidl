@@ -30,6 +30,7 @@ export type GenieModule = {
   playtest?(code: string, signal?: AbortSignal, spec?: TestSpec): Promise<Playtest & { screenshot?: Buffer; players?: number; messages?: Record<string,number> }>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
+    requiredGameplay?: boolean;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
@@ -291,6 +292,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
             abort.signal.throwIfAborted();
             return module.grantWish({
               gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), history, memory, tokenSettings,
+              ...(tracked?.intent === 'new-game' ? {requiredGameplay:true} : {}),
               assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
               signal: abort.signal,
               // 'done' and 'error' are the server's to send.
