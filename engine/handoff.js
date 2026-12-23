@@ -1,5 +1,6 @@
 // Staged frame handoff: bounded plain data only, never a live Three/Rapier object.
 // A new game has already run setup before restoration. Its code/config wins.
+import { isLook, lookOf } from './forming.js';
 export const MAX_HANDOFF_BYTES = 60 * 1024;
 const DATA_BYTES = 4096, SHARED_BYTES = 6000, THING_BYTES = 1700, CUSTOM_BYTES = 8192, SAVE_BYTES = 16 * 1024;
 const MAX_THINGS = 128, LIMIT = 1e6, SPEED = 1000;
@@ -80,7 +81,7 @@ function engineThingState(v) {
  * over-sized state; returns a detached data copy. */
 export function validateHandoff(value) {
   const v=clone(value);
-  fields(v,['version','me','camera','authority','time','frame','things'],['holding','shared','custom','baselines','clock','warnings','save']);
+  fields(v,['version','me','camera','authority','time','frame','things'],['holding','shared','custom','baselines','clock','warnings','save','look']);
   if(v.version!==1 || !Number.isSafeInteger(v.frame)||v.frame<0||!finite(v.time,LIMIT*10)||v.time<0) throw new Error('Invalid handoff version or clock');
   fields(v.me,['pos','vel','yaw','pitch','onGround','data'],['ride','attached']);
   pose(v.me.pos,3,LIMIT); pose(v.me.vel,3,SPEED);
@@ -114,6 +115,7 @@ export function validateHandoff(value) {
   }
   if(own(v,'custom')) { fields(v.custom,['version','data']); if(v.custom.version!==1||bytes(v.custom.data)>CUSTOM_BYTES) throw new Error('Invalid custom handoff'); }
   if(own(v,'save')&&bytes(v.save)>SAVE_BYTES) throw new Error('Invalid local save handoff');
+  if(own(v,'look')&&!isLook(v.look)) throw new Error('Invalid look of the world');
   if(own(v,'warnings')&&(!Array.isArray(v.warnings)||v.warnings.length>12||v.warnings.some(s=>typeof s!=='string'||s.length>160))) throw new Error('Invalid handoff warnings');
   return v;
 }
@@ -166,7 +168,7 @@ export function markHandoffBaseline(world) {
   }
   snapshots.set(world,{
     data:{...(me===undefined?{}:{me}),...(shared===undefined?{}:{shared}),mode:world.controller.mode,ride:freeRide(world.me)},
-    things,
+    things,look:lookOf(world),
   });
 }
 
@@ -215,6 +217,9 @@ export function captureHandoff(world,game) {
     if(size+add>MAX_HANDOFF_BYTES-2300) {warn('Some things exceeded handoff byte capacity');continue;}
     size+=add; state.things.push(entry);
   }
+  // last, in the room that is left: it only decides what is seen being built
+  const look=baseline?.look;
+  if(look!==undefined&&size+look.length+2500<=MAX_HANDOFF_BYTES) state.look=look;
   if(warnings.length) state.warnings=warnings;
   return validateHandoff(state);
 }

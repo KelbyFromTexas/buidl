@@ -26,6 +26,8 @@ export interface HandoffState {
   save?: HandoffJson;
   custom?: { version: 1; data: HandoffJson };
   warnings?: string[];
+  /** What the world was made of after setup, see engine/forming.js. */
+  look?: string;
 }
 export interface HandoffReport {
   player: boolean;

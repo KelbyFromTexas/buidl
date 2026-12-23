@@ -9,6 +9,7 @@ import { createGenie } from './genie.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
 import { assetUrl, isAsset } from './assets.js';
+import { addedSince, createForming } from './forming.js';
 import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
 
 const MAX_DT = 0.05;
@@ -207,6 +208,8 @@ export async function boot({ appOrigin, gameUrl }) {
       else editor.close();
     } catch (e) { report(e); }
   };
+  let forming = null; // builds what an update added
+  let lookBefore;
   let words = null; // what the app last asked him to say
   const asks = new Map(); // wallet questions the player has not answered yet
   let askId = 0;
@@ -214,6 +217,7 @@ export async function boot({ appOrigin, gameUrl }) {
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* pointer lock may be denied */ }
     try { ui?.releaseInput(); } finally { world?.input.releaseAll(); }
   };
+  const endForming = () => { try { forming?.finish(); } catch (e) { console.warn('forming', e); } forming = null; };
   const discardEffects = (options) => {
     world.resetHandoffReplication(options);
     world.sounds.length = 0;
@@ -224,13 +228,20 @@ export async function boot({ appOrigin, gameUrl }) {
     release: releaseInput,
     pendingWallet: () => asks.size !== 0,
     capture: () => captureHandoff(world, game),
-    restore: (state) => restoreHandoff(world, game, state),
+    restore: (state) => { lookBefore = state?.look; return restoreHandoff(world, game, state); },
     discardEffects,
     activateRendering: () => {
       // Restore normal rendering quality while rollback is still possible. A
       // resize/post-process/context error must reject the candidate, not the old.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       resize();
+      // Only decoration: whatever goes wrong here, the update itself goes on.
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        try {
+          forming = createForming({ THREE, world, renderer });
+          status.formed = forming.begin(addedSince(world, lookBefore));
+        } catch (e) { console.warn('forming', e); endForming(); }
+      }
       if (!draw()) throw new Error('The candidate could not render at activation');
     },
     receive: (msg) => world.receive(msg),
@@ -502,6 +513,10 @@ export async function boot({ appOrigin, gameUrl }) {
     if (handoff.simulating && !editor?.on) {
       advance(dt);
       try { genie.update(dt); } catch (e) { report(e); }
+    }
+    if (forming && handoff.active) {
+      if (!forming.busy || editor?.on) endForming();
+      else try { forming.update(dt); } catch (e) { console.warn('forming', e); endForming(); }
     }
     let drawn = draw();
     try {
