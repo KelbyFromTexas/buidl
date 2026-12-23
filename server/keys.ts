@@ -92,5 +92,5 @@ export async function useKey(token: string, method: string, parts: string[]): Pr
       await writeAtomic(file(), JSON.stringify(keys));
     });
   }
-  return { user: k.user, spender: { id: `key:${k.id}`, name: `The key "${k.name}"`, day: k.day ?? DAY } };
+  return { user: k.user, spender: { id: `key:${k.id}`, name: `the key "${k.name}"`, day: k.day ?? DAY } };
 }

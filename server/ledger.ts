@@ -100,7 +100,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
         const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
         if (free < need) throw new HttpError(402, 'This game has run out of credits. Its owner can add some under Budget.');
         if (left < need) throw new HttpError(402, 'This game has used its budget for today');
-        if (own < need) throw new HttpError(402, `${by!.name} has used its limit for today`);
+        if (own < need) throw new HttpError(402, `Today's limit for ${by!.name} is used up`);
         db.prepare("INSERT INTO jobs(id,game,kind,note,hold,state,at,who) VALUES(?,?,?,?,?,'open',?,?)").run(id, game, kind, cleanText(note, 60) + (by ? ` (${by.name})` : ''), want, Date.now(), by?.id ?? null);
         return want;
       });
