@@ -74,11 +74,14 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   const checked = new Set<string>();
   const clients = new Map<string, ReturnType<Awaited<ReturnType<typeof load>>['connect']>>();
 
-  function open(id: unknown): Network {
+  function netOf(id: unknown): Network {
     const net = o.networks.find((n) => n.id === id);
     if (!net) throw new HttpError(400, 'That network is not available here');
-    if (!net.test && !net.launches) throw new HttpError(403, 'Launching tokens with real money is switched off here');
     return net;
+  }
+  /** The switch for real money. Off means no new launches and no new buyers; whoever holds a token can still sell it, and fees still arrive. */
+  function mustBeOn(net: Network) {
+    if (!net.test && !net.launches) throw new HttpError(403, 'Launching and buying tokens with real money is switched off here');
   }
   /** Who collects the fees: a key the site makes itself for play money, the one it was given for real money. That one is never made up. */
   function claimerKey(id: string): Promise<k.KeyPairSigner> {
@@ -88,7 +91,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     return readFile(from, 'utf8').then((s) => k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(s)))).catch(() => { throw new HttpError(503, 'The key that collects real fees cannot be read'); });
   }
   async function on(id: unknown) {
-    const net = open(id), s = await load();
+    const net = netOf(id), s = await load();
     if (!clients.has(net.id)) clients.set(net.id, s.connect(net.url));
     return { ...s, net, ...clients.get(net.id)! };
   }
@@ -115,6 +118,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   /** Writes the terms to the chain, once for each network. They can never be changed after. Without `send` it only tries. */
   async function setUp(id: string, w: { quote?: string; start: number; graduate: number; send: boolean }) {
     const { m, key, dbc, net } = await on(id);
+    mustBeOn(net);
     const quote = w.quote ?? USDC[id];
     if (!quote) throw new Error('Which token is the dollar on this network?');
     if ((await pads())[id]) throw new Error(`${id} is set up already, see ${padsFile()}`);
@@ -158,7 +162,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
 
   /** One transaction for the owner to sign: the token, its pool, and the dollar accounts its fees will go to. */
   async function prepare(owner: User, gameId: string, raw: Record<string, unknown>): Promise<Prepared> {
-    const net = open(raw.network), network = net.id;
+    const net = netOf(raw.network), network = net.id;
+    mustBeOn(net);
     const pad = await padOf(network);
     const name = cleanText(raw.name, 32), symbol = cleanText(raw.symbol, 10), wallet = String(raw.from);
     if (!name || !symbol || Buffer.byteLength(name) > 32 || Buffer.byteLength(symbol) > 10) throw new HttpError(400, 'A token needs a name (32 letters) and a short symbol (10 letters)');
@@ -267,10 +272,12 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const wallet = String(raw.from), sell = raw.side === 'sell', amount = units(raw.amount, DECIMALS);
     if (!k.isAddress(wallet) || (raw.side !== 'buy' && !sell)) throw new HttpError(400, 'Buy or sell, and with which wallet?');
     const { m, key, n, net } = await on(l.network);
+    if (!sell) mustBeOn(net);
     const { dbc, p, c, state, full } = await market(l);
     const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
     if (full && !moved) throw new HttpError(409, 'This token is moving to the open market. Try again in a few minutes.');
-    const now = n(Math.floor(Date.now() / 1000));
+    // the price does not depend on the time, but a pool that opened a moment ago has not opened yet by a clock that is behind
+    const now = n(Math.max(Math.floor(Date.now() / 1000), Number(moved?.state.activationPoint ?? 0)));
     // whoever buys the last of the curve pays only for what is left of it
     const mode = sell ? m.SwapMode.ExactIn : m.SwapMode.PartialFill;
     let q;
@@ -341,8 +348,8 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     // these accounts were opened at launch. They are not opened again here, or closing one would be a way to drain the site
     const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
     const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(source === mine ? [] : [pay(claimer.address, s.inference + s.platform)])]);
-    const made = await o.chain.steps(l.network, claimer.address, [...room(400_000, open(l.network)), ...claim, ...parts], [claimer]);
-    o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, real: !open(l.network).test, ...s });
+    const made = await o.chain.steps(l.network, claimer.address, [...room(400_000, netOf(l.network)), ...claim, ...parts], [claimer]);
+    o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, real: !netOf(l.network).test, ...s });
     await o.chain.send(l.network, made.tx).catch((err: Error) => console.error('fees:', err.message));
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 500));

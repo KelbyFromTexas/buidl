@@ -4,6 +4,7 @@ import * as k from '@solana/kit';
 import { getCreateAccountInstruction, getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from '@solana-program/system';
 import { getAddMemoInstruction, LEGACY_MEMO_PROGRAM_ADDRESS_V3 } from '@solana-program/memo';
 import * as t from '@solana-program/token';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
@@ -103,11 +104,17 @@ export function createChain(o: ChainOptions) {
   const names = new Map<string, { name: string; symbol: string }>();
   let sponsor: Promise<k.KeyPairSigner> | null = null;
 
-  /** `ours`: steps this site built itself, or a transaction that is signed already, not something a game asks for. */
+  /** Transactions this site's own modules built a moment ago: these may go out wherever such a module works, whatever games may ask for. */
+  const built = new Map<string, number>();
+  const nameOf = (tx: { messageBytes: unknown }) => createHash('sha256').update(tx.messageBytes as Uint8Array).digest('hex');
+  function isOurs(wire: string): boolean {
+    try { return built.has(nameOf(k.getTransactionDecoder().decode(Buffer.from(wire, 'base64')))); } catch { return false; }
+  }
+  /** `ours`: built by this site's own modules, which decide for themselves whether they are switched on. */
   function on(id: unknown, sending = false, ours = false) {
     const net = o.networks.find((n) => n.id === id);
     if (!net) throw new HttpError(400, 'That network is not available here');
-    if (sending && !net.sends && !(ours && net.launches)) throw new HttpError(403, `Sending on ${net.name} is switched off. Use the test network.`);
+    if (sending && !net.sends && !ours) throw new HttpError(403, `Sending on ${net.name} is switched off. Use the test network.`);
     return { net, rpc: rpcs.get(net.id)! };
   }
   /** Network trouble is the network's, and says so. */
@@ -261,7 +268,9 @@ export function createChain(o: ChainOptions) {
     /** For the site's own modules, never for a request: steps they built themselves, checked and tried like any other. */
     async steps(network: unknown, payer: k.Address, ix: k.Instruction[], signers: k.KeyPairSigner[] = [], extraFee = 0n) {
       const { net, rpc } = on(network, true, true);
-      const made = await seal(net, rpc, '', payer, ix, signers, null);
+      const made = await seal(net, rpc, '', payer, ix, signers, null), now = Date.now();
+      for (const [name, at] of built) { if (now - at < 10 * 60_000) break; built.delete(name); } // oldest first; none lives that long
+      built.set(nameOf(k.getTransactionDecoder().decode(Buffer.from(made.tx, 'base64'))), now);
       return { ...made, fee: shown(units(made.fee, 9) + extraFee, 9) };
     },
     /** What one token account holds, or null when it does not exist. */
@@ -289,8 +298,8 @@ export function createChain(o: ChainOptions) {
     signatureOf,
     /** Passes on a signed transaction. Safe to repeat: the network takes the same one only once. */
     async send(network: unknown, wire: unknown): Promise<{ signature: string }> {
-      const { rpc } = on(network, true, true);
       if (typeof wire !== 'string' || wire.length > 1700) throw new HttpError(400, 'That is not a transaction');
+      const { rpc } = on(network, true, isOurs(wire));
       const signature = signatureOf(wire);
       try {
         await rpc.sendTransaction(wire as k.Base64EncodedWireTransaction, { encoding: 'base64', preflightCommitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(15_000) });

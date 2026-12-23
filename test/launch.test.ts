@@ -160,7 +160,10 @@ test('a token is launched, traded, and its fees reach everybody', { skip }, asyn
   await moveOn(v.url, set.mint);
   const moved = await until((b) => b.market.stage === 'open');
   assert.ok(Math.abs(moved.market.value - 25_000) < 600, `moves on near 25000, not ${moved.market.value}`);
-  const more = await trade({ side: 'buy', amount: '1000' });
+  // the very first trade there, on a computer whose clock is behind the chain's
+  const clock = Date.now;
+  Date.now = () => clock() - 60_000;
+  const more = await trade({ side: 'buy', amount: '1000' }).finally(() => { Date.now = clock; });
   assert.equal(more.fee, '25', 'the same fee on the open market');
   const open = await until((b) => Number(b.fees.waiting) > Number(moved.fees.waiting));
   assert.ok(Math.abs(Number(open.fees.waiting) - Number(moved.fees.waiting) - 20) < 0.001, 'and the same part of it for the site');
@@ -213,6 +216,18 @@ test('real money: only the wallet that was named collects, and nothing else open
   const held = async (who: string) => (await chain.holdings('mainnet', who)).tokens.find((x) => x.mint === usd)?.amount;
   assert.deepEqual([await held(boss.address), await held(owner.address), await held((await rewardKey(game)).address)], ['12.5', '2.5', '5']);
   assert.equal(books.view(game).balance, '10', 'real fees are credits, also where test credits are not allowed');
+  // switched off again: nobody new gets in, and nobody who is in gets stuck
+  const offNets = networks.map((n) => ({ ...n, launches: false })), offChain = createChain({ networks: offNets });
+  const off = createLauncher({ chain: offChain, ledger: books, networks: offNets, feeKeyFile });
+  await assert.rejects(off.prepare(me, 'realmoney2', { network: 'mainnet', name: 'Late', symbol: 'LATE', from: owner.address }), /switched off here/);
+  await assert.rejects(off.trade(game, { from: ann.address, side: 'buy', amount: '10' }), /switched off here/);
+  assert.equal(((await off.view(game, true)) as any).market.stage, 'curve', 'it can still be seen');
+  const sale = await off.trade(game, { from: ann.address, side: 'sell', amount: '100000000' });
+  await v.landed((await offChain.send('mainnet', await ann.signTx(sale.prepared.tx))).signature);
+  assert.notEqual((await off.collect(game)).collected, null, 'fees still arrive');
+  // only what this site built goes out there: a signed transaction of somebody's own does not
+  const foreign = await createChain({ networks: [{ ...networks[0]!, sends: true }] }).prepare('mainnet', me.id, { do: 'send', from: ann.address, to: owner.address, amount: '0.1' });
+  for (const c of [chain, offChain]) await assert.rejects(c.send('mainnet', await ann.signTx(foreign.tx)), /switched off/);
   await assert.rejects(chain.prepare('mainnet', me.id, { do: 'send', from: ann.address, to: owner.address, amount: '0.1' }), /switched off/, 'games still cannot ask for real payments');
   books.close();
 });
