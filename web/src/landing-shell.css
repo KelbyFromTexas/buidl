@@ -1,0 +1,222 @@
+/* Marketing header only. Keep the app's actual links, account controls,
+   focus order and existing creator/play shells; this class is exclusive to /. */
+header.shell.landing-shell {
+  min-height: 76px;
+  padding: max(10px, env(safe-area-inset-top)) clamp(20px, 4vw, 60px) 10px;
+  gap: 14px;
+  background: linear-gradient(115deg, var(--background-primary), var(--background-secondary));
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+.landing-shell.shell .brand {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 2px;
+  font-size: 1.55rem;
+  font-style: italic;
+  gap: 8px;
+  border-radius: var(--radius-md);
+}
+
+.landing-shell.shell .brand .cubes { flex: 0 0 auto; }
+
+.landing-shell.shell nav {
+  align-self: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 5px;
+  margin: 0 0 0 clamp(8px, 1.6vw, 26px);
+  align-items: center;
+}
+
+.landing-shell.shell nav a {
+  position: relative;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 13px;
+  font-size: .9rem;
+  line-height: 1.2;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.landing-shell.shell nav a:hover,
+.landing-shell.shell nav a[aria-current] {
+  color: var(--text-primary);
+  background: var(--background-elevated);
+}
+
+.landing-shell.shell nav a[aria-current] {
+  box-shadow: inset 0 -2px var(--brand-primary);
+  border-color: var(--border-subtle);
+}
+
+/* The same Create link, elevated to the single primary navigation action. */
+.landing-shell.shell nav a.create-nav {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--on-brand);
+  font-weight: 700;
+  padding-inline: 18px;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--brand-primary) 13%, transparent);
+}
+
+.landing-shell.shell nav a.create-nav:hover {
+  background: var(--brand-highlight);
+  color: var(--on-brand);
+}
+
+.landing-shell.shell .finder {
+  flex: 0 1 auto;
+  min-height: 44px;
+  min-width: 0;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-color: var(--border-control);
+  background: var(--background-deep);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.landing-shell.shell .finder:hover {
+  border-color: var(--border-active);
+  background: var(--background-elevated);
+  color: var(--text-primary);
+}
+
+.landing-shell.shell .finder kbd {
+  color: var(--text-secondary);
+  background: var(--background-secondary);
+}
+
+.landing-shell.shell .who {
+  min-width: 0;
+  max-width: 120px;
+  line-height: 44px;
+  font-size: .9rem;
+}
+
+.landing-shell.shell > button.quiet {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--background-elevated);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.landing-shell.shell > button.quiet:hover:not(:disabled) {
+  border-color: var(--border-control);
+  background: var(--background-interactive);
+}
+
+.landing-shell.shell :is(a, button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Compact action row before forcing navigation onto a separate line. */
+@media (max-width: 1240px) {
+  header.shell.landing-shell { gap: 10px; padding-inline: 24px; }
+  .landing-shell.shell nav { margin-left: 8px; gap: 3px; }
+  .landing-shell.shell nav a { padding-inline: 9px; }
+  .landing-shell.shell nav a.create-nav { padding-inline: 15px; }
+  .landing-shell.shell .finder span { display: none; }
+  .landing-shell.shell .finder { gap: 5px; padding-inline: 9px; }
+  .landing-shell.shell .who { max-width: 96px; }
+}
+
+/* All actions stay visible. Auto-sizing the username column, while allowing
+   the navigation links themselves to wrap, prevents clipping long names. */
+@media (max-width: 1060px) {
+  header.shell.landing-shell {
+    position: relative;
+    display: grid;
+    grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+    align-items: center;
+    min-height: 0;
+    height: auto;
+    padding: max(6px, env(safe-area-inset-top)) 16px 8px;
+    gap: 6px 10px;
+  }
+  .landing-shell.shell > .spacer { display: none; }
+  .landing-shell.shell .brand { grid-column: 1; grid-row: 1; min-width: 0; }
+  .landing-shell.shell .finder {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 12px;
+    justify-self: start;
+  }
+  .landing-shell.shell .finder::before { content: 'Find'; }
+  .landing-shell.shell .finder kbd { display: none; }
+  .landing-shell.shell .who {
+    grid-column: 3;
+    grid-row: 1;
+    max-width: none;
+    min-width: 0;
+    justify-self: end;
+    width: 100%;
+    text-align: right;
+  }
+  .landing-shell.shell > button.quiet {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .landing-shell.shell nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px;
+    margin: 0;
+    order: 0;
+  }
+  .landing-shell.shell nav a { min-height: 44px; padding-inline: 13px; }
+}
+
+@media (max-width: 480px) {
+  header.shell.landing-shell {
+    padding: max(5px, env(safe-area-inset-top)) 10px 7px;
+    gap: 4px 6px;
+  }
+  .landing-shell.shell .brand { font-size: 1.3rem; gap: 5px; }
+  .landing-shell.shell .brand .cubes { width: 30px; height: 30px; }
+  .landing-shell.shell .finder { min-width: 44px; padding-inline: 8px; font-size: .83rem; }
+  .landing-shell.shell .who { font-size: .83rem; }
+  .landing-shell.shell > button.quiet { min-width: 44px; font-size: .83rem; padding-inline: 9px; }
+  .landing-shell.shell nav { gap: 3px; justify-content: space-between; }
+  .landing-shell.shell nav a {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: .82rem;
+    padding-inline: 5px;
+  }
+  .landing-shell.shell nav a.create-nav { padding-inline: 10px; }
+}
+
+/* At the smallest portrait widths, use two compact rows instead of shrinking
+   text or scrolling navigation horizontally. The tab/reading order is intact. */
+@media (max-width: 355px) {
+  .landing-shell.shell nav {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .landing-shell.shell nav a { grid-column: span 2; }
+  .landing-shell.shell nav a:nth-child(n+4) { grid-column: span 3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-shell.shell :is(a, button) { transition: none; }
+}
