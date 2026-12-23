@@ -7,7 +7,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { startServers } from '../server/app.ts';
 
@@ -54,7 +55,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
   process.env.DATA_DIR = tmp;
   delete process.env.TEMPLATES_DIR;
   const mpa = await standIn();
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
+  const browser = await launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
   const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => ({ genieMode: () => 'api', grantWish: async ({ code, wish, purse }) => { purse?.spend(0.25); return { code: `${code}\n// ${wish}`, summary: 'A boss is here' }; } }), live: withLive ? mpa.live : null });
   const errors: string[] = [];
   const shot = (page: Page, n: string) => (process.env.SHOTS ? page.screenshot({ path: path.join(process.env.SHOTS, `${n}.png`) }) : null);

@@ -8,6 +8,10 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env server/main.ts",
     "build": "vite build web",
+    "typecheck": "tsc -p web/tsconfig.json --noEmit",
+    "portable:build": "vite build portable/demo",
+    "portable:demo": "node portable/demo/server.mjs",
+    "portable:test": "node --test test/portable-*.test.ts",
     "test": "node --test --test-concurrency=4 test/*.test.ts"
   },
   "dependencies": {

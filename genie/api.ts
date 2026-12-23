@@ -57,6 +57,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
   };
 
   async function runTest() {
+    o.signal?.throwIfAborted();
     if (++tests > MAX_TESTS) throw new Exhausted();
     o.onEvent({ type: 'status', text: 'Trying the game out...' });
     const tested = code;
@@ -69,6 +70,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
   }
 
   async function runTool(block: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> {
+    o.signal?.throwIfAborted();
     const reply = (content: Anthropic.ToolResultBlockParam['content'], is_error = false) =>
       ({ type: 'tool_result' as const, tool_use_id: block.id, content, is_error });
     // Inputs are streamed eagerly, so the server has not validated them.
@@ -123,6 +125,22 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         pending = [];
       };
       const request = async () => {
+        // Stream reports cumulative usage. Keep the latest observed counters so
+        // a dropped stream is still charged for the usage we actually know,
+        // exactly once per attempt (including the successful final message).
+        let seenUsage = false;
+        let input = 0, created = 0, read = 0, output = 0;
+        const observe = (u?: {
+          input_tokens?: number | null; cache_creation_input_tokens?: number | null;
+          cache_read_input_tokens?: number | null; output_tokens?: number | null;
+        }) => {
+          if (!u) return;
+          seenUsage = true;
+          input = u.input_tokens ?? input;
+          created = u.cache_creation_input_tokens ?? created;
+          read = u.cache_read_input_tokens ?? read;
+          output = u.output_tokens ?? output;
+        };
         const stream = deps.client.messages.stream({
           model,
           max_tokens: 64_000,
@@ -136,11 +154,16 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         stream.on('contentBlock', (b) => { if (b.type === 'text' && b.text.trim()) pending.push(b.text.trim()); });
         stream.on('streamEvent', (e) => {
           if (e.type === 'content_block_start' && e.content_block.type === 'tool_use') flush();
+          else if (e.type === 'message_start') observe(e.message.usage);
+          else if (e.type === 'message_delta') observe(e.usage);
         });
-        const reply = await stream.finalMessage();
-        const u = reply.usage;
-        if (u) deps.meter?.use({ input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0 }, model);
-        return reply;
+        try {
+          const reply = await stream.finalMessage();
+          observe(reply.usage);
+          return reply;
+        } finally {
+          if (seenUsage) deps.meter?.use({ input: input + created, output, cacheRead: read }, model);
+        }
       };
       let message: Anthropic.Message;
       try {
@@ -155,6 +178,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
         continue;
       }
 
+      o.signal?.throwIfAborted();
       const stop = message.stop_reason;
       if (stop === 'refusal') throw new GenieError('The Genie will not grant that wish. Try wishing for something else.');
       if (stop === 'max_tokens') {

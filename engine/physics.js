@@ -13,7 +13,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
 
   const bodies = new Set(); // handles
   const byCollider = new Map(); // collider handle -> handle
-  const solids = new Map(); // mesh -> fixed collider
+  const solids = new Map(); // mesh -> fixed collider and its last bounds
   const players = new Map(); // id -> { body, collider }
   const triggers = new Set();
   const waters = new Set();
@@ -256,12 +256,29 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   function mirrorSolids() {
     for (const [m, box] of world.solids) {
       const hx = (box.max.x - box.min.x) / 2, hy = (box.max.y - box.min.y) / 2, hz = (box.max.z - box.min.z) / 2;
-      if (!(hx > 0 && hy > 0 && hz > 0)) continue;
-      let c = solids.get(m);
-      if (!c) solids.set(m, (c = sim.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz))));
-      c.setTranslation({ x: box.min.x + hx, y: box.min.y + hy, z: box.min.z + hz });
+      const x = box.min.x + hx, y = box.min.y + hy, z = box.min.z + hz;
+      let entry = solids.get(m);
+      if (!(hx > 0 && hy > 0 && hz > 0 && [hx, hy, hz, x, y, z].every(num))) {
+        if (entry) { sim.removeCollider(entry.collider, false); solids.delete(m); }
+        continue;
+      }
+      if (!entry) {
+        const collider = sim.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z));
+        solids.set(m, { collider, hx, hy, hz, x, y, z });
+        continue;
+      }
+      // A moved, rotated or resized editor object has changed bounds. Only
+      // touch Rapier's broadphase when a property actually changes.
+      if (entry.hx !== hx || entry.hy !== hy || entry.hz !== hz) {
+        entry.collider.setHalfExtents({ x: hx, y: hy, z: hz });
+        Object.assign(entry, { hx, hy, hz });
+      }
+      if (entry.x !== x || entry.y !== y || entry.z !== z) {
+        entry.collider.setTranslation({ x, y, z });
+        Object.assign(entry, { x, y, z });
+      }
     }
-    for (const [m, c] of solids) if (!world.solids.has(m)) { sim.removeCollider(c, false); solids.delete(m); }
+    for (const [m, entry] of solids) if (!world.solids.has(m)) { sim.removeCollider(entry.collider, false); solids.delete(m); }
   }
 
   function mirrorPlayers() {

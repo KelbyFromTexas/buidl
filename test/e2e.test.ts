@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import type { Browser, Frame, Page } from 'playwright-core';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
 import { startServers } from '../server/app.ts';
@@ -18,7 +18,7 @@ import type { GenieModule } from '../server/wish.ts';
 const root = path.resolve(import.meta.dirname, '..');
 const built = existsSync(path.join(root, 'web', 'dist', 'index.html'));
 let browser: Browser | undefined;
-if (built) browser = await chromium.launch({ channel: 'chrome' }).catch(() => undefined);
+if (built) browser = await launchChrome().catch(() => undefined);
 const skip = !built ? 'web app not built (npm run build)' : !browser ? 'Google Chrome is not available' : false;
 
 // Adds a line of HUD text to the game, so a granted wish and an undo are both visible on screen.

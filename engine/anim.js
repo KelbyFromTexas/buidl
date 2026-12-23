@@ -85,14 +85,18 @@ export function installAnim(world) {
         const name = find(wanted);
         const next = actions.get(name);
         if (!next || name === current) return;
+        mixers.add(handle);
         next.reset().setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity).play();
         next.clampWhenFinished = !loop;
         if (current) next.crossFadeFrom(actions.get(current), fade, false);
         current = name;
       },
       /** Blend by hand: weight('run', 0.3) on a clip that is already playing or not. */
-      weight(name, value) { actions.get(find(name))?.play().setEffectiveWeight(clamp01(value)); },
-      stop() { inner.stopAllAction(); mixers.delete(handle); },
+      weight(name, value) {
+        const action = actions.get(find(name));
+        if (action) { mixers.add(handle); action.play().setEffectiveWeight(clamp01(value)); }
+      },
+      stop() { inner.stopAllAction(); current = null; mixers.delete(handle); },
       update(dt) { inner.update(dt); },
     };
     mixers.add(handle);
@@ -114,7 +118,8 @@ export function installAnim(world) {
         b.copy(goal).sub(at).normalize();
         if (!a.lengthSq() || !b.lengthSq()) continue;
         turn.setFromUnitVectors(a, b);
-        joint.parent.getWorldQuaternion(parent);
+        if (joint.parent) joint.parent.getWorldQuaternion(parent);
+        else parent.identity();
         joint.getWorldQuaternion(own);
         joint.quaternion.copy(parent.invert().multiply(turn).multiply(own));
         joint.updateWorldMatrix(false, true);

@@ -118,6 +118,8 @@ export async function boot({ appOrigin, gameUrl }) {
   // ---- renderer ----
   const canvas = document.getElementById('view');
   let renderer = null;
+  let composer = null;
+  let bloomPass = null;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -151,6 +153,7 @@ export async function boot({ appOrigin, gameUrl }) {
   const resize = () => {
     const w = window.innerWidth || 1, h = window.innerHeight || 1;
     renderer.setSize(w, h, false);
+    composer?.setSize(w, h);
     world.camera.aspect = w / h;
     // on tall phone screens keep a usable horizontal view
     world.camera.fov = w < h ? 85 : 70;
@@ -236,27 +239,37 @@ export async function boot({ appOrigin, gameUrl }) {
     try { step(world, game, dt); } catch (e) { report(e); }
   };
   // Glow is loaded only for games that ask for it.
-  let composer = null;
-  let wanted = null;
-  const compose = async (fx) => {
+  let composing = false;
+  const compose = async () => {
     const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all(
       ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass'].map((n) => import(`three/addons/postprocessing/${n}.js`)));
+    // The effect might have changed while the modules were loading. Allocate one set
+    // of render targets and update the live pass rather than replacing it each frame.
+    if (!world.postEffects) return;
     const next = new EffectComposer(renderer);
     next.addPass(new RenderPass(world.scene, world.camera));
-    next.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold));
+    const fx = world.postEffects;
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold);
+    next.addPass(bloomPass);
     next.addPass(new OutputPass());
     next.setSize(window.innerWidth, window.innerHeight);
-    window.addEventListener('resize', () => next.setSize(window.innerWidth, window.innerHeight));
     composer = next;
   };
   const draw = () => {
     try {
-      if (world.postEffects && wanted !== world.postEffects) compose((wanted = world.postEffects)).catch(report);
+      if (world.postEffects && !composer && !composing) {
+        composing = true;
+        compose().then(() => { composing = false; }, report);
+      }
       // count every pass of the game, and not the genie drawn after it
       renderer.info.autoReset = false;
       renderer.info.reset();
       if (editor?.on) return editor.render(renderer);
-      if (composer) composer.render();
+      if (composer && world.postEffects) {
+        bloomPass.strength = world.postEffects.bloom;
+        bloomPass.threshold = world.postEffects.threshold;
+        composer.render();
+      }
       else renderer.render(world.scene, world.camera);
       status.calls = renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
@@ -392,22 +405,23 @@ function createAudio() {
   const files = new Map(); // library sounds, decoded once
   const sample = (id) => {
     if (!files.has(id)) {
-      files.set(id, null);
-      fetch(assetUrl(id)).then((r) => { if (!r.ok) throw new Error(`no such sound (${r.status})`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b))
-        .then((b) => files.set(id, b), (e) => console.warn(`Could not load ${id}: ${e.message}`));
+      const entry = { buffer: null, ready: null };
+      files.set(id, entry);
+      entry.ready = fetch(assetUrl(id), { signal: AbortSignal.timeout(15_000) })
+        .then((r) => { if (!r.ok) throw new Error(`no such sound (${r.status})`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b))
+        .then((b) => (entry.buffer = b), (e) => { console.warn(`Could not load ${id}: ${e.message}`); return null; });
     }
     return files.get(id);
   };
   const playFile = (id, to) => {
-    const buffer = sample(id);
-    if (buffer) return begin(buffer, to);
-    // the first time it is still on its way: play it when it lands, unless the moment has passed
-    const asked = ctx.currentTime;
-    const wait = setInterval(() => {
-      const ready = files.get(id);
-      if (ready || ctx.currentTime - asked > 1) clearInterval(wait);
-      if (ready) begin(ready, to);
-    }, 30);
+    const entry = sample(id);
+    if (entry.buffer) return begin(entry.buffer, to);
+    // Use monotonic wall time: AudioContext.currentTime can stop indefinitely
+    // while the tab is suspended. Do not create a polling timer for each sound.
+    const asked = performance.now();
+    void entry.ready.then((buffer) => {
+      if (buffer && ctx.state === 'running' && performance.now() - asked <= 1000) begin(buffer, to);
+    });
   };
   const begin = (buffer, to, loop = false) => {
     const s = ctx.createBufferSource();
@@ -453,7 +467,7 @@ function createAudio() {
       }
       if (!tune) return;
       if (tune.asset) {
-        const buffer = song ? null : sample(tune.asset);
+        const buffer = song ? null : sample(tune.asset).buffer;
         if (buffer) song = begin(buffer, buses.music, true);
         return;
       }
@@ -497,7 +511,6 @@ function createUi(world) {
     input.keyDown(e.code);
   });
   window.addEventListener('keyup', (e) => input.keyUp(e.code));
-  window.addEventListener('blur', () => input.releaseAll());
   window.addEventListener('contextmenu', (e) => e.preventDefault());
 
   const ndc = (e) => {
@@ -506,6 +519,16 @@ function createUi(world) {
   };
   const looks = () => LOOKING.has(world.controller.mode);
   const fingers = new Map(); // pointerId -> {kind, x, y, sx, sy, moved, at}
+  const heldButtons = new Map(); // button -> release function (only while a pointer owns it)
+  const releaseInput = () => {
+    for (const end of heldButtons.values()) end();
+    fingers.clear();
+    knob.style.transform = '';
+    stick.classList.remove('on');
+    input.releaseAll();
+  };
+  window.addEventListener('blur', releaseInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
 
   canvas.addEventListener('pointerdown', (e) => {
     window.focus();
@@ -569,7 +592,10 @@ function createUi(world) {
   const lift = (e) => {
     const f = fingers.get(e.pointerId);
     fingers.delete(e.pointerId);
-    if (e.pointerType !== 'touch') return input.mouseUp();
+    if (e.pointerType !== 'touch') {
+      if (e.button === 0 || e.type === 'pointercancel') input.mouseUp();
+      return;
+    }
     if (!f) return;
     if (f.kind === 'stick') {
       input.stick.x = input.stick.z = 0;
@@ -578,8 +604,9 @@ function createUi(world) {
     } else if (e.type === 'pointerup' && f.moved < 12 && performance.now() - f.at < 300) {
       // a tap is a click (boards, menus, top-down games)
       ndc(e);
-      input.mouseDown();
-      setTimeout(() => input.mouseUp(), 60);
+      const source = Symbol('tap');
+      input.mouseDown(source);
+      setTimeout(() => input.mouseUp(source), 60);
     }
   };
   window.addEventListener('pointerup', lift);
@@ -590,16 +617,28 @@ function createUi(world) {
     b.type = 'button';
     b.className = 'btn ' + (cls ?? '');
     b.textContent = label;
-    const end = () => { release(); b.classList.remove('on'); };
+    let owner = null;
+    const source = Symbol('button');
+    const end = (e) => {
+      if (owner === null || (e && e.pointerId !== owner)) return;
+      owner = null;
+      release(source);
+      heldButtons.delete(b);
+      b.classList.remove('on');
+    };
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (owner !== null) return;
+      owner = e.pointerId;
       audio.unlock();
       b.setPointerCapture(e.pointerId);
       b.classList.add('on');
-      press();
+      heldButtons.set(b, end);
+      press(source);
     });
     b.addEventListener('pointerup', end);
     b.addEventListener('pointercancel', end);
+    b.addEventListener('lostpointercapture', end);
     buttons.append(b);
     return b;
   };
@@ -611,8 +650,8 @@ function createUi(world) {
   // On touch the big action button does the prompt, unless the game has named an action of its own for it.
   const actsOnPrompt = () => touch && !!world.prompt && !world.controller.actionLabel;
   const use = () => {
-    input.keyDown('KeyE');
-    input.keyUp('KeyE');
+    input.keyDown('KeyE', 'prompt');
+    input.keyUp('KeyE', 'prompt');
   };
   function showPrompt(prompt) {
     const floating = !!prompt && !actsOnPrompt();
@@ -654,15 +693,15 @@ function createUi(world) {
     touchLayer.hidden = false;
     document.body.classList.add('touch');
     let clicking = false;
-    actButton = holdButton('ACT', () => {
+    actButton = holdButton('ACT', (source) => {
       if (actsOnPrompt()) return use();
       clicking = true;
-      input.mouseDown();
-    }, () => {
-      if (clicking) input.mouseUp();
+      input.mouseDown(source);
+    }, (source) => {
+      if (clicking) input.mouseUp(source);
       clicking = false;
     }, 'act');
-    jumpButton = holdButton('JUMP', () => input.keyDown('Space'), () => input.keyUp('Space'), 'jump');
+    jumpButton = holdButton('JUMP', (source) => input.keyDown('Space', source), (source) => input.keyUp('Space', source), 'jump');
     emoteButton = holdButton('EMOTE', () => { emoteRow.hidden = !emoteRow.hidden; }, () => {}, 'emote');
   }
   if (touch) showTouch();
@@ -705,13 +744,14 @@ function createUi(world) {
     let entry = made.get(key);
     if (entry?.sig === sig) return;
     if (entry && (entry.type !== item.type || entry.pos !== item.pos)) {
+      heldButtons.get(entry.node)?.();
       entry.node.remove();
       entry = null;
     }
     if (!entry) {
       let node;
       if (item.type === 'button') {
-        node = holdButton(item.label, () => input.keyDown(item.code), () => input.keyUp(item.code));
+        node = holdButton(item.label, (source) => input.keyDown(item.code, source), (source) => input.keyUp(item.code, source));
         node.hidden = !touch;
       } else {
         node = document.createElement('div');
@@ -775,6 +815,7 @@ function createUi(world) {
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {
+          heldButtons.get(entry.node)?.();
           entry.node.remove();
           made.delete(key);
         } else if (entry.type === 'button') entry.node.hidden = !touch;

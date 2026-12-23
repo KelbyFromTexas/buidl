@@ -192,16 +192,21 @@ export function saveVersion(id: string, code: string, note: string, meta?: { wis
     const versions = await readVersions(id);
     const n = versions.reduce((m, v) => Math.max(m, v.n), 0) + 1;
     versions.push({ n, note: cleanText(note, 200), at: Date.now(), parent: game.draft, ...meta, ...(by ? { by } : {}) });
-    // Drop the oldest code once the history is long, never the draft or the live one.
+    // Preserve the previous draft until the new one is durable, as well as the live
+    // version. In particular an undo may have made the oldest version the draft.
+    const pruned: number[] = [];
     while (versions.length > MAX_VERSIONS) {
-      const i = versions.findIndex((v) => v.n !== n && v.n !== game.live);
+      const i = versions.findIndex((v) => v.n !== n && v.n !== game.draft && v.n !== game.live);
       const [old] = versions.splice(i, 1);
-      await rm(codeFile(id, old!.n), { force: true });
+      pruned.push(old!.n);
     }
     await writeAtomic(codeFile(id, n), code);
     await writeAtomic(versionsFile(id), JSON.stringify(versions));
     game.draft = n;
     await saveGame(game);
+    // Metadata no longer refers to these files. Cleanup failure must not turn
+    // an already committed version into a reported failed save.
+    await Promise.allSettled(pruned.map((old) => rm(codeFile(id, old), { force: true })));
     return n;
   });
 }

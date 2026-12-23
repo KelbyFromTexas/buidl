@@ -4,8 +4,8 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
 import type { Browser, Route } from 'playwright-core';
+import { launchChrome } from './browser.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { frameCsp } from '../server/csp.ts';
 import { MAX_CODE_BYTES } from '../server/store.ts';
@@ -29,10 +29,31 @@ const MAX_ERRORS = 10;
 const MAX_PARALLEL = 2;
 
 let running = 0;
-const queue: (() => void)[] = [];
-async function acquire(): Promise<void> {
+const queue: Array<() => void> = [];
+/** One browser slot, with cancellation while waiting. Shared by solo and duo tests. */
+export async function acquireTestSlot(signal?: AbortSignal): Promise<() => void> {
+  signal?.throwIfAborted();
   if (running < MAX_PARALLEL) running++;
-  else await new Promise<void>((resolve) => queue.push(resolve));
+  else await new Promise<void>((resolve, reject) => {
+    const removeListener = () => signal?.removeEventListener('abort', cancel);
+    const ready = () => { removeListener(); resolve(); };
+    const cancel = () => {
+      const i = queue.indexOf(ready);
+      if (i >= 0) queue.splice(i, 1);
+      removeListener();
+      reject(signal?.reason);
+    };
+    queue.push(ready);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
+  // A slot transferred to this waiter must be released exactly once even if
+  // it is cancelled between queue dispatch and resuming the caller.
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    release();
+  };
 }
 function release(): void {
   const next = queue.shift();
@@ -48,7 +69,8 @@ export function safeFile(base: string, rel: string): string | null {
   } catch {
     return null;
   }
-  if (decoded.includes('\0') || decoded.includes('\\')) return null;
+  // Keep paths portable: a drive letter or alternate stream is not a relative URL path.
+  if (/[\\:\0]/.test(decoded)) return null;
   const file = path.resolve(base, decoded);
   return file.startsWith(path.resolve(base) + path.sep) ? file : null;
 }
@@ -108,14 +130,19 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Resolves or rejects with `work`, but never later than the deadline or the abort. */
 function bounded<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new TimedOut()), ms);
-    const onAbort = () => reject(signal!.reason);
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
-    work.then(resolve, reject).finally(() => {
+    let done = false;
+    const finish = (deliver: () => void) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-    });
+      deliver();
+    };
+    const timer = setTimeout(() => finish(() => reject(new TimedOut())), ms);
+    const onAbort = () => finish(() => reject(signal!.reason));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    work.then((result) => finish(() => resolve(result)), (err) => finish(() => reject(err)));
   });
 }
 class TimedOut extends Error {}
@@ -163,7 +190,7 @@ function parseProbe(raw: unknown): Probe {
 export async function testGame(code: string, opts: Options = {}): Promise<TestResult> {
   if (Buffer.byteLength(code) > MAX_CODE_BYTES) return { ok: false, errors: [`game.js is over the ${MAX_CODE_BYTES} byte limit`] };
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
-  await acquire();
+  const release = await acquireTestSlot(opts.signal);
   let browser: Browser | undefined;
   try {
     opts.signal?.throwIfAborted();
@@ -186,8 +213,7 @@ export const NO_POINTER_LOCK = `{
   Document.prototype.exitPointerLock = () => { if (held) change(null); };
 }`;
 
-export const launch = () => chromium.launch({
-      channel: 'chrome',
+export const launch = () => launchChrome({
       headless: true,
       chromiumSandbox: true,
       env: browserEnv(),
@@ -208,8 +234,8 @@ let spare: Promise<Browser> | null = null;
 let idle: NodeJS.Timeout | undefined;
 export function warmBrowser(): void {
   if (!spare) {
-    spare = launch();
-    spare.catch(() => { spare = null; });
+    const launchPending = spare = launch();
+    launchPending.catch(() => { if (spare === launchPending) spare = null; });
   }
   clearTimeout(idle);
   idle = setTimeout(() => void coolBrowser(), 5 * 60_000);

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import * as k from '@solana/kit';
-import { chromium } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 // @ts-ignore plain JavaScript
 import { createWallet } from '../engine/wallet.js';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
@@ -47,7 +47,7 @@ test('connect, pay, refuse and play a session, in a real browser on a real chain
   const tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'wallet-test-'));
   process.env.DATA_DIR = tmp;
   delete process.env.TEMPLATES_DIR;
-  const [v, browser] = await Promise.all([startValidator(), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
+  const [v, browser] = await Promise.all([startValidator(), launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
   const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', chain: { networks: [{ id: 'localnet', name: 'Test chain', url: v.url, test: true, sends: true }], sponsor: true } });
   try {
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');

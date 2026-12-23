@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Asset, type Game, type Pack } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { Link } from '../router.tsx';
@@ -21,15 +21,19 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [said, setSaid] = useState<{ text: string; game?: string } | null>(null);
+  const [revision, setRevision] = useState(0);
 
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
-  const load = useCallback(() => api.packs(q).then(setPacks, fail), [q]);
   useEffect(() => { document.title = 'Marketplace · BUIDL'; }, []);
   useEffect(() => {
     if (restoring) return;
-    const timer = setTimeout(load, q ? 250 : 0);
-    return () => clearTimeout(timer);
-  }, [load, restoring, user?.id]);
+    let gone = false;
+    const timer = setTimeout(() => api.packs(q).then(
+      (list) => { if (!gone) setPacks(list); },
+      (e) => { if (!gone) fail(e); },
+    ), q ? 250 : 0);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [q, restoring, user?.id, revision]);
   useEffect(() => {
     if (user && !restoring) api.games(true).then(setGames, fail);
   }, [user?.id, restoring]);
@@ -41,7 +45,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
     try {
       await requireUser();
       setSaid(await action());
-      await load();
+      setRevision((n) => n + 1);
     } catch (e) { fail(e); }
     setBusy(false);
   };
@@ -67,7 +71,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
         )}
         <button aria-expanded={making} onClick={() => requireUser().then(() => setMaking((m) => !m), fail)}>Share a pack</button>
       </div>
-      {making && <MakePack games={games} onDone={(p) => { setMaking(false); setSaid({ text: `${p.title} is shared.` }); void load(); }} />}
+      {making && <MakePack games={games} onDone={(p) => { setMaking(false); setSaid({ text: `${p.title} is shared.` }); setRevision((n) => n + 1); }} />}
       {packs?.length === 0 && <p className="muted">{q ? 'No pack matches that.' : 'Nobody has shared a pack yet. Yours could be first.'}</p>}
       <div className="grid">
         {packs?.map((p) => {

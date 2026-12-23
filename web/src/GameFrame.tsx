@@ -59,6 +59,7 @@ export function GameFrame(props: Props) {
   const [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [badge, setBadge] = useState('');
+  const stop = useRef<(phase: 'left' | 'frozen') => void>(() => {});
   const latest = useRef(props);
   latest.current = props;
   const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
@@ -81,7 +82,7 @@ export function GameFrame(props: Props) {
     let heard = 0;
     const watchdog = window.setInterval(() => {
       if (document.hidden) heard &&= performance.now();
-      else if (heard && performance.now() - heard > SILENCE_MS) setPhase('frozen');
+      else if (heard && performance.now() - heard > SILENCE_MS) stop.current('frozen');
     }, 1000);
     let resume = ''; // lets the server give this player the same id after a drop
     loads.current = 0;
@@ -105,9 +106,11 @@ export function GameFrame(props: Props) {
     };
 
     const connect = () => {
+      if (closed) return;
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
       socket = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? `&r=${resume}` : ''}`);
       socket.onopen = () => {
+        if (closed) return;
         setOnline(true);
         // A repeated init makes a running game greet the room again; stale messages are dropped.
         if (retries) void init();
@@ -116,7 +119,7 @@ export function GameFrame(props: Props) {
         queue = [];
       };
       socket.onmessage = (e) => {
-        if (typeof e.data !== 'string') return;
+        if (closed || typeof e.data !== 'string') return;
         let msg: any;
         try {
           msg = JSON.parse(e.data);
@@ -191,7 +194,8 @@ export function GameFrame(props: Props) {
 
     window.addEventListener('message', onMessage);
     const slow = window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'stuck' : p)), 12000);
-    return () => {
+    const cleanup = () => {
+      if (closed) return;
       closed = true;
       leaveGame(gameId);
       clearInterval(watchdog);
@@ -202,6 +206,10 @@ export function GameFrame(props: Props) {
       clearTimeout(retry);
       socket?.close();
     };
+    // Removing just the iframe leaves its reconnect timers, room socket and
+    // message listener running. Stop everything when the sandbox is halted.
+    stop.current = (why) => { cleanup(); latest.current.onPlayers?.(0); setPhase(why); };
+    return cleanup;
   }, [src, extra, attempt]);
 
   useEffect(() => {
@@ -245,7 +253,7 @@ export function GameFrame(props: Props) {
           referrerPolicy="no-referrer"
           // A second load means the game navigated its own frame somewhere else: stop talking to it.
           onLoad={() => {
-            if (++loads.current > 1) setPhase('left');
+            if (++loads.current > 1) stop.current('left');
           }}
         />
       )}

@@ -14,7 +14,8 @@ export function installAssets(world) {
 
   async function fetchModel(id) {
     loader ??= Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')])
-      .then(([a, b]) => { cloneSkinned = b.clone; return new a.GLTFLoader(); });
+      .then(([a, b]) => { cloneSkinned = b.clone; return new a.GLTFLoader(); })
+      .catch((error) => { loader = null; throw error; });
     return (await loader).loadAsync(assetUrl(id));
   }
   function load(id) {
@@ -22,7 +23,9 @@ export function installAssets(world) {
     if (!models.has(id)) {
       const wait = fetchModel(id).then((file) => { models.set(id, file); return file; });
       models.set(id, wait);
-      wait.catch(() => {});
+      // Retry a transient load on the next request instead of caching its rejection
+      // for the entire game. The existing callers still receive the original error.
+      wait.catch(() => { if (models.get(id) === wait) models.delete(id); });
     }
     return models.get(id);
   }
@@ -44,7 +47,7 @@ export function installAssets(world) {
     let mixer = null;
     let want = o.play ? [o.play] : null;
     root.userData.clips = [];
-    root.userData.play = (...args) => { want = args; mixer?.play(...args); };
+    root.userData.play = (...args) => { want = args; if (root.parent) mixer?.play(...args); };
 
     const fill = (files) => {
       const body = cloneSkinned(files[0].scene);
@@ -65,6 +68,7 @@ export function installAssets(world) {
         root.add(wall);
         if (root.parent) world.addSolid(wall);
         root.addEventListener('added', () => world.addSolid(wall));
+        root.addEventListener('removed', () => world.removeSolid(wall));
       }
       const clips = files.flatMap((f) => f.animations);
       if (clips.length) {
@@ -72,7 +76,9 @@ export function installAssets(world) {
         mixer = world.anim.mixer(body, clips);
         root.addEventListener('removed', () => mixer.stop());
         want ??= [(clips.find((c) => /idle/i.test(c.name)) ?? clips[0]).name];
-        mixer.play(...want);
+        root.addEventListener('added', () => mixer.play(...want));
+        if (root.parent) mixer.play(...want);
+        else mixer.stop();
       }
       o.onLoad?.(root);
     };
@@ -95,12 +101,19 @@ export function installAssets(world) {
     if (pixels) t.magFilter = THREE.NearestFilter;
     textures.set(key, t);
     if (world.headless) return t;
-    if (!isAsset(id) || !/\.(png|jpg|webp)$/.test(id)) { problem(id, 'not a picture in the library'); return t; }
+    const fail = (e) => {
+      t.userData.failed = true;
+      delete t.userData.waiting;
+      problem(id, e);
+    };
+    if (!isAsset(id) || !/\.(png|jpg|webp)$/.test(id)) { fail('not a picture in the library'); return t; }
     new THREE.ImageLoader().setCrossOrigin('anonymous').load(assetUrl(id), (image) => {
       t.image = image;
       t.needsUpdate = true;
-      for (const fn of t.userData.waiting ?? []) fn(image);
-    }, undefined, () => problem(id, 'the file did not arrive'));
+      const waiting = t.userData.waiting ?? [];
+      delete t.userData.waiting;
+      for (const fn of waiting) fn(image);
+    }, undefined, () => fail('the file did not arrive'));
     return t;
   };
 
@@ -111,7 +124,10 @@ export function installAssets(world) {
     sprite.name = `picture:${String(id).slice(0, 8)}`;
     const fit = (image) => sprite.scale.set((height * image.width) / image.height, height, 1);
     if (map.image?.width) fit(map.image);
-    else { sprite.scale.set(height, height, 1); (map.userData.waiting ??= []).push(fit); }
+    else {
+      sprite.scale.set(height, height, 1);
+      if (!world.headless && !map.userData.failed) (map.userData.waiting ??= []).push(fit);
+    }
     const ground = world.groundAt(at[0], at[1]);
     sprite.position.set(at[0], (y ?? (Number.isFinite(ground) ? ground : 0)) + height / 2, at[1]);
     if (add) world.add(sprite);

@@ -57,10 +57,14 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
   const run = meter(o.purse, warmBrowser);
   let ok = false;
   try {
+    signal.throwIfAborted();
     o.onEvent({ type: 'status', text: 'The Genie is listening...' });
+    const addons = o.owner ? await library(o.owner) : [];
+    signal.throwIfAborted();
     // errors come from one particular run, so wishes about them are never reused
-    const key = o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o));
+    const key = o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o, addons));
     const known = key && await recall(key, o.gameId);
+    signal.throwIfAborted();
     if (known) {
       run.m.route = 'cached';
       ok = true;
@@ -77,7 +81,8 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
     }, estimate(router, Buffer.byteLength(system) + Buffer.byteLength(text), 300));
-    const plan = await planWish(o.wish, code, classify, signal, o.owner ? await library(o.owner) : []);
+    const plan = await planWish(o.wish, code, classify, signal, addons);
+    signal.throwIfAborted();
     run.m.route = plan.route;
     if (plan.route === 'instant') {
       ok = true;
@@ -113,6 +118,7 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
         result = await build(FALLBACK_MODEL());
       } else throw err;
     }
+    signal.throwIfAborted();
     result.code = assemble(result.code);
     ok = true;
     // kept for next time, after the player already has their game

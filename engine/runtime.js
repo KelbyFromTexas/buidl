@@ -78,10 +78,23 @@ export function keyCode(code) {
 function createInput() {
   const held = new Set();
   const fresh = new Set();
+  const heldCounts = new Map(); // logical key -> number of active physical sources
+  const heldSources = new Map(); // source -> physical key -> logical key when pressed
+  const mouseSources = new Set();
   const remap = new Map(); // physical key -> the key it acts as
   const actions = new Map(); // name -> key codes
   const padHeld = new Set();
   const acts = (code) => remap.get(keyCode(code)) ?? keyCode(code);
+  function releaseKey(source, key) {
+    const keys = heldSources.get(source);
+    if (!keys?.has(key)) return;
+    const logical = keys.get(key);
+    keys.delete(key);
+    if (!keys.size) heldSources.delete(source);
+    const count = heldCounts.get(logical) - 1;
+    if (count) heldCounts.set(logical, count);
+    else { heldCounts.delete(logical); held.delete(logical); }
+  }
   // the standard gamepad layout: face buttons, bumpers, triggers, sticks, d-pad
   const PAD = ['Space', 'KeyF', 'KeyE', 'KeyQ', 'ShiftLeft', 'KeyR', 'ShiftLeft', 'Mouse0', 'Tab', 'Enter',
     'ShiftLeft', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -92,15 +105,21 @@ function createInput() {
     stick: { x: 0, z: 0 }, // touch stick, written by the frame
     down: (code) => held.has(keyCode(code)),
     pressed: (code) => fresh.has(keyCode(code)),
-    keyDown(code) {
+    keyDown(code, source = 'keyboard') {
+      const key = keyCode(code);
+      let keys = heldSources.get(source);
+      if (!keys) heldSources.set(source, (keys = new Map()));
+      if (keys.has(key)) return;
       const c = acts(code);
       if (!held.has(c)) fresh.add(c);
+      keys.set(key, c);
+      heldCounts.set(c, (heldCounts.get(c) ?? 0) + 1);
       held.add(c);
     },
-    keyUp: (code) => { held.delete(acts(code)); },
+    keyUp: (code, source = 'keyboard') => { releaseKey(source, keyCode(code)); },
     /** Make one key act as another, e.g. rebind('KeyI', 'KeyW'). No second argument undoes it. */
     rebind(key, as) {
-      held.delete(acts(key));
+      for (const source of heldSources.keys()) releaseKey(source, keyCode(key));
       if (as === undefined) remap.delete(keyCode(key));
       else remap.set(keyCode(key), keyCode(as));
     },
@@ -120,27 +139,33 @@ function createInput() {
       const now = new Set();
       (pad?.buttons ?? []).forEach((b, i) => { if (b.pressed && PAD[i]) now.add(PAD[i]); });
       for (const code of now) if (!padHeld.has(code)) {
-        if (code === 'Mouse0') input.mouseDown();
-        else input.keyDown(code);
+        if (code === 'Mouse0') input.mouseDown('gamepad');
+        else input.keyDown(code, 'gamepad');
       }
       for (const code of padHeld) if (!now.has(code)) {
-        if (code === 'Mouse0') input.mouseUp();
-        else input.keyUp(code);
+        if (code === 'Mouse0') input.mouseUp('gamepad');
+        else input.keyUp(code, 'gamepad');
       }
       padHeld.clear();
       for (const code of now) padHeld.add(code);
     },
-    mouseDown() {
+    mouseDown(source = 'mouse') {
       if (!input.mouse.down) input.mouse.clicked = true;
+      mouseSources.add(source);
       input.mouse.down = true;
     },
-    mouseUp() { input.mouse.down = false; },
+    mouseUp(source = 'mouse') { mouseSources.delete(source); input.mouse.down = mouseSources.size > 0; },
     releaseAll() {
       held.clear();
       fresh.clear();
+      heldCounts.clear();
+      heldSources.clear();
       padHeld.clear();
+      mouseSources.clear();
       input.pad.x = input.pad.z = 0;
       input.mouse.down = false;
+      input.mouse.clicked = false;
+      input.mouse.dx = input.mouse.dy = 0;
       input.stick.x = input.stick.z = 0;
     },
     readMove() {
@@ -229,6 +254,7 @@ function createParticles(world) {
     },
     update(dt) {
       if (!mesh) return;
+      let changed = false;
       for (let i = 0; i < PARTICLES; i++) {
         const p = live[i];
         if (!p) continue;
@@ -243,9 +269,10 @@ function createParticles(world) {
         dummy.scale.setScalar(left > 0 ? p.size * left : 0);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
+        changed = true;
         if (left <= 0) live[i] = null;
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      if (changed) mesh.instanceMatrix.needsUpdate = true;
     },
   };
 }

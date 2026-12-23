@@ -1,0 +1,2 @@
+# game.manifest.json pins files under portable/ by hash, so they need the same bytes on every system
+portable/** text eol=lf

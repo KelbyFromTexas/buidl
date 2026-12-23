@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BUIDL portable rendering prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#172032; color:#f2f7ff; font-family:system-ui,sans-serif; }
+  #scene { display:block; width:100%; height:100%; }
+  #hud { position:absolute; top:12px; left:12px; background:#101522e8; padding:12px; border-radius:12px; max-width:calc(100% - 24px); }
+  h1 { font-size:1rem; margin:0 0 8px; } p { font-size:0.8rem; margin:4px 0; }
+  a { color:#8cddff; margin-right:10px; } pre { white-space:pre-wrap; font:12px/1.45 monospace; }
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <aside id="hud">
+    <h1>Portable primitives</h1>
+    <p><a href="?backend=auto">Auto</a><a href="?backend=three">Three WebGL</a><a href="?backend=webgpu">Native WebGPU</a></p>
+    <p id="status" role="status">Starting renderer…</p>
+    <pre id="stats"></pre>
+  </aside>
+<script type="module">
+import { createSnapshotRenderer, createBestAdapter, createThreeAdapter, createWebGPUAdapter } from './index.mjs';
+const status = document.getElementById('status');
+const stats = document.getElementById('stats');
+let canvas = document.getElementById('scene');
+const selected = new URLSearchParams(location.search).get('backend') ?? 'auto';
+try {
+  const adapter = selected === 'three' ? createThreeAdapter({ canvas })
+    : selected === 'webgpu' ? await createWebGPUAdapter({ canvas })
+    : await createBestAdapter({ canvas, fallbackCanvas(old) { const next = old.cloneNode(false); old.replaceWith(next); canvas = next; return next; } });
+  status.textContent = adapter.kind + (adapter.fallbackReason ? ' (fallback: ' + adapter.fallbackReason + ')' : '');
+  const renderer = createSnapshotRenderer({ adapter, camera: { position: [6, 5, 9], target: [0, 0.9, 0] }, quality:'medium' });
+  const resize = () => renderer.resize(canvas.clientWidth, canvas.clientHeight, devicePixelRatio);
+  addEventListener('resize', resize);
+  resize();
+  const palette = ['#ffb34b','#3dd9dc','#9a88f8','#fa7286'];
+  const entity = (id, shape, color, size, position, rotation = [0,0,0]) => ({ id, components:{ transform:{ position, rotation, scale:[1,1,1] },render:{ shape, color, size } } });
+  const snapshot = (tick) => {
+    const entities = [entity('floor','plane','#445065',[20,20,1],[0,-0.3,0],[-Math.PI/2,0,0])];
+    for (let i=0; i<24; i++) {
+      const t = tick * 0.04 + i * Math.PI / 12;
+      const radius = 2.6 + (i%3) * 0.6;
+      entities.push(entity('item'+i, i%2 ? 'box':'sphere',palette[i%4],[0.8,0.8,0.8],[Math.cos(t)*radius, 0.6+Math.sin(t*2)*0.25, Math.sin(t)*radius],[t*0.3,t,0]));
+    }
+    entities.push(entity('off-camera','box','#ffffff',[1,1,1],[10000,0,0])); // must be culled
+    return { version:1, tick, entities };
+  };
+  let tick=0, time=performance.now(), accumulator=0, steps=1000/30, frame=0, shown=0, handle;
+  renderer.submit(snapshot(tick));
+  function draw(now) {
+    try {
+      accumulator += Math.min(250,now-time); time=now;
+      while(accumulator>=steps) { renderer.submit(snapshot(++tick)); accumulator-=steps; }
+      const result=renderer.render({alpha:accumulator/steps});
+      if(now-shown>250) { shown=now; stats.textContent=JSON.stringify({frame:++frame,...result,cpuMs:result.cpuMs.toFixed(2)},null,2); }
+      handle=requestAnimationFrame(draw);
+    } catch(error) { status.textContent='Render failed: '+error.message; renderer.dispose(); }
+  }
+  handle=requestAnimationFrame(draw);
+  addEventListener('pagehide', () => { cancelAnimationFrame(handle); removeEventListener('resize',resize); renderer.dispose(); }, {once:true});
+} catch(error) { status.textContent='Backend unavailable: '+error.message; }
+</script>
+</body>
+</html>

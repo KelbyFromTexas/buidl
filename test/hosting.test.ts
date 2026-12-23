@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import WebSocket from 'ws';
 import { startServers } from '../server/app.ts';
 import { closeGameData } from '../server/game-data.ts';
@@ -125,7 +125,7 @@ describe('shared hosting', () => {
 
   const built = existsSync(path.join(root, 'web', 'dist', 'index.html'));
   test('in two browsers: set hosting in the studio, then meet through the lobby', { skip: built ? false : 'needs the built site', timeout: 120_000 }, async () => {
-    const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
+    const browser = await launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
     try {
       const open = async () => {
         const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();

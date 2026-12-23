@@ -1,39 +1,78 @@
 // Finished wishes, reused when another game asks for exactly the same thing from exactly the same place.
-// The key covers everything the model would have seen, so nothing leaks between games that differ at all.
+// Reuse within the same owner's context, including their private add-on library.
 // A game is served each entry once: wishing again after an undo means "try something else".
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Addon } from '../engine/addons.js';
 import type { WishInput, WishResult } from './types.ts';
 
 const MAX_ENTRIES = 300;
 const dir = () => path.join(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'), 'genie-cache');
 type Entry = { result: WishResult; games: string[] };
 
-export async function cacheKey(o: WishInput): Promise<string> {
+export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<string> {
   const engine = await readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8');
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
-  const context = [engine, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  const context = [2, engine, o.owner, addons, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 
-export async function recall(key: string, gameId: string): Promise<WishResult | null> {
-  const file = path.join(dir(), `${key}.json`);
+// A single server owns DATA_DIR. Serialize read/mark/write and eviction so two
+// simultaneous wishes cannot see an unmarked entry or clobber each other's marks.
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(work: () => Promise<T>): Promise<T> {
+  const job = queue.then(work);
+  queue = job.catch(() => {});
+  return job;
+}
+
+async function readEntry(file: string): Promise<Entry | null> {
   try {
     const entry = JSON.parse(await readFile(file, 'utf8')) as Entry;
-    if (entry.games.includes(gameId)) return null;
-    await writeFile(file, JSON.stringify({ ...entry, games: [...entry.games, gameId].slice(-500) }));
-    return entry.result;
+    return Array.isArray(entry?.games) && typeof entry.result?.code === 'string' && typeof entry.result.summary === 'string' ? entry : null;
   } catch {
     return null;
   }
 }
 
-export async function remember(key: string, gameId: string, result: WishResult): Promise<void> {
-  await mkdir(dir(), { recursive: true });
-  await writeFile(path.join(dir(), `${key}.json`), JSON.stringify({ result, games: [gameId] } satisfies Entry));
-  const names = await readdir(dir());
-  if (names.length <= MAX_ENTRIES) return;
-  const aged = await Promise.all(names.map(async (n) => ({ n, at: (await stat(path.join(dir(), n))).mtimeMs })));
-  for (const { n } of aged.sort((a, b) => a.at - b.at).slice(0, names.length - MAX_ENTRIES)) await rm(path.join(dir(), n), { force: true });
+async function writeEntry(file: string, entry: Entry): Promise<void> {
+  const temp = `${file}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(entry));
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true }).catch(() => {});
+  }
+}
+
+export function recall(key: string, gameId: string): Promise<WishResult | null> {
+  const file = path.join(dir(), `${key}.json`);
+  return serial(async () => {
+    try {
+      const entry = await readEntry(file);
+      if (!entry || entry.games.includes(gameId) || entry.games.length >= 500) return null;
+      await writeEntry(file, { ...entry, games: [...entry.games, gameId] });
+      return entry.result;
+    } catch {
+      return null;
+    }
+  });
+}
+
+export function remember(key: string, gameId: string, result: WishResult): Promise<void> {
+  const folder = dir();
+  const file = path.join(folder, `${key}.json`);
+  return serial(async () => {
+    await mkdir(folder, { recursive: true });
+    const old = await readEntry(file);
+    // Keep previous marks even when concurrent misses produced new versions.
+    const games = [...new Set([...(old?.games ?? []), gameId])];
+    if (games.length > 500) return; // stop reuse rather than forget it was served
+    await writeEntry(file, { result, games });
+    const names = (await readdir(folder)).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+    if (names.length <= MAX_ENTRIES) return;
+    const aged = await Promise.all(names.map(async (n) => ({ n, at: (await stat(path.join(folder, n))).mtimeMs })));
+    for (const { n } of aged.sort((a, b) => a.at - b.at).slice(0, names.length - MAX_ENTRIES)) await rm(path.join(folder, n), { force: true });
+  });
 }

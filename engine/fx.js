@@ -138,9 +138,17 @@ export function createFx(world) {
     s.scale.set((height * textures[0].image.width) / textures[0].image.height, height, 1);
     s.position.copy(vec(at));
     let cancel = () => {};
+    let stopped = false;
     if (textures.length > 1) cancel = world.every(1 / fps, () => { s.material.map = textures[Math.floor(world.time * fps) % textures.length]; });
     world.add(s);
-    return Object.assign(s, { stop: () => { cancel(); world.remove(s); } });
+    return Object.assign(s, { stop: () => {
+      if (stopped) return;
+      stopped = true;
+      cancel();
+      world.remove(s);
+      for (const texture of textures) texture.dispose();
+      s.material.dispose();
+    } });
   }
 
   /** A level from strings. legend: { '#': { color, height, solid } }; other characters are empty. */
@@ -179,6 +187,10 @@ export function createFx(world) {
 
   return { water, emitter, light, lod, instances, pixelTexture, sprite, tilemap,
     /** Screen effects, drawn by the browser only. */
-    post({ bloom = 0.35, threshold = 1.1 } = {}) { world.postEffects = { bloom: num(bloom, 0.35), threshold: num(threshold, 1.1) }; },
+    post({ bloom = 0.35, threshold = 1.1 } = {}) {
+      bloom = num(bloom, 0.35);
+      threshold = num(threshold, 1.1);
+      if (world.postEffects?.bloom !== bloom || world.postEffects?.threshold !== threshold) world.postEffects = { bloom, threshold };
+    },
   };
 }

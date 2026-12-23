@@ -59,6 +59,25 @@ export type WishOptions = {
 /** `builder`: somebody the owner builds with. Their wishes are only ever paid from the game's budget. */
 export type Payer = Spender & { builder?: true };
 
+/** Do not keep a run locked if a provider ignores cancellation. Also check
+ * again before beginning work, including after asynchronous context loading. */
+async function interruptible<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let fail: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    fail = () => reject(signal.reason);
+    signal.addEventListener('abort', fail, { once: true });
+  });
+  try {
+    return await Promise.race([aborted, Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return work();
+    })]);
+  } finally {
+    signal.removeEventListener('abort', fail!);
+  }
+}
+
 export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) {
   const running = new Map<string, { abort: AbortController; user: string }>(); // by game id
   function hold(game: Game, kind: 'wish' | 'plan', text: string, by?: Payer): Purse | undefined {
@@ -68,6 +87,24 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
   }
   const byIp = new Map<string, number>(); // runs in progress per address
   const testing = new Set<string>(); // owners with a bot playing
+
+  function claim(ip: string, user: string, gameId: string) {
+    if (running.has(gameId)) throw new HttpError(409, 'The genie is already working on this game');
+    if (running.size >= o.concurrency) throw new HttpError(503, 'The genie is busy. Try again in a minute.');
+    if ((byIp.get(ip) ?? 0) >= o.ipConcurrency) throw new HttpError(429, 'One wish at a time: wait for your other wish to finish');
+    const abort = new AbortController();
+    running.set(gameId, { abort, user });
+    byIp.set(ip, (byIp.get(ip) ?? 0) + 1);
+    return {
+      abort,
+      release() {
+        running.delete(gameId);
+        const left = (byIp.get(ip) ?? 1) - 1;
+        if (left) byIp.set(ip, left);
+        else byIp.delete(ip);
+      },
+    };
+  }
 
   async function genie(): Promise<GenieModule | null> {
     const m = await load();
@@ -128,15 +165,19 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     async plan(ip: string, user: User, game: Game, text: string, by?: Payer): Promise<string[]> {
       const module = await genie();
       if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
-      const purse = hold(game, 'plan', text, by);
+      const { abort, release } = claim(ip, user.id, game.id);
+      const timer = setTimeout(() => abort.abort(new Error('The genie took too long')), 60_000);
+      let purse: Purse | undefined;
       try {
+        purse = hold(game, 'plan', text, by);
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
-        return await module.plan(text, AbortSignal.timeout(60_000), purse);
+        return await interruptible(abort.signal, () => module.plan!(text, abort.signal, purse));
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(502, cleanText((err as Error)?.message, 300) || 'The genie could not plan that');
       } finally {
-        purse?.end();
+        clearTimeout(timer);
+        try { purse?.end(); } finally { release(); }
       }
     },
 
@@ -144,15 +185,11 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       onSaved?: (version: number) => Promise<unknown>, by?: Payer): Promise<void> {
       const module = await genie();
       if (!module) throw new HttpError(503, 'The genie is not available on this server');
-      if (running.has(game.id)) throw new HttpError(409, 'The genie is already working on this game');
-      if (running.size >= o.concurrency) throw new HttpError(503, 'The genie is busy. Try again in a minute.');
-      if ((byIp.get(ip) ?? 0) >= o.ipConcurrency) throw new HttpError(429, 'One wish at a time: wait for your other wish to finish');
-      const abort = new AbortController();
-      running.set(game.id, { abort, user: user.id }); // claimed before the first await below
-      byIp.set(ip, (byIp.get(ip) ?? 0) + 1);
+      const { abort, release } = claim(ip, user.id, game.id);
       let timer: NodeJS.Timeout | undefined;
       let beat: NodeJS.Timeout | undefined;
       let purse: Purse | undefined;
+      const disconnected = () => abort.abort(new Error('The connection closed'));
       try {
         purse = hold(game, 'wish', text, by);
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
@@ -166,34 +203,25 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         const emit = (e: GenieEvent) => {
           if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(e)}\n\n`);
         };
-        res.on('close', () => abort.abort(new Error('The connection closed')));
-        if (res.destroyed) abort.abort(new Error('The connection closed'));
+        res.on('close', disconnected);
+        if (res.destroyed) disconnected();
         timer = setTimeout(() => abort.abort(new Error('The genie took too long')), o.timeoutMs);
         beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': waiting\n\n'); }, 15_000);
-        // A genie that ignores the signal must not keep the game locked.
-        const aborted = new Promise<never>((_, reject) => {
-          const fail = () => reject(abort.signal.reason);
-          if (abort.signal.aborted) fail();
-          else abort.signal.addEventListener('abort', fail, { once: true });
-        });
-        aborted.catch(() => {});
         try {
-          abort.signal.throwIfAborted();
-          const work = module.grantWish({
-            gameId: game.id,
-            owner: user.id,
-            purse,
-            code: await readCode(game.id, game.draft),
-            wish: text,
-            history: await wishHistory(game.id),
-            memory: await projectMemory(game.id),
-            tokenSettings: await tokenNote(game.id),
-            assets: (await listAssets(user.id)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
-            signal: abort.signal,
-            // 'done' and 'error' are the server's to send.
-            onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error') emit(e); },
+          const result = await interruptible(abort.signal, async () => {
+            const [code, history, memory, tokenSettings, assets] = await Promise.all([
+              readCode(game.id, game.draft), wishHistory(game.id), projectMemory(game.id),
+              tokenNote(game.id), listAssets(user.id),
+            ]);
+            abort.signal.throwIfAborted();
+            return module.grantWish({
+              gameId: game.id, owner: user.id, purse, code, wish: text, history, memory, tokenSettings,
+              assets: assets.slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
+              signal: abort.signal,
+              // 'done' and 'error' are the server's to send.
+              onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error') emit(e); },
+            });
           });
-          const result = await Promise.race([work, aborted]);
           abort.signal.throwIfAborted();
           const summary = cleanText(result.summary, 2000);
           const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember: result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean) }, game.draft, by?.builder ? by.name : undefined);
@@ -205,13 +233,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         }
         res.end();
       } finally {
+        res.removeListener('close', disconnected);
         clearTimeout(timer);
         clearInterval(beat);
-        purse?.end();
-        running.delete(game.id);
-        const left = byIp.get(ip)! - 1;
-        if (left) byIp.set(ip, left);
-        else byIp.delete(ip);
+        try { purse?.end(); } finally { release(); }
       }
     },
   };

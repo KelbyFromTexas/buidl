@@ -2,7 +2,8 @@
 // only run with company get run: joining, shared state, events, and the player who is not the host.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { APP, GAME, launch, serve, NO_POINTER_LOCK } from './test-game.ts';
+import { acquireTestSlot, APP, GAME, launch, serve, NO_POINTER_LOCK } from './test-game.ts';
+import type { Browser } from 'playwright-core';
 
 export type DuoResult = { ok: boolean; errors: string[]; players: number; messages: Record<string, number> };
 
@@ -54,10 +55,13 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): Promise<DuoResult> {
   const frameHtml = await readFile(path.join(import.meta.dirname, '..', 'engine', 'frame.html'), 'utf8');
-  const browser = await launch();
-  const stop = () => void browser.close().catch(() => {});
+  const release = await acquireTestSlot(signal);
+  let browser: Browser | undefined;
+  const stop = () => void browser?.close().catch(() => {});
   signal?.addEventListener('abort', stop, { once: true });
   try {
+    signal?.throwIfAborted();
+    browser = await launch();
     signal?.throwIfAborted();
     const context = await browser.newContext({ viewport: { width: 800, height: 300 }, serviceWorkers: 'block', acceptDownloads: false });
     await context.addInitScript(NO_POINTER_LOCK);
@@ -93,6 +97,10 @@ export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): 
     return { ok: !errors.length, errors: [...new Set(errors)].slice(0, 10), players: end.players ?? 0, messages: end.messages ?? {} };
   } finally {
     signal?.removeEventListener('abort', stop);
-    await browser.close().catch(() => {});
+    try {
+      await browser?.close().catch(() => {});
+    } finally {
+      release();
+    }
   }
 }

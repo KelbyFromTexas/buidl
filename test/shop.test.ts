@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import * as k from '@solana/kit';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
 import { fakeWallet } from './fake-wallet.ts';
@@ -19,7 +20,7 @@ test('a shop from the studio to the player', { skip: ready ? false : 'needs a te
   const tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'shop-test-'));
   process.env.DATA_DIR = tmp;
   delete process.env.TEMPLATES_DIR;
-  const [v, browser] = await Promise.all([startValidator(), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
+  const [v, browser] = await Promise.all([startValidator(), launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
   const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, chain: { networks: [{ id: 'localnet', name: 'Test chain', url: v.url, test: true, sends: true }], sponsor: true } });
   const errors: string[] = [];
   const person = async () => {

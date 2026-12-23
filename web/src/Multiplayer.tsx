@@ -11,13 +11,18 @@ function useMultiplayer(gameId: string, here = 0) {
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let gone = false;
-    const look = () => api.multiplayer(gameId).then(
-      (m) => { if (!gone) { setData(m); setError(''); } },
-      (e) => { if (!gone) setError(e.message); },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      // A slow server must not accumulate overlapping lobby requests, and a
+      // background tab need not keep refreshing a list nobody can see.
+      if (!document.hidden) await api.multiplayer(gameId).then(
+        (m) => { if (!gone) { setData(m); setError(''); } },
+        (e) => { if (!gone) setError(e.message); },
+      );
+      if (!gone) timer = setTimeout(look, EVERY);
+    };
     void look();
-    const timer = setInterval(look, EVERY);
-    return () => { gone = true; clearInterval(timer); };
+    return () => { gone = true; clearTimeout(timer); };
   }, [gameId, again, here]);
   return { data, error, refresh: () => setAgain((n) => n + 1) };
 }

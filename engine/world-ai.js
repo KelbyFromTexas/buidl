@@ -1,6 +1,8 @@
 // world.ai (pathfinding, behavior trees, walking characters, bosses) and world.gen (dungeons,
 // terrain, weather). Everything runs locally; the host shares what others must see.
 
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
 export function installWorldAi(world) {
   const { THREE } = world;
   const agents = new Set();
@@ -10,6 +12,7 @@ export function installWorldAi(world) {
   // ---- pathfinding: A* over a grid, around solids ----
   function blocked(x, z, radius) {
     const g = world.groundAt(x, z);
+    if (!Number.isFinite(g)) return true;
     for (const box of world.solids.values()) {
       if (x > box.min.x - radius && x < box.max.x + radius && z > box.min.z - radius && z < box.max.z + radius
         && box.max.y > g + 0.5 && box.min.y < g + 1.6) return true;
@@ -19,27 +22,67 @@ export function installWorldAi(world) {
 
   /** Points from `from` to `to` (without the start), or null when there is no way. */
   function path(from, to, { cell = 1, radius = 0.45, limit = 4000 } = {}) {
+    if (!from || !to || ![from.x, from.z, to.x, to.z, cell, radius, limit].every(Number.isFinite) || cell <= 0 || radius < 0 || limit <= 0) return null;
     const sx = Math.round(from.x / cell), sz = Math.round(from.z / cell);
     const tx = Math.round(to.x / cell), tz = Math.round(to.z / cell);
-    const open = [{ x: sx, z: sz, g: 0, f: 0, from: null }];
-    const best = new Map([[`${sx},${sz}`, 0]]);
-    for (let n = 0; open.length && n < limit; n++) {
+    if (![sx, sz, tx, tz].every(Number.isSafeInteger)) return null;
+    const occupied = new Map(); // each grid cell consults the terrain and solids at most once per route
+    const isBlocked = (x, z) => {
+      const key = `${x},${z}`;
+      if (!occupied.has(key)) occupied.set(key, blocked(x * cell, z * cell, radius));
+      return occupied.get(key);
+    };
+    if (isBlocked(tx, tz)) return null;
+    const key = (x, z) => `${x},${z}`;
+    // Stable min-heap: keep the original insertion order when two candidates
+    // have equal priority, while avoiding a scan of every open node each turn.
+    let serial = 0;
+    const open = [];
+    const before = (a, b) => a.f < b.f || (a.f === b.f && a.i < b.i);
+    const push = (node) => {
+      node.i = serial++;
+      let k = open.length;
+      open.push(node);
+      while (k) {
+        const p = (k - 1) >> 1;
+        if (!before(node, open[p])) break;
+        open[k] = open[p];
+        k = p;
+      }
+      open[k] = node;
+    };
+    const pop = () => {
+      const first = open[0], last = open.pop();
+      if (!open.length) return first;
       let k = 0;
-      for (let i = 1; i < open.length; i++) if (open[i].f < open[k].f) k = i;
-      const node = open.splice(k, 1)[0];
+      while (k * 2 + 1 < open.length) {
+        let c = k * 2 + 1;
+        if (c + 1 < open.length && before(open[c + 1], open[c])) c++;
+        if (!before(open[c], last)) break;
+        open[k] = open[c];
+        k = c;
+      }
+      open[k] = last;
+      return first;
+    };
+    push({ x: sx, z: sz, g: 0, f: 0, from: null });
+    const best = new Map([[key(sx, sz), 0]]);
+    for (let n = 0; open.length && n < limit; n++) {
+      const node = pop();
+      if (node.g > best.get(key(node.x, node.z))) { n--; continue; }
       if (node.x === tx && node.z === tz) {
         const points = [];
-        for (let p = node; p.from; p = p.from) points.unshift(new THREE.Vector3(p.x * cell, world.groundAt(p.x * cell, p.z * cell), p.z * cell));
-        return points;
+        for (let p = node; p.from; p = p.from) points.push(new THREE.Vector3(p.x * cell, world.groundAt(p.x * cell, p.z * cell), p.z * cell));
+        return points.reverse();
       }
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      for (const [dx, dz] of STEPS) {
         const x = node.x + dx, z = node.z + dz;
         const g = node.g + Math.hypot(dx, dz);
-        const key = `${x},${z}`;
-        if (g >= (best.get(key) ?? Infinity) || blocked(x * cell, z * cell, radius)) continue;
-        if (dx && dz && (blocked(x * cell, node.z * cell, radius) || blocked(node.x * cell, z * cell, radius))) continue;
-        best.set(key, g);
-        open.push({ x, z, g, f: g + Math.hypot(tx - x, tz - z), from: node });
+        const at = key(x, z);
+        if (g >= (best.get(at) ?? Infinity) || isBlocked(x, z)) continue;
+        if (dx && dz && (isBlocked(x, node.z) || isBlocked(node.x, z))) continue;
+        best.set(at, g);
+        push({ x, z, g, f: g + Math.hypot(tx - x, tz - z), from: node });
       }
     }
     return null;

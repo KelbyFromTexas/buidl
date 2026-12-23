@@ -3,7 +3,10 @@
 export default {
   async fetch(request, env) {
     if (!env.UPSTREAM || !env.PROXY_SECRET) return away();
-    const from = new URL(request.url), to = new URL(from.pathname + from.search, env.UPSTREAM);
+    const from = new URL(request.url), to = new URL(env.UPSTREAM);
+    // Forward path and query without letting an incoming path choose the upstream host.
+    to.pathname = from.pathname;
+    to.search = from.search;
     const headers = new Headers(request.headers);
     headers.set('x-genie-proxy', env.PROXY_SECRET);
     headers.set('x-genie-ip', request.headers.get('cf-connecting-ip') ?? 'unknown');

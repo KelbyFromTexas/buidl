@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import * as k from '@solana/kit';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
 import { createChain } from '../server/chain.ts';
@@ -24,7 +25,7 @@ for (const kind of ['play', 'real', 'pump']) { const real = kind !== 'play', pum
   delete process.env.TEMPLATES_DIR;
   const annKeys = generateKeyPairSync('ed25519');
   const annAddress = k.getAddressDecoder().decode(annKeys.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32));
-  const [v, browser] = await Promise.all([startValidator(pump ? { pump: annAddress } : {}), chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
+  const [v, browser] = await Promise.all([startValidator(pump ? { pump: annAddress } : {}), launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] })]);
   // "real" is the same private chain, told that it is the real one
   const net = real ? 'mainnet' : 'localnet', networks = [{ id: net, name: 'Test chain', url: v.url, test: !real, sends: !real, launches: true }];
   const feeKey = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });

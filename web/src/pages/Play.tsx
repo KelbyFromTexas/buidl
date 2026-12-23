@@ -38,7 +38,7 @@ function Shares({ id }: { id: string }) {
 }
 
 export function Play({ config, id }: { config: Config; id: string }) {
-  const { user, restoring } = auth.use();
+  const { user, restoring, session } = auth.use();
   const [game, setGame] = useState<Game | null>(null);
   const [error, setError] = useState('');
   const [players, setPlayers] = useState(0);
@@ -74,11 +74,22 @@ export function Play({ config, id }: { config: Config; id: string }) {
   useEffect(() => {
     if (inviteOnly && !room) newRoom();
   }, [inviteOnly, room]);
-  const [pass, setPass] = useState<{ key?: string | null; closed?: string } | null>(null);
+  const [granted, setGranted] = useState<{
+    identity: string; pass: { key?: string | null; closed?: string };
+  } | null>(null);
   const [knock, setKnock] = useState(0);
+  // Never let an access result (or a still-running frame) survive an account
+  // change. The effect alone is too late: the new player can render first.
+  const identity = JSON.stringify([id, session, user?.id ?? null, knock]);
+  const pass = !restoring && granted?.identity === identity ? granted.pass : null;
   useEffect(() => {
-    if (live && !restoring) api.pass(id).then(setPass, (e) => setError(e.message));
-  }, [id, live, restoring, user?.id, knock]);
+    let gone = false;
+    if (live && !restoring) api.pass(id).then(
+      (p) => { if (!gone) setGranted({ identity, pass: p }); },
+      (e) => { if (!gone) setError(e.message); },
+    );
+    return () => { gone = true; };
+  }, [id, live, restoring, identity]);
   useEffect(() => {
     if (live) api.played(id).catch(() => {});
     if (live) api.launched(id).then((v) => setCoin(v.market ? v.launch!.symbol : null), () => {});

@@ -1,0 +1,23 @@
+{
+  "capabilities": [
+    "input",
+    "network",
+    "physics",
+    "render",
+    "storage"
+  ],
+  "entry": "demo/game.mjs",
+  "files": [
+    {
+      "bytes": 5026,
+      "kind": "logic",
+      "path": "demo/game.mjs",
+      "sha256": "3a3c6d564bb563e087b1c0f75c71641ef5804f82a661ac7a2bc8f6304412dd03"
+    }
+  ],
+  "formatVersion": 1,
+  "id": "beacon-together",
+  "runtimeVersion": 1,
+  "tickHz": 60,
+  "version": "0.1.0"
+}

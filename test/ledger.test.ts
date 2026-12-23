@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { launchChrome } from '../genie/browser.ts';
 import { meter } from '../genie/metrics.ts';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 import { startServers } from '../server/app.ts';
@@ -194,7 +194,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
 });
 
 test('the Budget page', { skip: site ? false : 'needs the built site' }, async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
+  const browser = await launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
   try {
     const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
     page.setDefaultTimeout(20_000);
