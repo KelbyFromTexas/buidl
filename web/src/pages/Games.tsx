@@ -60,7 +60,7 @@ export function Games() {
         <div className="empty sitewide-project-empty">
           <span className="sitewide-empty-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m20 5 14 8v14l-14 8L6 27V13Z"/><path d="m6 13 14 8 14-8M20 21v14M20 11v6M17 14h6"/></svg></span>
           <h2>Start your first project</h2><p>No games yet. Start from a playable world, build manually, or use Genie when available.</p>
-          <Link className="button primary" href="/create">Create your first game</Link>
+          <div className="sitewide-first-project-actions"><Link className="button primary" href="/create?mode=template">Start from a playable world</Link><Link className="button" href="/create?mode=prompt">Describe your own game</Link></div><p className="muted">Starting from an existing world does not make an AI request.</p>
         </div>
       ) : (
         <>

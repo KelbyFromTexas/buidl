@@ -44,8 +44,8 @@ export function Lobby({ gameId, here, onJoin, onPrivate }: { gameId: string; her
       <ul className="lines">
         {data.rooms.map((r) => (
           <li key={r.seat}>
-            <span>Room {r.seat} <small className="muted">{r.players} of {max}</small></span>
-            <button disabled={r.players >= max} onClick={() => onJoin(r.seat)}>{r.players >= max ? 'Full' : `Join room ${r.seat}`}</button>
+            <span>Room {r.seat} <small className="muted">{r.players} of {max}{r.reserved ? ` · ${r.reserved} reconnecting` : ''}</small></span>
+            <button disabled={r.players + (r.reserved ?? 0) >= max} onClick={() => onJoin(r.seat)}>{r.players + (r.reserved ?? 0) >= max ? 'Full' : `Join room ${r.seat}`}</button>
           </li>
         ))}
       </ul>

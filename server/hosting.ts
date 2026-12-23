@@ -24,4 +24,6 @@ export const manifest = (game: Game) => ({
   persistence: 'world', // a room's kept world is saved, up to 6 KB
   stateRate: 12, // player state messages a second
   idleShutdown: 'when-empty',
+  reconnectSeconds: 30,
+  releaseIsolation: 'pinned',
 });

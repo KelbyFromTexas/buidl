@@ -1,3 +1,4 @@
+// @buidl-art {"version":1,"style":"Dramatic fantasy arena with a huge faceted rock guardian and glowing chest core.","palette":{"base":"#5a4a6e","secondary":"#140c33","accent":"#80ffdb","goal":"#ff7a45","danger":"#ff3b30"},"forms":"Angular stone guardian, broken cylindrical pillars and faceted mountain silhouette.","lighting":"Twilight purple/pink sky, warm sun, blue rim and fiery core emissive.","motion":"Heavy telegraphed attacks, readable wind-up and openings, grounded impact.","effects":"Red warning rings, fiery meteors, amber expanding shockwave, cyan environmental crystals.","audio":"Hit, coin, jump and boom cues tied to impact or reward; win/lose feedback.","hud":"Top boss HP and tip, bottom player HP, top-left team stats; center only major outcomes."}
 import * as THREE from 'three';
 
 // ---------------------------------------------------------------- tuning

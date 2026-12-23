@@ -6,13 +6,15 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser, Route } from 'playwright-core';
 import { launchChrome } from './browser.ts';
+import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, readPlaytest, summarizeGameplay } from './gameplay-playtest.ts';
+import type { GameplayCheck, GameplayReport, GameplaySnapshot, PlaytestStep } from './gameplay-playtest.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { frameCsp } from '../server/csp.ts';
 import { MAX_CODE_BYTES } from '../server/store.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
-export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats };
-type Options = { signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport };
+type Options = { gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -189,13 +191,19 @@ function parseProbe(raw: unknown): Probe {
  */
 export async function testGame(code: string, opts: Options = {}): Promise<TestResult> {
   if (Buffer.byteLength(code) > MAX_CODE_BYTES) return { ok: false, errors: [`game.js is over the ${MAX_CODE_BYTES} byte limit`] };
+  const evidence = opts.gameplay ?? !opts.quick;
+  let steps: PlaytestStep[] | undefined;
+  if (evidence) {
+    try { steps = readPlaytest(code); }
+    catch (error) { return { ok: false, errors: [String((error as Error).message).slice(0, 600)] }; }
+  }
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
   const release = await acquireTestSlot(opts.signal);
   let browser: Browser | undefined;
   try {
     opts.signal?.throwIfAborted();
     browser = await takeBrowser();
-    return await run(browser, code, frameHtml, opts);
+    return await run(browser, code, frameHtml, opts, evidence, steps);
   } finally {
     if (browser) await bounded(browser.close(), 10_000).catch(() => {});
     release();
@@ -254,7 +262,7 @@ async function takeBrowser(): Promise<Browser> {
   return browser?.isConnected() ? browser : launch();
 }
 
-async function run(browser: Browser, code: string, frameHtml: string, opts: Options): Promise<TestResult> {
+async function run(browser: Browser, code: string, frameHtml: string, opts: Options, evidence: boolean, steps?: PlaytestStep[]): Promise<TestResult> {
   const errors = new Set<string>();
   const note = (text: string) => {
     if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
@@ -275,6 +283,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   });
   await context.addInitScript(GUARD);
   await context.addInitScript(NO_POINTER_LOCK);
+  if (evidence) await context.addInitScript(GAMEPLAY_PROBE);
   const page = await context.newPage();
   context.on('page', (p) => { if (p !== page) void p.close().catch(() => {}); });
   page.on('pageerror', (err) => note(err.stack || err.message));
@@ -289,6 +298,49 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   let probe: Probe = null;
   const look = async () => (probe = parseProbe(await page.evaluate('window.__probe && window.__probe()')));
 
+  const samples: GameplaySnapshot[] = [];
+  const checks: GameplayCheck[] | undefined = steps ? [] : undefined;
+  const wanted = observedKeys(steps ?? []);
+  const sample = async (): Promise<GameplaySnapshot | null> => {
+    if (!evidence) return null;
+    // Arguments are validated, never executable page code. The probe returns a capped primitive string.
+    const raw = await page.evaluate((names: typeof wanted) => {
+      const probe = (window as unknown as {__gameplayProbe?: (names: typeof wanted) => string}).__gameplayProbe;
+      return probe?.(names);
+    }, wanted);
+    const result = parseGameplaySnapshot(raw);
+    if (result && samples.length < 48) samples.push(result);
+    return result;
+  };
+  const scripted = async () => {
+    if (!steps || !checks) return;
+    for (const step of steps) {
+      const before = await sample();
+      // Use the same browser input pipeline as a player. Never modify game state.
+      if (step.key) {
+        await page.keyboard.down(step.key);
+        await sleep(step.holdMs);
+        await page.keyboard.up(step.key);
+      } else if (step.click) {
+        await page.mouse.move(viewport.width * Math.min(.999, step.click[0]), viewport.height * Math.min(.999, step.click[1]));
+        await page.mouse.down();
+        await sleep(step.holdMs);
+        await page.mouse.up();
+      } else await sleep(step.holdMs);
+      await sleep(step.settleMs);
+      let after = await sample();
+      // On a slow software renderer, wait briefly for the simulation rather
+      // than declaring a reaction to an input that hasn't reached one frame.
+      for (let n=0; before && after && after.frame <= before.frame && n<4; n++) {
+        await sleep(100);
+        after=await sample();
+      }
+      checks.push(checkStep(step,before,after));
+      await look();
+      if ((probe as Probe)?.status !== 'running') break;
+    }
+  };
+
   const play = async () => {
     await page.goto(`${GAME}/frame?g=testgame00&v=draft&test=1`, { waitUntil: 'commit', timeout: BOOT_MS });
     const bootBy = Date.now() + BOOT_MS;
@@ -302,6 +354,9 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     }
     const booted = probe as Probe;
     if (booted?.status !== 'running') return;
+    await sample();
+    await scripted();
+    if ((probe as Probe)?.status !== 'running') return;
 
     // a small edit gets a shorter run
     const pace = opts.quick ? 0.4 : 1;
@@ -312,6 +367,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       await page.keyboard.down(key);
       await sleep(350 * pace);
       await page.keyboard.up(key);
+      if (key === 'KeyW' || key === 'KeyD') await sample();
     }
     await page.keyboard.press('Space', { delay: 80 });
     await page.mouse.move(viewport.width * .625, viewport.height * .44, { steps: 5 });
@@ -326,6 +382,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     await page.mouse.click(viewport.width / 2, viewport.height / 2);
     await sleep(400 * pace);
     await look();
+    await sample();
   };
 
   // A player with no plan: holds keys, jumps, presses the action keys and drags the camera about.
@@ -351,6 +408,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       await sleep(200 + rand() * 600);
       await page.keyboard.up(move);
       await look();
+      if (samples.length < 24) await sample();
       if ((probe as Probe)?.status !== 'running') break;
     }
     const took = (Date.now() - from) / 1000;
@@ -367,11 +425,17 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       await sleep(100);
     }
   };
-  const bot = opts.bot ? async () => { await boot(); if ((probe as Probe)?.status === 'running') await wander(opts.bot!); } : null;
+  const bot = opts.bot ? async () => {
+    await boot();
+    if ((probe as Probe)?.status !== 'running') return;
+    await sample();
+    await scripted();
+    if ((probe as Probe)?.status === 'running') await wander(opts.bot!);
+  } : null;
 
   let froze = false;
   try {
-    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000, opts.signal);
+    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0), opts.signal);
   } catch (err) {
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
@@ -394,5 +458,12 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     else if (state.status !== 'running') note(`The game did not reach the running state (status: ${state.status}).`);
     else if (state.frames < MIN_FRAMES) note(`The game drew only ${state.frames} frames in several seconds: it is far too slow.`);
   }
-  return { ok: errors.size === 0, errors: [...errors], screenshot, stats };
+  // A contract that could not run is not a successful test. For non-contract
+  // games, observations alone are advisory (not every genre uses player motion).
+  if (steps && checks) {
+    for (const step of steps.slice(checks.length)) checks.push({ name:step.name,status:'unverified',detail:'Not reached due to an earlier runtime error or timeout.' });
+    for (const c of checks) if (c.status !== 'passed') note(`Gameplay ${c.status}: ${c.name}: ${c.detail}`);
+  }
+  const gameplay = evidence ? summarizeGameplay(samples,checks) : undefined;
+  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay };
 }

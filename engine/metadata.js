@@ -70,6 +70,11 @@ function binding(code, name) {
   return null;
 }
 
+// Strict read lets validation distinguish an absent optional declaration from a malformed one.
+export function readMetadataStrict(code, name) {
+  return binding(code, name)?.data;
+}
+
 export function readMetadata(code, name) {
   try { return binding(code, name)?.data ?? {}; }
   catch (e) { if (e instanceof MetadataError) return {}; throw e; }

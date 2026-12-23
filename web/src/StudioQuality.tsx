@@ -6,7 +6,7 @@ import { writeDiagnostic } from './quality-report.ts';
 import './studio-quality.css';
 
 type Mode = 'solo'|'duo'|'mobile';
-type Receipt = { version:number; mode:Mode; seed:number; digest:string; status:'passed'|'failed'|'skipped'; at:number; durationMs:number };
+type Receipt = { version:number; mode:Mode; seed:number; digest:string; status:'passed'|'failed'|'skipped'; at:number; durationMs:number; gameplayContract?:boolean };
 type Result = Playtest & Receipt & { players?:number; messages?:Record<string,number> };
 type Summary = { revision:number; digest:string; note?:string; receipts:Receipt[] };
 type Historical = { version:number; digest:string; code:string; layout:unknown };
@@ -62,13 +62,18 @@ export function PlaytestLab({game,onFix,onCompleted}:{game:Game;onFix(errors:str
       <small>{title[report.mode]} · {(report.durationMs/1000).toFixed(1)} s · digest {report.digest.slice(0,12)}</small>
       {report.stats&&<p>{report.stats.fps} fps · {report.stats.calls} draw calls · {report.stats.triangles.toLocaleString()} triangles</p>}
       {report.players!==undefined&&<p>{report.players} simulated clients · {Object.values(report.messages??{}).reduce((n,v)=>n+v,0)} simulated messages</p>}
+      {report.gameplay?<section aria-label="Gameplay evidence" className="quality-gameplay">
+        <h5>Gameplay evidence</h5>
+        <p className="muted">{report.gameplay.contract?'Game-defined scenarios were checked with real browser input.':'No game-defined objective checks. Input observations do not establish that the game is winnable.'} {report.gameplay.samples} samples. This is not a full playthrough or artwork review.</p>
+        <ul className="quality-checks">{report.gameplay.checks.map((check,i)=><li key={i}><div><strong>{writeDiagnostic(check.name)}</strong><span className={check.status==='failed'?'bad':check.status==='passed'?'quality-pass':'muted'}>{check.status==='passed'?'Observed':check.status==='failed'?'Failed':'Unverified'}</span></div><small>{writeDiagnostic(check.detail)}</small></li>)}</ul>
+      </section>:report.mode!=='duo'&&<p className="muted">No gameplay evidence available. Only the reported browser checks were assessed.</p>}
       {report.errors.map((r,i)=><p key={i} className={report.status==='failed'?'bad':'muted'}>{writeDiagnostic(r)}</p>)}
       {report.screenshot&&<img className="quality-shot" src={'data:image/png;base64,'+report.screenshot} alt={'Test screenshot for revision '+report.version}/>}
       {report.status==='failed'&&report.version===game.draft&&<button onClick={()=>onFix(report.errors.slice(0,3).map(writeDiagnostic))}>Send failure to Genie</button>}
     </article>}
     <h4>Current-process receipts</h4>{evidence.error&&<p className="bad">{evidence.error}</p>}
     {evidence.summary&&!evidence.summary.receipts.length&&<p className="muted">No tests recorded on this server process.</p>}
-    <ul className="lines">{evidence.summary?.receipts.slice(0,12).map(r=><li key={r.version+':'+r.mode}><span>v{r.version} · {title[r.mode]}</span><b className={r.status==='failed'?'bad':''}>{r.status}</b></li>)}</ul>
+    <ul className="lines">{evidence.summary?.receipts.slice(0,12).map(r=><li key={r.version+':'+r.mode}><span>v{r.version} · {title[r.mode]}{r.gameplayContract===true?' · scenario checks':r.gameplayContract===false?' · objective unverified':''}</span><b className={r.status==='failed'?'bad':''}>{r.status}</b></li>)}</ul>
   </section>;
 }
 type HistoryVersion=Version&{parent?:number};
@@ -131,7 +136,7 @@ export function ReleaseDesk({game,owner,playing,ready,busy,onChanged}:{game:Game
     {blockers.length>0&&<ul>{blockers.map(b=><li key={b}>{b}</li>)}</ul>}
     {evidence.error&&<p className="bad">{evidence.error}</p>}{error&&<p className="bad" role="alert">{error}</p>}
     {owner&&<><label className="check"><input type="checkbox" checked={confirmed} disabled={!!blockers.length||busy||working||game.live===game.draft} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed this exact playable revision.</label><button className="primary" disabled={!!blockers.length||busy||working||!confirmed||game.live===game.draft} onClick={()=>void publish()}>Publish v{game.draft}</button></>}
-    {game.live!==null&&<article className="quality-card"><h4>Player link</h4><ShareLink path={playPath(game)}/><p>{game.unlisted?'Link-only listing':'Listed publicly'} · {game.hosting?.access==='invite'?'Invite-only rooms':'Open rooms'}</p><p>{rooms?rooms.online+' in published-version rooms · checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown'):roomError?'Room activity unavailable':'Loading real room activity…'}</p><small>Existing connected rooms retain their version; new joins use the live version.</small>{owner&&<button className="bad" disabled={working||busy} onClick={()=>void offline()}>Take offline</button>}</article>}
+    {game.live!==null&&<article className="quality-card"><h4>Player link</h4><ShareLink path={playPath(game)}/><p>{game.unlisted?'Link-only listing':'Listed publicly'} · {game.hosting?.access==='invite'?'Invite-only rooms':'Open rooms'}</p><p>{rooms?rooms.online+' in published-version rooms · checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown'):roomError?'Room activity unavailable':'Loading real room activity…'}</p><small>Connected rooms stay on their release and may reconnect during the 30-second grace period. New players use the current release; finish your session before switching.</small>{owner&&<button className="bad" disabled={working||busy} onClick={()=>void offline()}>Take offline</button>}</article>}
     <p className="muted">To roll back, restore a known-good version as a new checkpoint in History, preview and test it, then publish it. No draft hot-handoff is applied to public players.</p>
     <p className="muted">Private draft preview is for authorized builders only. Play-only draft invitations are not available yet.</p>
   </section>;

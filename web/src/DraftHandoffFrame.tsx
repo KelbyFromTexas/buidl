@@ -192,7 +192,7 @@ export function DraftHandoffFrame(props: Props) {
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
       const key = latest.current.draftKey;
       const query = `g=${encodeURIComponent(gameId)}&v=draft${key ? '&k=' + encodeURIComponent(key) : ''}`;
-      const wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? '&r=' + encodeURIComponent(resume) : ''}`);
+      const wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? '&r=' + encodeURIComponent(resume) : ''}`, ['genie.room.v1']);
       socket = wire; joined = false; helloSent = false;
       wire.onopen = () => {
         if (closed || socket !== wire) return;

@@ -9,6 +9,10 @@ export const SPENT = 'This used up the budget for one job. Nothing was changed. 
 
 export type WishInput = {
   purse?: Purse;
+  /** Bounded diagnostics from an unsuccessfully reused candidate. Untrusted game data, not a wish. */
+  candidateDiagnostics?: string;
+  /** Explicit complete-game or objective-system request; require a real gameplay contract. */
+  requiredGameplay?: boolean;
   gameId: string;
   code: string;
   wish: string;
@@ -27,7 +31,7 @@ export type WishInput = {
 };
 
 /** `tweaks` is set when only settings changed: a running game can apply them without restarting. */
-export type WishResult = { code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] };
+export type WishResult = { code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; /** A tested intermediate candidate returned on budget/time exhaustion, not a fully completed wish. */ partial?: true };
 
 /** The game tester. Providers take it as a dependency so they can be tested without Chrome. */
 export type Tester = typeof testGame;

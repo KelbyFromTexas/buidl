@@ -3,7 +3,7 @@ import { HttpError } from './errors.ts';
 
 export type TestMode = 'solo' | 'duo' | 'mobile';
 export type TestSpec = { version: number; mode: TestMode; seed: number };
-export type Receipt = TestSpec & { digest: string; status: 'passed'|'failed'|'skipped'; at: number; durationMs: number };
+export type Receipt = TestSpec & { digest: string; status: 'passed'|'failed'|'skipped'; at: number; durationMs: number; gameplayContract?: boolean };
 export const digestCode = (code: string) => createHash('sha256').update(code).digest('hex');
 export function revision(raw: unknown): number {
   if (!Number.isSafeInteger(raw) || Number(raw) < 1) throw new HttpError(400,'Expected a positive revision number');

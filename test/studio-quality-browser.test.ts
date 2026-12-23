@@ -23,7 +23,7 @@ test('Studio quality UI exercises gated local publish, revision-pinned test evid
   let server:Awaited<ReturnType<typeof startServers>>|undefined;
   t.after(async()=>{phase('cleanup browser/server');try{await browser.close();}finally{try{await server?.close();}finally{if(old===undefined)delete process.env.DATA_DIR;else process.env.DATA_DIR=old;await rm(dir,{recursive:true,force:true});phase('cleanup complete');}}},{timeout:45000});
   phase('start loopback fixture');
-  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',live:null,proxySecret:'',gamesRepo:null,chain:{networks:[],sponsor:false},maker:{paidPerUser:0,paidPerDay:0,blender:null},loadGenie:async()=>({genieMode:()=> 'off',async grantWish(){throw Error('No live model allowed')},async playtest(_code,_signal,spec){assert.equal(spec?.seed,17);return {ok:true,errors:[],stats:{seconds:1,fps:60,calls:2,triangles:12}};}})});
+  const s=server=await startServers({port:0,gamePort:0,host:'127.0.0.1',privyAppId:'',privyKey:'',live:null,proxySecret:'',gamesRepo:null,chain:{networks:[],sponsor:false},maker:{paidPerUser:0,paidPerDay:0,blender:null},loadGenie:async()=>({genieMode:()=> 'off',async grantWish(){throw Error('No live model allowed')},async playtest(_code,_signal,spec){assert.equal(spec?.seed,17);return {ok:true,errors:[],stats:{seconds:1,fps:60,calls:2,triangles:12},gameplay:{contract:false,samples:5,checks:[{name:'Objective completion',status:'unverified' as const,detail:'No scenario declared.'}]}};}})});
   const req=async(p:string,token?:string,body?:object,method?:string)=>{
     const r=await fetch(s.appOrigin+'/api/'+p,{method:method??(body?'POST':'GET'),headers:token?{authorization:'Bearer '+token}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});
     assert.ok(r.ok,p+' '+r.status);return r.json();
@@ -55,6 +55,10 @@ test('Studio quality UI exercises gated local publish, revision-pinned test evid
   await tray.getByLabel('Input seed').fill('17');
   await tray.getByRole('button',{name:'Run v2',exact:true}).click();
   await tray.getByRole('heading',{name:'Passed · v2'}).waitFor();
+  const gameplay=tray.getByRole('region',{name:'Gameplay evidence'});
+  await gameplay.getByText('Objective completion',{exact:true}).waitFor();
+  assert.equal(await gameplay.getByText('Unverified',{exact:true}).count(),1);
+  await gameplay.getByText('No game-defined objective checks.',{exact:false}).waitFor();
   await tray.getByRole('button',{name:'Return to game',exact:true}).click();
   // The already open Release desk refreshes on the actual test receipt.
   phase('review exact passing revision and confirm local publication');

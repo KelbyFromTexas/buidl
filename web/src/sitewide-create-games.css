@@ -238,3 +238,29 @@
   .sitewide-project-skeleton{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.sitewide-create *,.sitewide-games *,.sitewide-create *::before,.sitewide-games *::before{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* First-run path: compact, honest guidance and a low-friction no-AI start. */
+.sitewide-create .sitewide-concept-hint{margin:0;padding:0 15px 12px;color:var(--text-secondary);font-size:.79rem;line-height:1.45}
+.sitewide-create .sitewide-idea-toggle{justify-self:start;margin:10px 12px;min-height:40px;color:var(--brand-primary);text-align:left;white-space:normal}
+.sitewide-create .sitewide-idea-panel>p{margin:0;font-size:.8rem;line-height:1.4}
+.sitewide-create .sitewide-launch-next{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:0;min-width:0}
+.sitewide-launch-next li{display:flex;align-items:flex-start;gap:8px;padding:10px;border:1px solid var(--border-subtle);border-radius:9px;min-width:0}
+.sitewide-launch-next b{color:var(--brand-gold);font:700 .72rem/1.4 var(--display)}
+.sitewide-launch-next span{display:grid;gap:4px;min-width:0}
+.sitewide-launch-next strong{color:var(--text-primary);font-size:.79rem;line-height:1.4}
+.sitewide-launch-next small{color:var(--text-secondary);font-size:.73rem;line-height:1.4;overflow-wrap:anywhere}
+.sitewide-first-project-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;max-width:100%}
+.sitewide-first-project-actions .button{text-align:center;white-space:normal}
+@media(max-width:680px){.sitewide-create .sitewide-launch-next{grid-template-columns:minmax(0,1fr)}.sitewide-launch-next li{padding:8px 10px}}
+
+.sitewide-create .sitewide-launch-info>p{margin:0}.sitewide-create .sitewide-launch-info>button{margin-top:8px;min-height:40px;color:var(--brand-primary)}
+
+.sitewide-quickstart{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;min-width:0}
+.sitewide-quickstart .primary{min-height:46px}
+.sitewide-quickstart span{display:grid;gap:3px;min-width:0}
+.sitewide-quickstart strong{font:700 .91rem/1.35 var(--display);color:var(--text-primary);overflow-wrap:anywhere}
+.sitewide-quickstart small{font-size:.76rem;line-height:1.35;color:var(--text-secondary)}
+@media(max-width:375px){.sitewide-quickstart .primary{width:100%}}
+
+.sitewide-create .sitewide-creator-heading>p.muted{font-size:1rem;line-height:1.6;margin:10px 0 0;max-width:62ch}
+@media(max-width:540px){.sitewide-create .sitewide-creator-heading>p.muted{font-size:.93rem;margin-top:8px}}

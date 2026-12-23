@@ -1,3 +1,4 @@
+// @buidl-art {"version":1,"style":"Sunny storybook pasture with rounded cel-shaded kit scenery.","palette":{"base":"#7fce45","secondary":"#3f9dff","accent":"#ff6fae","goal":"#ffd93d","danger":"#f0792f"},"forms":"Rounded trees, toy-scale characters and soft organic landscape; match kit toon materials.","lighting":"Bright blue gradient sky with white clouds and warm kit sun.","motion":"Gentle grass and flower sway; bouncy toy movement.","effects":"Small readable playful effects; amber or orange for new interactive or caution cues.","audio":"Light jump and pickup sounds; leave the pasture calm outside interactions.","hud":"Short friendly top or bottom instructions adapted to keyboard and touch."}
 // A big open field. Everything else is yours to wish for.
 const EDGE = 74; // players and the ball stay this close to the middle
 let told;
