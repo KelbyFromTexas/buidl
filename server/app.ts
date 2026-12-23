@@ -9,6 +9,7 @@ import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { gameData, closeGameData } from './game-data.ts';
 import { handleGameOrigin } from './frame.ts';
+import { createRelay, RELAY } from './relay.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
 import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
@@ -160,9 +161,12 @@ export async function startServers(o: ServerOptions = {}) {
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
 
+  const relay = createRelay((p, init, ip) => fetch(`http://127.0.0.1:${port}${p}`, { ...init, headers: { ...init.headers, 'x-genie-proxy': proxySecret, 'x-genie-ip': ip } }));
+
   appServer.on('request', (req, res) => { if (letIn(req)) void api(req, res); else turnAway(res); });
   appServer.on('upgrade', (req, socket, head) => {
     if (!letIn(req)) { socket.destroy(); return; }
+    if (proxySecret && req.url === RELAY) { relay.upgrade(req, socket, head); return; }
     rooms.upgrade(req, socket, head).catch((err) => {
       console.error(err);
       socket.destroy();
@@ -185,6 +189,7 @@ export async function startServers(o: ServerOptions = {}) {
       maker.stop();
       await gamesRepo?.close();
       rooms.close();
+      relay.close();
       const closed = [appServer, gameServer].map((s) => new Promise<void>((r) => s.close(() => r())));
       appServer.closeAllConnections();
       gameServer.closeAllConnections();

@@ -90,7 +90,7 @@ This has only been run on one Windows machine. At least these need attention:
 ## Online through Cloudflare
 
 `scripts/online.ts` puts a server on this machine online: two tunnels, and the small program in `cloudflare/` in front of
-each, so the addresses stay the same. It must keep running, and so must the server. Both read one file, kept out of git:
+each, so the addresses stay the same. Wish progress goes over a socket (`server/relay.ts`), as these tunnels hold slow answers back. It must keep running, and so must the server. Both read one file, kept out of git:
 `PROXY_SECRET` (32 letters or more), `CLOUDFLARE_ACCOUNT_ID`, `APP_WORKER`, `GAME_WORKER`, `APP_ORIGIN`, `GAME_ORIGIN`, `GENIE_WISHERS`.
 `scripts/my-link.ts <user id>` prints a link that signs a browser at the new address in to an account that is already here.
 

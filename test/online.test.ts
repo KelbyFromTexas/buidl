@@ -71,6 +71,32 @@ test('only the people on the list can use the genie; everybody else can build by
   assert.match((await call(s.port, `/api/games/${mine}/wish`, { body: { text: 'hi' }, token: owner, headers: front() })).text, /"type":"done"/);
 });
 
+test('a wish comes through the relay bit by bit, and ends when the visitor leaves', async () => {
+  const mine = (await call(s.port, '/api/games', { body: { title: 'R' }, token: owner, headers: front() })).json.id;
+  const relay = (path: string, token: string, seen?: (w: WebSocket) => void) => new Promise<string[]>((r) => {
+    const got: string[] = [], w = new WebSocket(`ws://127.0.0.1:${s.port}/relay`, { headers: front() });
+    w.on('open', () => w.send(JSON.stringify({ path, headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ text: 'slow one' }) })));
+    w.on('message', (d) => { got.push(String(d)); seen?.(w); });
+    w.on('close', (c) => r([...got, `closed ${c}`]));
+  });
+  let left = false;
+  const usual = genie.grantWish;
+  genie.grantWish = async ({ code, signal, onEvent }: any) => {
+    onEvent({ type: 'status', text: 'first' });
+    await new Promise<void>((ok, no) => { setTimeout(ok, 300); signal.addEventListener('abort', () => { left = true; no(new Error('left')); }); });
+    return { code, summary: 'done' };
+  };
+  const got = await relay(`/api/games/${mine}/wish`, owner);
+  assert.equal(JSON.parse(got[0]!).status, 200);
+  assert.match(got[1]!, /first/); assert.doesNotMatch(got[1]!, /"done"/); assert.match(got.at(-2)!, /"type":"done"/); assert.equal(got.at(-1), 'closed 1000');
+  await relay(`/api/games/${mine}/wish`, owner, (w) => w.close());
+  for (let i = 0; i < 40 && !left; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(left);
+  assert.deepEqual(await relay('/api/keys', owner), ['closed 1008']);
+  assert.equal(JSON.parse((await relay(`/api/games/${mine}/wish`, 'nobody'))[0]!).status, 401);
+  genie.grantWish = usual;
+});
+
 test('an account moves with a link that works once', async () => {
   const move = (code: unknown) => call(s.port, '/api/move', { body: { code }, headers: front() });
   for (const bad of [undefined, '', 'a.b', `${link}x`, `${link}.x`, owner]) assert.equal((await move(bad)).status, 403);
