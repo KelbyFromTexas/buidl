@@ -619,6 +619,26 @@ describe('rooms', () => {
     }
   });
 
+  test('avatars travel with players, and only the host can keep a world past an empty room', async () => {
+    const q = `g=${id}&v=draft&k=${k}&room=keep0001`;
+    const a = await hello(q, 'a');
+    assert.equal(a.welcome.kept, null);
+    const b = await connect(q);
+    b.send({ t: 'hello', name: 'b', avatar: { color: 255, hat: 'crown', skin: -1 } });
+    await b.next('welcome');
+    assert.deepEqual((await a.next('join')).player.avatar, { color: 255 });
+    b.send({ t: 'keep', s: { stolen: true } });
+    a.send({ t: 'keep', s: { towers: 2 } });
+    assert.deepEqual((await b.next('kept')).s, { towers: 2 });
+    a.ws.close();
+    b.ws.close();
+    await Promise.all([a.closed, b.closed]);
+    await new Promise((r) => setTimeout(r, 100));
+    const c = await hello(q, 'c');
+    assert.deepEqual(c.welcome.kept, { towers: 2 });
+    c.ws.close();
+  });
+
   test('a socket that never says hello is closed', async () => {
     const quick = await startServers(await options({ helloTimeoutMs: 50 }));
     try {
@@ -767,5 +787,32 @@ describe('abuse limits', () => {
     });
     assert.deepEqual([await as('iframe'), await as('document'), await as('empty')], [200, 403, 403]);
     assert.ok((await api('/')).headers.get('content-security-policy')!.includes(`frame-src ${s.gameOrigin}`));
+  });
+});
+
+describe('identity', () => {
+  test('saves, avatars, friends and achievements belong to the signed-in player', async () => {
+    const ann = await guest('ann');
+    const bob = await guest('bob');
+    const { id } = await newGame(ann.token);
+    const save = `/api/games/${id}/save`;
+    assert.equal((await api(save)).status, 401);
+    assert.equal((await api(save, { token: bob.token })).status, 404, 'unpublished games stay hidden');
+    assert.deepEqual((await api(save, { token: ann.token })).json, { data: null });
+    assert.equal((await api(save, { method: 'PUT', token: ann.token, body: { data: { level: 3 } } })).status, 200);
+    assert.deepEqual((await api(save, { token: ann.token })).json, { data: { level: 3 } });
+    assert.equal((await api(save, { method: 'PUT', token: ann.token, body: { data: 'x'.repeat(20_000) } })).status, 413);
+    await api(`/api/games/${id}/publish`, { token: ann.token, body: {} });
+    assert.deepEqual((await api(save, { token: bob.token })).json, { data: null }, 'never someone else\'s');
+
+    await api('/api/me', { token: bob.token });
+    await api(`/api/games/${id}/achievements`, { token: bob.token, body: { id: 'first', title: 'First steps' } });
+    const added = await api('/api/me/friends', { token: ann.token, body: { id: bob.user.id } });
+    assert.deepEqual(added.json.friends, [{ id: bob.user.id, name: 'bob', achievements: 1 }]);
+    assert.equal((await api('/api/me/friends', { token: ann.token, body: { id: 'nobody' } })).status, 404);
+    assert.equal((await api('/api/me/friends', { token: ann.token, body: { id: ann.user.id } })).status, 404);
+    const worn = await api('/api/me', { method: 'PUT', token: ann.token, body: { avatar: { hat: 'bow', evil: 1 } } });
+    assert.deepEqual(worn.json.avatar, { hat: 'bow' });
+    assert.deepEqual((await api('/api/me/friends', { token: ann.token, body: { id: bob.user.id, remove: true } })).json.friends, []);
   });
 });

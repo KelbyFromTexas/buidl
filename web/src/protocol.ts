@@ -5,6 +5,8 @@ export const MAX_NET_BYTES = 8 * 1024;
 export type FrameMessage =
   | { type: 'ready' }
   | { type: 'summon' }
+  | { type: 'save'; data: unknown }
+  | { type: 'award'; id: string; title: string }
   | { type: 'net'; wire: string; t: string }
   | { type: 'error'; message: string; stack: string };
 
@@ -16,6 +18,19 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
   if (!isObject(data) || data.genie !== 1) return null;
   if (data.type === 'ready') return { type: 'ready' };
   if (data.type === 'summon') return { type: 'summon' };
+  if (data.type === 'save') {
+    try {
+      const text = JSON.stringify(data.data);
+      if (typeof text !== 'string' || encoder.encode(text).length > 16 * 1024) return null;
+      return { type: 'save', data: JSON.parse(text) };
+    } catch {
+      return null;
+    }
+  }
+  if (data.type === 'award') {
+    if (typeof data.id !== 'string' || !/^[a-z0-9_-]{1,40}$/i.test(data.id) || typeof data.title !== 'string') return null;
+    return { type: 'award', id: data.id, title: data.title.slice(0, 60) };
+  }
   if (data.type === 'error') {
     if (typeof data.message !== 'string') return null;
     return {

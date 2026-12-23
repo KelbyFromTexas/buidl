@@ -276,7 +276,7 @@ function skyDome(world, top, horizon) {
  * @param {boolean} [o.isHost] default true when there is no transport
  * @param {(name:string)=>object} [o.makeLabel] builds the name tag above other players (needs a canvas)
  */
-export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel }) {
+export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel, onSave, onAward }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000);
   camera.position.set(0, 6, 10);
@@ -291,6 +291,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const me = {
     id: player?.id ?? 'local',
     name: player?.name ?? 'Player',
+    avatar: player?.avatar,
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
     yaw: 0,
@@ -643,7 +644,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function addPlayer(info) {
     if (!info || typeof info.id !== 'string' || info.id === me.id) return null;
-    const p = { id: info.id, name: (typeof info.name === 'string' ? info.name : 'Player').slice(0, 24), pos: new THREE.Vector3(), target: new THREE.Vector3(), yaw: 0, targetYaw: 0, data: {}, emote: null, seen: false };
+    const p = { id: info.id, name: (typeof info.name === 'string' ? info.name : 'Player').slice(0, 24), avatar: info.avatar, pos: new THREE.Vector3(), target: new THREE.Vector3(), yaw: 0, targetYaw: 0, data: {}, emote: null, seen: false };
     world.players.set(p.id, p);
     applyState(p, info.state, true);
     return p;
@@ -656,6 +657,37 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     // a new host sends everything it knows, so all copies agree with it
     for (const thing of world.things.values()) thing.sent = null;
   }
+
+  // ---- saves, achievements and the kept world ----
+  const cloneData = (v) => (v === undefined || v === null ? null : JSON.parse(JSON.stringify(v)));
+  let saved = cloneData(player?.save);
+  const awarded = new Set();
+  let keepNext = null;
+  let keepAt = 0;
+  world.save = {
+    get: () => cloneData(saved),
+    /** Remembered for this player in this game, up to 16 KB of plain data. */
+    set(value) {
+      const text = JSON.stringify(value ?? null);
+      if (text.length > 16000) throw new Error('world.save.set: a save is at most 16 KB');
+      saved = JSON.parse(text);
+      onSave?.(cloneData(saved));
+    },
+  };
+  world.award = (id, title) => {
+    if (awarded.has(id)) return;
+    awarded.add(id);
+    onAward?.(String(id), String(title ?? id));
+  };
+  world.kept = null;
+  /** The host's snapshot of the world, which outlives the room. Up to 6 KB. */
+  world.keep = (value) => {
+    if (!world.isHost) return;
+    const text = JSON.stringify(value ?? null);
+    if (text.length > 6000) throw new Error('world.keep: a kept world is at most 6 KB');
+    world.kept = JSON.parse(text);
+    keepNext = { s: world.kept };
+  };
 
   // ---- latency and where players were ----
   const trail = new Map(); // id -> [[time, x, y, z]], the last second
@@ -685,11 +717,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.receive = (msg) => {
     if (!msg || typeof msg !== 'object') return;
     switch (msg.t) {
+      case 'kept':
+        world.kept = msg.s ?? null;
+        break;
       case 'pong':
         if (Number.isFinite(msg.c)) world.net.ping = clamp(clock() - msg.c, 0, 10);
         break;
       case 'welcome': {
         world.spectating = msg.watching === true;
+        world.kept = msg.kept ?? null;
         dropAvatar(me.id);
         me.id = String(msg.id);
         for (const id of [...world.players.keys()]) removePlayer(id);
@@ -1359,6 +1395,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (transport && clock() >= pingAt && roomToSend()) {
         pingAt = clock() + 3;
         transmit({ t: 'ping', c: clock() });
+      }
+      if (keepNext && transport && clock() >= keepAt && roomToSend()) {
+        keepAt = clock() + 2;
+        transmit({ t: 'keep', s: keepNext.s });
+        keepNext = null;
       }
       if (!world.spectating) replicate();
       input.endFrame();

@@ -275,6 +275,14 @@ dropped player keeps the same id for 30 seconds. `world.spectating` is true for 
 `world.net.ping` is the round trip in seconds; `world.net.positionAt(playerId, ago)` is where someone was up to
 1 s ago, so the host can judge a shot fairly. The host is the authority for anything shared.
 
+## Saves, achievements, persistent worlds
+- `world.save.get()` / `world.save.set(data)`: this player's progress in this game, 16 KB of plain data, ready in
+  `setup`.
+- `world.award(id, title)`: an achievement on the player's profile (id: letters, digits, - and _).
+- `world.keep(data)` (host only, 6 KB) and `world.kept`: a snapshot that survives the room emptying. Restore from
+  `world.kept` when `world.on('welcome', ...)` fires and you are the host; call `keep` when something changes.
+- All of it comes from players' browsers: fine for progress, never for anything of value.
+
 ## `world.ai`, `world.gen` and menus
 - `ai.agent(object, { speed, brain(agent, dt) })`: walks on the ground around solids. `goTo(point)`,
   `follow(player or object, gap)`, `wander(radius)`, `stop()`, `moving`. `agent.talk(dialogueTree)` adds a Talk prompt.

@@ -8,6 +8,7 @@ import type { RawData, WebSocket } from 'ws';
 import { isId } from './files.ts';
 import { parseVersion } from './frame.ts';
 import { clientIp } from './limits.ts';
+import { cleanAvatar, loadWorld, storeWorld } from './players.ts';
 import { cleanText, getGame, resolveVersion } from './store.ts';
 
 export const MAX_MESSAGE = 8 * 1024;
@@ -23,8 +24,10 @@ const RESUME_MS = 30_000; // how long a dropped player keeps their id
 const MAX_SESSIONS = 5000;
 const CODE = /^[a-z0-9]{4,12}$/;
 
-type Player = { ws: WebSocket; id: string; name: string; state: unknown };
-type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; shared: unknown };
+type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown };
+type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; shared: unknown; kept: unknown };
+/** Where a room's kept world lives, and what was there when this player arrived. */
+type World = { game: string; key: string; kept: unknown };
 type Session = { base: string; key: string; id: string; expires: number };
 type Want = { resume: string | null; watch: boolean };
 
@@ -84,7 +87,7 @@ export function createRooms(o: {
     return best || free || base;
   }
 
-  function join(base: string, isPublic: boolean, want: Want, ws: WebSocket): void {
+  function join(base: string, isPublic: boolean, want: Want, world: World | null, ws: WebSocket): void {
     const saved = want.resume ? sessions.get(want.resume) : undefined;
     const back = saved && saved.base === base && saved.expires > Date.now() ? saved : undefined;
     // a half-dead old connection still holding the id makes way
@@ -92,7 +95,7 @@ export function createRooms(o: {
     if (old) old.ws.terminate();
     const key = place(base, isPublic, want, back);
     let room = rooms.get(key);
-    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), shared: {} }));
+    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), shared: {}, kept: world?.kept ?? null }));
     const seats = want.watch ? room.watchers : room.sockets;
     if (seats.size >= (want.watch ? WATCH_CAP : ROOM_CAP)) return ws.close(4000, 'Room is full');
     const r = room;
@@ -128,7 +131,8 @@ export function createRooms(o: {
       }
     });
 
-    const others = () => [...r.players.values()].filter((p) => p !== me).map(({ id, name, state }) => ({ id, name, state }));
+    const others = () => [...r.players.values()].filter((p) => p !== me)
+      .map(({ id, name, avatar, state }) => ({ id, name, avatar, state }));
 
     function handle(m: any): void {
       if (typeof m !== 'object' || m === null) return;
@@ -142,11 +146,11 @@ export function createRooms(o: {
           clearTimeout(idleTimer);
           return send(ws, JSON.stringify({
             t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: hostId(r) ?? '', watching: true,
-            players: others(), shared: r.shared,
+            players: others(), shared: r.shared, kept: r.kept,
           }));
         }
         const id = back && !r.players.has(back.id) ? back.id : randomBytes(6).toString('hex');
-        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', state: null };
+        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: null };
         r.players.set(me.id, me);
         if (want.resume && back) sessions.delete(want.resume);
         if (sessions.size < MAX_SESSIONS) {
@@ -156,9 +160,9 @@ export function createRooms(o: {
         send(ws, JSON.stringify({
           t: 'welcome', id: me.id, hostId: hostId(r), resume: token || undefined,
           players: others(),
-          shared: r.shared,
+          shared: r.shared, kept: r.kept,
         }));
-        broadcast(r, { t: 'join', player: { id: me.id, name: me.name, state: null } }, me.id);
+        broadcast(r, { t: 'join', player: { id: me.id, name: me.name, avatar: me.avatar, state: null } }, me.id);
       } else if (m.t === 'state' && m.s !== undefined) {
         me.state = m.s;
         broadcast(r, { t: 'state', id: me.id, s: m.s }, me.id);
@@ -166,6 +170,12 @@ export function createRooms(o: {
         if (hostId(r) !== me.id) return;
         r.shared = m.s;
         broadcast(r, { t: 'shared', s: m.s }, me.id);
+      } else if (m.t === 'keep' && m.s !== undefined) {
+        if (hostId(r) !== me.id) return;
+        r.kept = m.s;
+        broadcast(r, { t: 'kept', s: m.s }, me.id);
+        // overflow rooms ("#2") never write, so they cannot overwrite the main world
+        if (world && !key.includes('#')) storeWorld(world.game, world.key, m.s).catch((err) => console.error(err));
       } else if (m.t === 'event' && typeof m.name === 'string' && m.name.length <= 64) {
         const out = { t: 'event', name: m.name, data: m.data, from: me.id };
         if (m.to === undefined || m.to === null) broadcast(r, out, me.id);
@@ -227,11 +237,13 @@ export function createRooms(o: {
     if (count(ip) >= (o.socketsPerIp ?? SOCKETS_PER_IP) || count(inRoom) >= (o.socketsPerIpPerRoom ?? SOCKETS_PER_IP_PER_ROOM)) {
       return reject(socket, '429 Too Many Requests');
     }
+    const keep = v === 'draft' || n === game.live ? `${v === 'draft' ? 'draft' : 'live'}${code ? `:${code}` : ''}` : null;
+    const world = keep ? { game: g, key: keep, kept: await loadWorld(g, keep) } : null;
     // Claimed before the handshake, released when the connection goes, however it goes.
     add(ip, 1);
     add(inRoom, 1);
     socket.once('close', () => { add(ip, -1); add(inRoom, -1); });
-    wss.handleUpgrade(req, socket, head, (ws) => join(key, !code && v !== 'draft', want, ws));
+    wss.handleUpgrade(req, socket, head, (ws) => join(key, !code && v !== 'draft', want, world, ws));
   }
 
   return {

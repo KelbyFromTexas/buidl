@@ -119,3 +119,12 @@ ul { list-style: none; margin: 0; padding: 0; }
 .line textarea:focus-visible { outline: none; }
 .bar button[aria-pressed='true'] { border-color: var(--brass); color: var(--brass); }
 .drawer .history { padding: 0; overflow: visible; }
+
+.profile { max-width: 640px; margin: 0 auto; padding: 24px 16px; width: 100%; box-sizing: border-box; overflow: auto; }
+.profile code { word-break: break-all; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.swatches > span { width: 80px; }
+.swatches button { width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.swatches button.word { width: auto; padding: 0 12px; border-radius: 16px; }
+.swatches button[aria-pressed='true'] { outline: 3px solid #ffd166; outline-offset: 2px; }
+.frame-badge.award { top: 12px; bottom: auto; }

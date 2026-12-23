@@ -22,6 +22,15 @@ export type Wish = {
   grantedVersion?: number;
 };
 
+export type Avatar = { color?: number; skin?: number; hair?: number; pants?: number; hat?: string };
+export type Me = {
+  id: string;
+  name: string;
+  avatar: Avatar;
+  friends: { id: string; name: string; achievements: number }[];
+  achievements: Record<string, Record<string, { title: string; at: number }>>;
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -52,6 +61,12 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  me: () => get<Me>('/api/me'),
+  setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
+  friend: (id: string, remove = false) => post<Me>('/api/me/friends', { id, remove }),
+  save: (id: string) => get<{ data: unknown }>(`${g(id)}/save`),
+  putSave: (id: string, data: unknown) => send(`${g(id)}/save`, { data }, 'PUT'),
+  award: (game: string, id: string, title: string) => post(`${g(game)}/achievements`, { id, title }),
   templates: () => get<Template[]>('/api/templates'),
   games: (mine = false) => get<Game[]>(`/api/games${mine ? '?mine=1' : ''}`),
   game: (id: string) => get<Game>(g(id)),

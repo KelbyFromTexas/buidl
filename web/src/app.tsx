@@ -3,6 +3,7 @@ import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { Home } from './pages/Home.tsx';
 import { Play } from './pages/Play.tsx';
+import { Profile } from './pages/Profile.tsx';
 import { Studio } from './pages/Studio.tsx';
 import { Link, usePath } from './router.tsx';
 import { Lamp, Notice, SignInDialog } from './ui.tsx';
@@ -64,7 +65,7 @@ export function App() {
         <span className="spacer" />
         {user ? (
           <>
-            <span className="who">{user.name}</span>
+            <Link className="who" href="/me">{user.name}</Link>
             <button
               className="quiet"
               onClick={() => confirm('Sign out? A guest cannot get their games back afterwards.') && void signOut()}
@@ -86,6 +87,8 @@ export function App() {
         </main>
       ) : path === '/' ? (
         <Home />
+      ) : path === '/me' ? (
+        <Profile />
       ) : game?.[1] === 'g' ? (
         <Studio key={game[2]} config={config} id={game[2]} />
       ) : game ? (

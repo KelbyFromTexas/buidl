@@ -1403,7 +1403,7 @@ export function createKit(world) {
   function avatar(player = {}) {
     let h = 2166136261;
     for (const c of String(player.id ?? '')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-    return character({ seed: h >>> 0, add: false });
+    return character({ ...player.avatar, seed: h >>> 0, add: false });
   }
 
   function ball(o = {}) {

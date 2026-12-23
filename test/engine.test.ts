@@ -684,3 +684,23 @@ test('the room measures lag, keeps a second of positions, and a watcher stays ou
   assert.equal(w.controller.mode, 'spectator');
   assert.ok(!w.isHost);
 });
+
+test('a game saves, awards once, and the host keeps the world', () => {
+  const saves: unknown[] = [], awards: string[] = [], sent: any[] = [];
+  const w: World = createWorld({
+    THREE, headless: true, player: { id: 'u', name: 'U', save: { coins: 1 } },
+    transport: (m: any) => sent.push(m), onSave: (d: unknown) => saves.push(d), onAward: (id: string) => awards.push(id),
+  });
+  assert.deepEqual(w.save.get(), { coins: 1 });
+  w.save.set({ coins: 2 });
+  assert.deepEqual(saves, [{ coins: 2 }]);
+  assert.throws(() => w.save.set('x'.repeat(20000)), /16 KB/);
+  w.award('a', 'A');
+  w.award('a', 'A');
+  assert.deepEqual(awards, ['a']);
+  w.receive({ t: 'welcome', id: 'me', hostId: 'me', players: [], shared: {}, kept: { n: 1 } });
+  assert.deepEqual(w.kept, { n: 1 });
+  w.keep({ n: 2 });
+  step(w, {}, DT);
+  assert.deepEqual(sent.filter((m) => m.t === 'keep'), [{ t: 'keep', s: { n: 2 } }]);
+});

@@ -49,7 +49,7 @@ export async function boot({ appOrigin, gameUrl }) {
     const m = ev.data;
     if (!m || m.genie !== 1) return;
     if (m.type === 'init' && m.player) {
-      const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24) };
+      const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24), avatar: m.player.avatar, save: m.save };
       if (!player) onInit((player = p));
       else if (started) hello(); // the app reconnected its socket
     } else if (m.type === 'net' && m.msg) {
@@ -64,7 +64,7 @@ export async function boot({ appOrigin, gameUrl }) {
       if (paused) world?.input.releaseAll();
     }
   });
-  const hello = () => post('net', { msg: { t: 'hello', name: player.name } });
+  const hello = () => post('net', { msg: { t: 'hello', name: player.name, avatar: player.avatar } });
 
   if (framed) {
     post('ready');
@@ -93,6 +93,8 @@ export async function boot({ appOrigin, gameUrl }) {
     transport: online ? (msg) => post('net', { msg }) : undefined,
     now: () => performance.now() / 1000,
     onError: report,
+    onSave: (data) => post('save', { data }),
+    onAward: (id, title) => post('award', { id, title }),
     makeLabel: nameTag,
   });
   if (test) status.world = world;

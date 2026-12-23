@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
+import { keeper } from './keeper.ts';
 import { parseFrameMessage } from './protocol.ts';
 
 export type FrameError = { message: string; stack: string };
@@ -36,6 +37,7 @@ export function GameFrame(props: Props) {
   const [online, setOnline] = useState(true);
   const [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [badge, setBadge] = useState('');
   const latest = useRef(props);
   latest.current = props;
   const query = `g=${encodeURIComponent(gameId)}&v=${version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
@@ -60,9 +62,12 @@ export function GameFrame(props: Props) {
     setOnline(true);
     setFull(false);
 
-    const init = () => {
+    const kept = keeper(gameId, latest.current.player.id);
+    let badgeTimer = 0;
+    const init = async () => {
+      const { avatar, save } = await kept.load();
       const { player } = latest.current;
-      post({ type: 'init', player: { id: player.id, name: player.name } });
+      if (!closed) post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save });
     };
 
     const connect = () => {
@@ -71,7 +76,7 @@ export function GameFrame(props: Props) {
       socket.onopen = () => {
         setOnline(true);
         // A repeated init makes a running game greet the room again; stale messages are dropped.
-        if (retries) init();
+        if (retries) void init();
         else for (const wire of queue) socket!.send(wire);
         retries = 0;
         queue = [];
@@ -111,9 +116,17 @@ export function GameFrame(props: Props) {
       if (!message) return;
       if (message.type === 'ready') {
         setPhase('running');
-        init();
+        void init();
         if (latest.current.paused) post({ type: 'pause', paused: true });
         if (latest.current.genie) post({ type: 'genie', ...latest.current.genie });
+      } else if (message.type === 'save') {
+        kept.save(message.data);
+      } else if (message.type === 'award') {
+        if (kept.award(message.id, message.title)) {
+          setBadge(`Achievement: ${message.title}`);
+          clearTimeout(badgeTimer);
+          badgeTimer = window.setTimeout(() => setBadge(''), 4000);
+        }
       } else if (message.type === 'summon') {
         latest.current.onSummon?.();
       } else if (message.type === 'error') {
@@ -132,6 +145,8 @@ export function GameFrame(props: Props) {
     const slow = window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'stuck' : p)), 12000);
     return () => {
       closed = true;
+      kept.flush();
+      clearTimeout(badgeTimer);
       window.removeEventListener('message', onMessage);
       clearTimeout(slow);
       clearTimeout(retry);
@@ -171,6 +186,7 @@ export function GameFrame(props: Props) {
           <button onClick={() => setAttempt((a) => a + 1)}>Try again</button>
         </div>
       )}
+      {badge && <div className="frame-badge award">{badge}</div>}
       {!online && phase === 'running' && <div className="frame-badge">{full ? 'This room is full' : 'Reconnecting…'}</div>}
     </div>
   );

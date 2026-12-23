@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
+import * as players from './players.ts';
 import { HttpError } from './errors.ts';
 import { withLock } from './files.ts';
 import { clientIp, rateLimiter } from './limits.ts';
@@ -129,6 +130,38 @@ export function createApi(o: ApiOptions) {
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
     }
     if (is('GET', 'templates')) return sendJson(res, 200, await store.listTemplates());
+
+    if (head === 'me') {
+      const user = signedIn(req);
+      const mine = async (p: players.Profile) => ({
+        ...p,
+        friends: await Promise.all(p.friends.map(async (id) => {
+          const f = await players.findProfile(id);
+          return { id, name: f?.name ?? 'Gone', achievements: Object.values(f?.achievements ?? {}).reduce((n, g) => n + Object.keys(g).length, 0) };
+        })),
+      });
+      if (is('GET', 'me')) return sendJson(res, 200, await mine(await players.myProfile(user)));
+      if (is('PUT', 'me')) return sendJson(res, 200, await mine(await players.setAvatar(user, (await readBody(req)).avatar)));
+      if (is('POST', 'me/friends')) {
+        const body = await readBody(req);
+        return sendJson(res, 200, await mine(await players.setFriend(user, String(body.id ?? '').trim(), body.remove !== true)));
+      }
+    }
+    if (head === 'games' && (sub === 'save' || sub === 'achievements')) {
+      const user = signedIn(req);
+      const gid = arg ?? '';
+      await visible(gid, user);
+      if (is('GET', 'games/:/save')) return sendJson(res, 200, { data: await players.getSave(gid, user.id) });
+      if (is('PUT', 'games/:/save')) {
+        await players.setSave(gid, user.id, (await readBody(req)).data);
+        return sendJson(res, 200, {});
+      }
+      if (is('POST', 'games/:/achievements')) {
+        const body = await readBody(req);
+        await players.award(user, gid, String(body.id ?? ''), store.cleanText(body.title, 60));
+        return sendJson(res, 200, {});
+      }
+    }
 
     if (head === 'games') {
       if (is('GET', 'games')) {
