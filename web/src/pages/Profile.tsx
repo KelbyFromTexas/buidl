@@ -3,7 +3,7 @@ import { api, type Avatar, type Me } from '../api.ts';
 import { auth, requireUser } from '../auth.ts';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
-import { Wallets } from '../Wallets.tsx';
+import { Email, Wallets } from '../Wallets.tsx';
 
 const CHOICES: { key: 'color' | 'skin' | 'hair' | 'pants'; label: string; colors: number[] }[] = [
   { key: 'color', label: 'Shirt', colors: [0xff5a6e, 0xffb23e, 0x3ecf8e, 0x4aa8ff, 0xa97bff, 0xff7ac8] },
@@ -75,6 +75,7 @@ export function Profile() {
 
       <p><Link href="/tools">Outside tools: let Claude or another program work on your games</Link></p>
 
+      <Email />
       <Wallets />
 
       <h2>Friends</h2>

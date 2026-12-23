@@ -17,7 +17,7 @@ function Bridge() {
     if (!ready) return;
     if (authenticated && id) {
       asked.current = privyLogin;
-      privyConnected(id, {
+      void privyConnected({
         getToken: () => latest.current.getAccessToken(),
         logout: () => latest.current.logout(),
       });

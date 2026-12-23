@@ -45,6 +45,8 @@ const first = load();
 // known before the first request, as the site's answer to that one depends on who asks
 let guestToken: string | null = first?.mode === 'guest' ? first.token : null;
 let privyHandle: { getToken: () => Promise<string | null>; logout: () => Promise<void> } | null = null;
+let linking = false; // the open Privy window is to add an email to this account, not to sign in
+let connecting = 0; // only the newest answer from Privy counts
 let waiters: { resolve: (u: User) => void; reject: (e: Error) => void }[] = [];
 let settleRestore: () => void = () => {};
 let restored: Promise<void> = Promise.resolve();
@@ -68,6 +70,12 @@ export function initAuth(config: Config) {
   } else if (saved?.mode === 'privy' && config.privyAppId) {
     restored = new Promise((r) => (settleRestore = r));
     auth.set({ restoring: true, privyWanted: true });
+    // every request waits for this, so a Privy that never answers must not hold the page. If it answers later, that still signs in.
+    setTimeout(() => {
+      if (!auth.get().restoring) return;
+      auth.set({ restoring: false, privyError: 'Email sign-in is not answering. Try again, or reload the page.' });
+      settleRestore();
+    }, 12_000);
   }
 }
 
@@ -129,21 +137,47 @@ export function adoptSession(token: string, user: User) {
   signedIn(user, 'guest');
 }
 
+/** Opens the email window: to sign in, or when somebody is signed in already, to add an email to their account. */
 export function startPrivyLogin() {
+  linking = !!auth.get().user;
   auth.set({ privyWanted: true, privyError: null, privyLogin: auth.get().privyLogin + 1 });
 }
 
-export function privyConnected(id: string, handle: NonNullable<typeof privyHandle>) {
+/** Privy has somebody signed in. Our server says which account that is. */
+export async function privyConnected(handle: NonNullable<typeof privyHandle>) {
   privyHandle = handle;
-  if (auth.get().mode === 'guest') return; // A guest who then dismissed the wallet prompt stays a guest.
-  save({ mode: 'privy' });
-  guestToken = null;
-  signedIn({ id, name: `player-${id.slice(-4)}` }, 'privy');
-  settleRestore();
+  const { mode, session } = auth.get();
+  if (mode === 'privy' || (mode === 'guest' && !linking)) return; // Somebody who chose to play as a guest meanwhile stays a guest.
+  const turn = ++connecting;
+  const current = () => turn === connecting && auth.get().session === session && auth.get().mode === mode;
+  let refused = false;
+  try {
+    const token = await handle.getToken();
+    if (!token) throw new Error('Email sign-in did not finish. Try again.');
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (mode === 'guest') headers.authorization = `Bearer ${guestToken}`;
+    const res = await fetch('/api/email', { method: 'POST', headers, body: JSON.stringify({ token }) });
+    const body = await res.json().catch(() => null);
+    refused = res.status === 401 || res.status === 409;
+    if (!res.ok || !body?.user?.id) throw new Error(body?.error || 'Could not sign in');
+    if (!current()) return;
+    linking = false;
+    save({ mode: 'privy' });
+    guestToken = null;
+    signedIn(body.user, 'privy');
+  } catch (err) {
+    if (!current()) return;
+    linking = false;
+    auth.set({ restoring: false, privyError: err instanceof Error ? err.message : String(err) });
+    if (refused) await handle.logout().catch(() => {}); // so that the next try can use another email
+  } finally {
+    settleRestore();
+  }
 }
 
 export function privySignedOut() {
   privyHandle = null;
+  connecting++;
   if (auth.get().mode === 'privy') {
     save(null);
     auth.set({ user: null, mode: null, session: auth.get().session + 1 });
@@ -158,11 +192,11 @@ export function privyFailed(message: string) {
 }
 
 export async function signOut() {
-  const { mode } = auth.get();
   save(null);
   guestToken = null;
+  linking = false;
   auth.set({ user: null, mode: null, session: auth.get().session + 1 });
-  if (mode === 'privy') await privyHandle?.logout().catch(() => {});
+  await privyHandle?.logout().catch(() => {}); // also when it was left open behind a guest
 }
 
 export function randomName(): string {

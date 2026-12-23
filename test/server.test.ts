@@ -115,6 +115,12 @@ function raw(port: number, p: string): Promise<number> {
   });
 }
 
+function privyToken(claims: object, key = privyKeys.privateKey): string {
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const data = `${part({ alg: 'ES256', typ: 'JWT' })}.${part({ iss: 'privy.io', aud: APP_ID, sub: 'did:privy:abc', exp: Date.now() / 1000 + 60, ...claims })}`;
+  return `${data}.${sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+}
+
 describe('auth', () => {
   test('config and guest tokens', async () => {
     const config = (await api('/api/config')).json;
@@ -138,11 +144,7 @@ describe('auth', () => {
   });
 
   test('Privy access tokens', async () => {
-    const make = (claims: object, key = privyKeys.privateKey) => {
-      const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-      const data = `${part({ alg: 'ES256', typ: 'JWT' })}.${part({ iss: 'privy.io', aud: APP_ID, sub: 'did:privy:abc', exp: Date.now() / 1000 + 60, ...claims })}`;
-      return `${data}.${sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
-    };
+    const make = privyToken;
     const ok = await api('/api/games', { token: make({}), body: { title: 'p', template: 'blank' } });
     assert.equal(ok.status, 201);
     assert.equal(ok.json.ownerId, 'did:privy:abc');
@@ -150,6 +152,30 @@ describe('auth', () => {
     const wrongKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
     const bad = [make({ exp: 1 }), make({ aud: 'other' }), make({ iss: 'evil' }), make({}, wrongKey), make({ sub: 'g_aaaaaaaaaa' })];
     for (const token of bad) assert.equal((await api('/api/games?mine=1', { token })).status, 401);
+
+    // a guest adds an email and keeps the account, with everything on it
+    const g = await guest('Ann');
+    const mine = (await api('/api/games', { token: g.token, body: { title: 'kept', template: 'blank' } })).json;
+    const ann = make({ sub: 'did:privy:ann' });
+    assert.deepEqual((await api('/api/email', { token: g.token })).json, { linked: false });
+    for (const token of [...bad, 'junk', 7, undefined]) assert.equal((await api('/api/email', { token: g.token, body: { token } })).status, 401);
+    assert.deepEqual((await api('/api/email', { token: g.token, body: { token: ann } })).json.user, g.user);
+    assert.deepEqual((await api('/api/email', { token: g.token })).json, { linked: true });
+    assert.equal((await api(`/api/games/${mine.id}`, { token: ann })).status, 200, 'an unpublished game only its owner sees');
+    assert.deepEqual((await api('/api/email', { body: { token: ann } })).json.user, g.user, 'and signs in to it');
+    // nobody else can take that email, and an account has one
+    const h = await guest('Bob');
+    assert.equal((await api('/api/email', { token: h.token, body: { token: ann } })).status, 409);
+    assert.equal((await api('/api/email', { token: g.token, body: { token: make({ sub: 'did:privy:two' }) } })).status, 409);
+    // an email used on its own has an account of its own, which a guest cannot swallow
+    const own = make({ sub: 'did:privy:own' });
+    assert.equal((await api('/api/email', { body: { token: own } })).json.user.id, 'did:privy:own');
+    assert.equal((await api('/api/email', { token: h.token, body: { token: own } })).status, 409);
+    // it is still there after a restart
+    const again = await startServers(await options());
+    try {
+      assert.deepEqual((await api('/api/email', { base: `http://127.0.0.1:${again.port}`, body: { token: ann } })).json.user, g.user);
+    } finally { await again.close(); }
   });
 });
 
@@ -723,6 +749,9 @@ describe('abuse limits', () => {
       const { token } = await guest('g');
       const { id } = await newGame(token);
       assert.equal((await api(`/api/games/${id}/wish`, { base: on(srv), token, body: { text: 'w' } })).status, 403);
+      // the same guest with an email is let through
+      assert.equal((await api('/api/email', { base: on(srv), token, body: { token: privyToken({ sub: 'did:privy:wisher' }) } })).status, 200);
+      assert.equal((await api(`/api/games/${id}/wish`, { base: on(srv), token, body: { text: 'w' } })).status, 200);
     } finally {
       await srv.close();
     }

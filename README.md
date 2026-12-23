@@ -97,7 +97,7 @@ With `TUNNEL_ID` it uses one permanent tunnel that only that program can reach, 
 
 ## Never tried
 
-A real Privy login, the `api` Genie provider against the real API, a physical phone, iOS Safari,
+A real Privy login (the window opens; no code from an inbox was ever typed in, so no real embedded wallet has signed), the `api` Genie provider against the real API, a physical phone, iOS Safari,
 pointer-lock mouse look, and sound output.
 
 ## How a wish is routed
