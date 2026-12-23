@@ -107,6 +107,19 @@ const mulberry = (a) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+const LIMITS = { x: [-2000, 2000], z: [-2000, 2000], h: [-500, 500], r: [-7, 7], s: [.1, 20], radius: [.5, 60], color: [0, 0xffffff] };
+function checkEditPatch(key, old, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length) throw new Error('Object edit needs fields');
+  const fields = key === 'spawn' ? ['x','z','r'] : key.startsWith('z:') ? ['x','z','radius','name','does','text'] : ['x','z','h','r','s', ...(old.what === 'block' || old.what === 'ramp' ? ['color'] : []), ...(old.what === 'sign' ? ['text'] : [])];
+  for (const [field, value] of Object.entries(patch)) {
+    if (!fields.includes(field)) throw new Error('Unsupported property: ' + field);
+    if (LIMITS[field]) {
+      const [lo, hi] = LIMITS[field];
+      if (!Number.isFinite(value) || value < lo || value > hi || field === 'color' && !Number.isInteger(value)) throw new Error('Value out of bounds: ' + field);
+    } else if (field === 'does' ? !DOES.includes(value) : typeof value !== 'string' || value.length > (field === 'name' ? 24 : key.startsWith('z:') ? 100 : 48)) throw new Error('Invalid property: ' + field);
+  }
+}
+
 /** Create it right after setup, before anything has moved. */
 export function createStage(world) {
   const { THREE } = world;
@@ -116,13 +129,28 @@ export function createStage(world) {
   const originals = world.scene.children.filter((o) => !skip(o)).map((object, i) => {
     const thing = things.get(object);
     const geometry = object.geometry?.type?.replace(/(Buffer)?Geometry$/, '').toLowerCase();
-    const k = (thing ? `thing:${thing.id}` : object.userData.kit?.kind || object.name || geometry || 'group').slice(0, 60);
+    const editorId = typeof object.userData.editorId === 'string' && object.userData.editorId.length >= 1 && object.userData.editorId.length <= 48 && !/[^a-zA-Z0-9_-]/.test(object.userData.editorId) ? object.userData.editorId : null;
+    const k = (thing ? `thing:${thing.id}` : editorId ? `editor:${editorId}` : object.userData.kit?.kind || object.name || geometry || 'group').slice(0, 60);
     const { x, y, z } = object.position;
     const h = y - ground(x, z);
     return {
-      key: `o${i}`, k, f: thing ? [0, 0, 0] : [round(x), round(h), round(z)], object, thing, h,
+      key: `o${i}`, k, f: thing || editorId ? [0, 0, 0] : [round(x), round(h), round(z)], object, thing, h,
+      label: object.name || (thing?.id ?? editorId ?? k), kind: thing ? 'Thing' : object.userData.kit?.kind || geometry || object.type,
       home: object.position.clone(), turn: object.rotation.y, size: object.scale.clone(), state: thing && { ...thing.state },
     };
+  });
+  // Keys are independent of scene insertion order. If two roots are
+  // indistinguishable (or their hashes collide), present them but refuse edits.
+  const byKey = new Map();
+  for (const item of originals) {
+    const fingerprint = JSON.stringify([item.k, item.f]);
+    const key = `o:${hash(fingerprint).toString(36)}:${hash('editor:' + fingerprint).toString(36)}`;
+    const siblings = byKey.get(key) ?? [];
+    siblings.push(item); byKey.set(key, siblings);
+  }
+  for (const [key, items] of byKey) items.forEach((item, i) => {
+    item.ambiguous = items.length !== 1;
+    item.key = item.ambiguous ? `${key}:amb:${i}` : key;
   });
   const land = world.kit?.saveLand?.();
   let layout = {};
@@ -242,7 +270,8 @@ export function createStage(world) {
       }
       for (const e of layout.moved ?? []) {
         const near = (a, b) => Math.abs(a - b) < 0.03;
-        const item = originals.find((o) => o.k === e.k && !claimed.has(o.key) && o.f.every((v, i) => near(v, e.f[i])));
+        const matches = originals.filter((o) => o.k === e.k && o.f.every((v, i) => near(v, e.f[i])));
+        const item = matches.length === 1 && !matches[0].ambiguous && !claimed.has(matches[0].key) ? matches[0] : null;
         if (!item) { lost++; continue; }
         claimed.set(item.key, e);
         if (e.gone) {
@@ -267,8 +296,8 @@ export function createStage(world) {
     },
     items() {
       return [
-        ...originals.filter((i) => !claimed.get(i.key)?.gone).map((i) => ({ key: i.key, label: i.k.replace('thing:', ''), group: 'From the code', object: i.object })),
-        ...extras.map((e) => ({ key: e.key, label: (e.entry.what.startsWith('asset:') && e.entry.text) || e.entry.what.replace(/^(prefab|asset):/, ''), group: 'Added', object: e.object })),
+        ...originals.filter((i) => !claimed.get(i.key)?.gone).map((i) => ({ key: i.key, label: i.label, kind: i.kind, group: 'From the code', object: i.object, ambiguous: i.ambiguous, changed: claimed.has(i.key) })),
+        ...extras.map((e) => ({ key: e.key, label: (e.entry.what.startsWith('asset:') && e.entry.text) || e.entry.what.replace(/^(prefab|asset):/, ''), group: 'Added', kind: e.entry.what.startsWith('asset:') ? 'Asset' : e.entry.what.startsWith('prefab:') ? 'Prefab' : e.entry.what, object: e.object })),
       ];
     },
     object: (key) => (key.startsWith('a:') ? extras.find((e) => e.key === key)?.object : originals.find((i) => i.key === key)?.object),
@@ -278,7 +307,7 @@ export function createStage(world) {
       if (key.startsWith('z:')) return layout.zones?.find((z) => `z:${z.id}` === key) ?? null;
       if (key.startsWith('a:')) {
         const e = extras.find((x) => x.key === key);
-        return e ? { ...e.entry, h: e.h } : null;
+        return e ? { ...e.entry, h: e.h, ...(e.entry.what === 'block' || e.entry.what === 'ramp' ? {color:e.entry.color ?? (e.entry.what==='ramp'?0xffb703:0x5fa8ff)} : {}) } : null;
       }
       const item = originals.find((i) => i.key === key);
       if (!item) return null;
@@ -287,7 +316,27 @@ export function createStage(world) {
     },
     /** A new layout with one thing changed; `null` removes it. Nothing happens to the world until load(). */
     changed(key, patch) {
+      return stage.changedMany([{ key, patch }]);
+    },
+    /** One all-or-nothing layout transaction. Preview transforms never change
+     * this document. Missing/ambiguous roots and invalid fields reject the batch. */
+    changedMany(edits) {
+      if (!Array.isArray(edits) || edits.length < 1 || edits.length > 300) throw new Error('Select 1–300 editable objects');
       const next = structuredClone(layout);
+      const seen = new Set();
+      for (const { key, patch, reset } of edits) {
+        if (typeof key !== 'string' || seen.has(key)) throw new Error('Invalid or repeated object selection');
+        seen.add(key);
+        const item = originals.find(o => o.key === key);
+        const read = stage.read(key);
+        if (!read || item?.ambiguous || item && claimed.get(key)?.gone) throw new Error('Object is no longer uniquely editable');
+        if (reset) {
+          if (!item) throw new Error('Only authored object overrides can be reset');
+          next.moved = (next.moved ?? []).filter(e => e !== claimed.get(key) && !(e.k === item.k && e.f.every((v, i) => Math.abs(v - item.f[i]) < .03)));
+          continue;
+        }
+        if (patch !== null) checkEditPatch(key, read, patch);
+
       if (key === 'spawn') {
         if (patch) next.spawn = { x: 0, z: 0, r: 0, ...next.spawn, ...patch };
         else delete next.spawn;
@@ -295,16 +344,17 @@ export function createStage(world) {
         const field = key[0] === 'z' ? 'zones' : 'added';
         next[field] = (next[field] ?? []).flatMap((e) => (e.id !== key.slice(2) ? [e] : patch ? [{ ...e, ...patch }] : []));
       } else {
-        const item = originals.find((i) => i.key === key);
-        if (!item) return next;
         const old = claimed.get(key);
-        const at = (layout.moved ?? []).indexOf(old);
+        const at = (next.moved ?? []).findIndex(e => old && e.k === old.k && e.f.every((v, i) => v === old.f[i]));
         const entry = patch ? { k: item.k, f: item.f, ...stage.read(key), ...patch } : { k: item.k, f: item.f, gone: 1 };
         next.moved ??= [];
         if (at >= 0) next.moved[at] = entry;
         else next.moved.push(entry);
       }
-      return cleanLayout(next);
+      }
+      const clean = cleanLayout(next);
+      for (const name of ['moved', 'added', 'zones', 'land']) if ((clean[name]?.length ?? 0) !== (next[name]?.length ?? 0)) throw new Error('Scene edit exceeds layout capacity or contains an invalid object');
+      return clean;
     },
     step() {
       const { pos, vel } = world.me;
