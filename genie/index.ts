@@ -9,6 +9,7 @@ import { planSteps } from './plan.ts';
 import { planWish } from './route.ts';
 import type { Classify } from './route.ts';
 import { readTweaks, writeTweaks } from '../engine/tweaks.js';
+import { testDuo } from './duo.ts';
 import { testGame, warmBrowser } from './test-game.ts';
 import { GenieError } from './types.ts';
 import type { WishInput, WishResult } from './types.ts';
@@ -150,7 +151,13 @@ export async function plan(goal: string, signal?: AbortSignal): Promise<string[]
 }
 
 /** A bot plays the game for a while. No model is used. */
-export const playtest = (code: string, signal?: AbortSignal) => testGame(code, { bot: 20, seed: Date.now() % 100000 + 1, signal });
+export async function playtest(code: string, signal?: AbortSignal) {
+  const solo = await testGame(code, { bot: 20, seed: Date.now() % 100000 + 1, signal });
+  if (!solo.ok) return solo;
+  // only a game that works alone is worth trying with company
+  const duo = await testDuo(code, 8, signal);
+  return { ...solo, ok: duo.ok, errors: duo.errors.map((e) => `With two players: ${e}`) };
+}
 
 /** Keeps internal details (paths, request ids, account messages) out of what players see. */
 function friendly(err: unknown): Error {

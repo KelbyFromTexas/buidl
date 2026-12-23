@@ -1,0 +1,86 @@
+// Two copies of a game in one page, with a few lines standing in for the room server, so the parts that
+// only run with company get run: joining, shared state, events, and the player who is not the host.
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { APP, GAME, launch, serve } from './test-game.ts';
+
+export type DuoResult = { ok: boolean; errors: string[]; players: number; messages: Record<string, number> };
+
+const PARENT = `<!doctype html><meta charset="utf-8"><body style="margin:0;display:flex">
+<script>
+const frames = [], room = { shared: {}, players: new Map() }, seen = { errors: [], messages: {} };
+window.__duo = () => JSON.stringify({ players: room.players.size, errors: seen.errors, messages: seen.messages });
+const post = (i, m) => frames[i].contentWindow.postMessage({ genie: 1, ...m }, '*');
+const net = (i, msg) => post(i, { type: 'net', msg });
+const others = (i, msg) => room.players.forEach((_, j) => j !== i && net(j, msg));
+addEventListener('message', (ev) => {
+  const i = frames.findIndex((f) => f.contentWindow === ev.source);
+  const m = ev.data;
+  if (i < 0 || !m || m.genie !== 1) return;
+  if (m.type === 'ready') return post(i, { type: 'init', player: { id: 'bot' + i, name: 'Bot ' + (i + 1) } });
+  if (m.type === 'error') return void (seen.errors.length < 10 && seen.errors.push('Player ' + (i + 1) + ': ' + String(m.message).slice(0, 500)));
+  if (m.type !== 'net' || !m.msg) return;
+  const t = String(m.msg.t), me = room.players.get(i), host = () => 'p' + Math.min(...room.players.keys());
+  seen.messages[t] = (seen.messages[t] || 0) + 1;
+  if (t === 'hello' && !me) {
+    const list = [...room.players.values()];
+    room.players.set(i, { id: 'p' + i, name: 'Bot ' + (i + 1), state: null });
+    net(i, { t: 'welcome', id: 'p' + i, hostId: host(), players: list, shared: room.shared });
+    others(i, { t: 'join', player: room.players.get(i) });
+  } else if (!me) return;
+  else if (t === 'state') { me.state = m.msg.s; others(i, { t: 'state', id: me.id, s: m.msg.s }); }
+  else if (t === 'shared' && me.id === host()) { room.shared = m.msg.s; others(i, { t: 'shared', s: m.msg.s }); }
+  else if (t === 'event') {
+    const out = { t: 'event', name: m.msg.name, data: m.msg.data, from: me.id };
+    if (m.msg.to == null) others(i, out);
+    else room.players.forEach((p, j) => p.id === m.msg.to && j !== i && net(j, out));
+  }
+});
+for (let i = 0; i < 2; i++) {
+  const f = document.createElement('iframe');
+  f.sandbox = 'allow-scripts allow-pointer-lock';
+  f.style.cssText = 'width:400px;height:300px;border:0';
+  frames.push(f);
+  document.body.append(f);
+  f.src = '${GAME}/frame?g=testgame00&v=draft';
+}
+</script>`;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): Promise<DuoResult> {
+  const frameHtml = await readFile(path.join(import.meta.dirname, '..', 'engine', 'frame.html'), 'utf8');
+  const browser = await launch();
+  const stop = () => void browser.close().catch(() => {});
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const context = await browser.newContext({ viewport: { width: 800, height: 300 }, serviceWorkers: 'block', acceptDownloads: false });
+    const errors: string[] = [];
+    await context.route('**/*', (route) => {
+      if (route.request().url() === `${APP}/duo`) return route.fulfill({ body: PARENT, contentType: 'text/html' });
+      return serve(route, code, frameHtml, (url) => errors.push(`Blocked request: ${url}`)).catch(() => {});
+    });
+    await context.routeWebSocket(/.*/, (ws) => void ws.close());
+    const page = await context.newPage();
+    await page.goto(`${APP}/duo`, { waitUntil: 'commit' });
+    const read = async () => JSON.parse(String(await page.evaluate('window.__duo ? window.__duo() : "{}"'))) as Partial<DuoResult>;
+    for (let i = 0; i < 100 && ((await read()).players ?? 0) < 2; i++) await sleep(150);
+    const until = Date.now() + seconds * 1000;
+    for (let turn = 0; Date.now() < until; turn++) {
+      await page.mouse.click(200 + (turn % 2) * 400, 150);
+      const key = ['KeyW', 'KeyD', 'KeyA', 'KeyS'][turn % 4]!;
+      await page.keyboard.down(key);
+      for (const press of ['Space', 'KeyE', 'KeyF']) await page.keyboard.press(press, { delay: 50 });
+      await sleep(300);
+      await page.keyboard.up(key);
+    }
+    const end = await read();
+    errors.push(...(end.errors ?? []));
+    if ((end.players ?? 0) < 2) errors.push('A second player could not join the game.');
+    return { ok: !errors.length, errors: [...new Set(errors)].slice(0, 10), players: end.players ?? 0, messages: end.messages ?? {} };
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    await browser.close().catch(() => {});
+  }
+}

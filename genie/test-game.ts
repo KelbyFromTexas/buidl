@@ -17,8 +17,8 @@ const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
 const THREE_DIR = path.join(ROOT, 'node_modules', 'three');
 // *.localhost is a secure context like the real 127.0.0.1 origins; nothing is ever actually connected to.
-const APP = 'http://app.localhost';
-const GAME = 'http://game.localhost';
+export const APP = 'http://app.localhost';
+export const GAME = 'http://game.localhost';
 const GAME_PATH = '/game/testgame00/draft/game.js';
 
 const TIMEOUT_MS = 30_000; // from browser ready to verdict
@@ -61,7 +61,7 @@ const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
 };
 
-async function serve(route: Route, code: string, frameHtml: string, blocked: (url: string) => void): Promise<void> {
+export async function serve(route: Route, code: string, frameHtml: string, blocked: (url: string) => void): Promise<void> {
   const url = new URL(route.request().url());
   if (url.origin === GAME) {
     const cors = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
@@ -173,7 +173,7 @@ export async function testGame(code: string, opts: Options = {}): Promise<TestRe
   }
 }
 
-const launch = () => chromium.launch({
+export const launch = () => chromium.launch({
       channel: 'chrome',
       headless: true,
       chromiumSandbox: true,
