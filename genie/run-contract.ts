@@ -5,7 +5,7 @@ export type WishContext =
   | { kind: 'asset'; id: string }
   | { kind: 'error'; text: string }
   | { kind: 'wish'; id: string };
-export type WishRequest = { runId: string; base: number; review: boolean; context: WishContext[]; constraints: string };
+export type WishRequest = { runId: string; base: number; review: boolean; context: WishContext[]; constraints: string; intent?: 'new-game' };
 export type RunEvent =
   | { type: 'status' | 'say'; text: string }
   | { type: 'route'; route: string; model?: string }

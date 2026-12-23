@@ -12,7 +12,7 @@ import { meter } from './metrics.ts';
 import { planSteps } from './plan.ts';
 import { professionalContext } from './professional-skills.ts';
 import { planWish } from './route.ts';
-import type { Classify } from './route.ts';
+import type { Classify, Plan } from './route.ts';
 import { writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
 import { testGame, warmBrowser } from './test-game.ts';
@@ -70,7 +70,8 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
-    const requiredGameplay = o.requiredGameplay ?? requiresGameplayContract(o.wish);
+    const requiredGameplay = o.requiredGameplay === true || requiresGameplayContract(o.wish);
+    if (requiredGameplay) quality.requireContract();
     // Cached and reusable code still has to work with the current runtime and assets.
     // Run the same local gameplay gate; it never calls or charges a model.
     async function verifyReuse(candidate: string) {
@@ -87,7 +88,6 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return checked.ok;
     }
     signal.throwIfAborted();
-    if (known && requiredGameplay) quality.requireContract();
     if (known && await verifyReuse(known.code)) {
       run.m.route = 'cached';
       o.onEvent({ type: 'route', route: 'cached' });
@@ -106,7 +106,9 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
     }, estimate(router, Buffer.byteLength(system) + Buffer.byteLength(text), 300));
-    let plan = await planWish(o.wish, code, classify, signal, addons);
+    // An explicit game build may not be reduced to a cosmetic hot tweak or a saved add-on
+    // by the cheap classifier. Go directly to the bounded builder in this case.
+    let plan: Plan = requiredGameplay ? { route: 'deep' } : await planWish(o.wish, code, classify, signal, addons);
     signal.throwIfAborted();
     run.m.route = plan.route;
     o.onEvent({ type: 'route', route: plan.route });
@@ -126,7 +128,6 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       input.candidateDiagnostics = candidateDiagnostics;
       o.onEvent({ type: 'route', route: run.m.route });
     }
-    if (requiredGameplay) quality.requireContract();
     input.requiredGameplay = requiredGameplay;
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const craft = await professionalContext(o.wish);
