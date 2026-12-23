@@ -1,7 +1,9 @@
 # Observable gameplay checks
 Genie runs generated code in the existing isolated Chromium game frame before returning it. The solo playtest sends actual keyboard and mouse input through the game frame; it does not invoke game callbacks from Node, set points, teleport the avatar, call network endpoints, or execute game-authored test expressions. The existing runtime, rendering, blocked-request, and timeout checks remain in force. Changed or generated code can be given an executable acceptance sequence without changing live game behavior.
 
-## Optional declarative acceptance sequence
+## Declarative acceptance sequence
+
+New games requested through the Create launchpad, plus explicit game/objective-building wishes, require at least one input-driven assertion. Existing games without contracts can still receive generic observations for ordinary edits.
 Author literal, plain-data metadata alongside the default export. Use an existing gameplay action and an actual outcome visible in the normal HUD or shared game state. A static screenshot, a model's description, and a frame rendering without errors are insufficient to prove an objective works.
 
 ```js
