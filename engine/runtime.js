@@ -1242,6 +1242,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try {
       stepCore(dt);
       game.update?.(world, dt);
+      world.physics?.step(dt);
       updateThings(dt);
       prompts();
     } finally {

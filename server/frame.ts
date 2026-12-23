@@ -9,7 +9,7 @@ import { safeJoin, sendFile } from './static.ts';
 import { getGame, readCode, resolveVersion } from './store.ts';
 
 export type FrameOptions = {
-  appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string;
+  appOrigin: string; gameOrigin: string; engineDir: string; threeDir: string; rapierDir: string;
   checkDraftKey(gameId: string, key: string | null): boolean;
 };
 
@@ -93,6 +93,8 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
   } else {
     const three = /^\/vendor\/three\/((?:build|examples\/jsm)\/.+)$/.exec(p);
     if (three) file = safeJoin(o.threeDir, three[1]!);
+    // one fixed file: the physics engine
+    if (p === '/vendor/rapier/rapier.mjs') file = path.join(o.rapierDir, 'rapier.mjs');
   }
   if (file && (await sendFile(res, file, { ...CORS, 'Cache-Control': 'no-cache' }))) return;
   notFound(res);

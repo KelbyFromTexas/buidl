@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "@privy-io/react-auth": "^3.54.0",
     "@solana/kit": "^8.7.0",
     "playwright-core": "^1.66.1",

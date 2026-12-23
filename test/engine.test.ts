@@ -632,3 +632,37 @@ test('far friends and balls out of view get a marker at the screen edge', () => 
   near(a.world.markers[0].x, -1);
   assert.equal(a.world.markers[0].kind, 'thing');
 });
+
+test('physics bodies move on the host, show the same for a guest, and survive the host leaving', async () => {
+  const { default: RAPIER } = await import('@dimforge/rapier3d-compat');
+  // @ts-ignore plain JavaScript
+  const { createPhysics } = await import('../engine/physics.js');
+  await RAPIER.init();
+  const made = new Map<World, any>();
+  const game = {
+    setup(w: World) {
+      w.physics = createPhysics(w, RAPIER);
+      made.set(w, w.physics.body({ id: 'crate', at: [6, 5, 0] }));
+    },
+  };
+  const r = room();
+  const host = r.join(game);
+  const guest = r.join(game);
+  r.run(2);
+  const a = made.get(host.world), b = made.get(guest.world);
+  near(b.position.y, a.position.y, 0.1);
+  near(b.position.y, 0.5, 0.15);
+  a.push([0, 0, -8]);
+  r.run(2);
+  assert.ok(a.position.z < -0.5, `host crate at z ${a.position.z}`);
+  near(b.position.z, a.position.z, 0.2);
+  const before = b.position.z;
+  r.leave(host);
+  r.run(2);
+  near(b.position.z, before, 0.5);
+  b.push([0, 25, 0]);
+  r.run(0.3);
+  assert.ok(b.position.y > 1.5, `new host moves it: ${b.position.y}`);
+  assert.deepEqual([...host.errors, ...guest.errors], []);
+  withinLimits(r.log);
+});

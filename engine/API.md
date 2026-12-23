@@ -209,6 +209,19 @@ These run on each player's own machine. Anything others must see goes in `world.
 - `world.asset(key, () => geometryOrMaterial)`: make once, reuse. `world.use(plugin)`, `world.version`.
 - A timer, machine or system that throws three times is switched off; the rest of the game keeps running.
 
+## `world.physics`: rigid bodies
+Add `physics: true` to the exported game object; without it `world.physics` does not exist. Use it in
+`setup` and `update`. The host simulates. Give a body an `id` when everyone must see the same one.
+- `const ph = world.physics;` `ph.body({ shape: 'box'|'ball'|'capsule', size, radius, at, type: 'dynamic'|'fixed'|'kinematic', id, color, mass, bounce, friction, layer, collides })`
+  returns `{ object, position, velocity, push(v), setVelocity(v), moveTo(v), remove() }`. Players push bodies.
+- `ph.joint(a, b, { type: 'ball'|'hinge'|'fixed'|'rope', anchorA, anchorB, axis, length })`, `ph.ragdoll({ at, id })`.
+- `ph.vehicle({ at, id })` then `car.drive({ throttle, steer, brake })` in update; `car.chassis.position`, `car.speed`.
+- `ph.shoot({ from, dir, speed, onHit({ body, player, point }) })`: projectiles.
+- `ph.trigger({ at, size or radius, onEnter({ body, player }), onExit })`, `ph.raycast(from, dir, max)`, `ph.water({ at, size, level })`.
+- Vectors are arrays or THREE.Vector3. `world.addSolid` meshes and the ground collide already; call
+  `ph.refreshGround()` if you change the ground after the first frame. Bodies are local unless given an id:
+  create shared ones in `setup` so every player makes the same ids.
+
 ## `world.fx`: rendering extras
 - `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle', { at, rate, color, size })` returns `{ at, stop() }`.

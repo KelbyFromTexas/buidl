@@ -125,6 +125,11 @@ export async function boot({ appOrigin, gameUrl }) {
   try {
     game = (await import(gameUrl)).default;
     if (!game || typeof game !== 'object') throw new Error('game.js must `export default { title, setup(world), update(world, dt) }`');
+    if (game.physics) {
+      const [{ default: RAPIER }, { createPhysics }] = await Promise.all([import('/vendor/rapier/rapier.mjs'), import('./physics.js')]);
+      await RAPIER.init();
+      world.physics = createPhysics(world, RAPIER, report);
+    }
     await game.setup?.(world);
   } catch (e) {
     report(e);

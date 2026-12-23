@@ -94,6 +94,7 @@ export async function startServers(o: ServerOptions = {}) {
     appOrigin, gameOrigin,
     engineDir: o.engineDir ?? path.join(ROOT, 'engine'),
     threeDir: o.threeDir ?? path.join(ROOT, 'node_modules', 'three'),
+    rapierDir: path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist'),
     checkDraftKey: auth.checkDraftKey,
   };
   const rooms = createRooms({

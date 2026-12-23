@@ -22,7 +22,7 @@ dependencies (everything needed is installed). Windows machine; use `node:path`.
   page, engine files and game code. A different origin on purpose.
 - The app embeds `<iframe sandbox="allow-scripts allow-pointer-lock" src="{GAME_ORIGIN}/frame?g={gameId}&v={draft|live|<n>}">`
   (no allow-same-origin). Game code is untrusted.
-- Game origin sends CSP (`server/csp.ts`, also used by the genie's tester): `default-src 'none'; script-src {GAME_ORIGIN}
+- Game origin sends CSP (`server/csp.ts`, also used by the genie's tester): `default-src 'none'; script-src {GAME_ORIGIN} 'wasm-unsafe-eval'
   'sha256-<import map>'; style-src 'unsafe-inline'; img-src {GAME_ORIGIN} data: blob:; connect-src 'none'; base-uri 'none';
   form-action 'none'; frame-src 'none';
   frame-ancestors {APP_ORIGIN}; require-trusted-types-for 'script'; trusted-types 'none'; sandbox allow-scripts allow-pointer-lock` plus `Access-Control-Allow-Origin: *` on scripts (opaque origin needs CORS

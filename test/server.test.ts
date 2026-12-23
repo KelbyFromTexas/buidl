@@ -283,8 +283,8 @@ describe('game origin', () => {
     const frame = await api(`/frame?g=${id}&v=draft&k=${k}`, { base });
     assert.equal(frame.status, 200);
     const csp = frame.headers.get('content-security-policy')!;
-    assert.doesNotMatch(csp, /nonce|unsafe-eval|strict-dynamic/);
-    assert.match(csp, new RegExp(`script-src ${s.gameOrigin} 'sha256-[A-Za-z0-9+/]+=*';`));
+    assert.doesNotMatch(csp, /nonce|'unsafe-eval'|script-src[^;]*'unsafe-inline'|strict-dynamic/);
+    assert.match(csp, new RegExp(`script-src ${s.gameOrigin} 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/]+=*';`));
     assert.ok(frame.text.includes(`data-app-origin="${s.appOrigin}"`));
     assert.ok(frame.text.includes(`data-game-url="${s.gameOrigin}/game/${id}/draft/game.js?k=${k}"`));
     for (const d of ["default-src 'none'", "connect-src 'none'", `frame-ancestors ${s.appOrigin}`]) assert.ok(csp.includes(d), d);
