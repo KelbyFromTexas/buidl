@@ -1,3 +1,4 @@
+// @buidl-art {"version":1,"style":"Floating twilight adventure arena, faceted violet stone and luminous collectibles.","palette":{"base":"#6b5b95","secondary":"#3b2f5c","accent":"#80ffdb","goal":"#ffd166","danger":"#e76f51"},"forms":"Chunky faceted floating rock, angular crystals, geometric platforms and crates.","lighting":"Purple-to-peach sunset, soft blue fill, warm directional sunlight and distant fog.","motion":"Hovering and rotating crystals and star; readable platform traversal.","effects":"Gold halo, beam and brief collectible burst; bright cyan decorative crystal lights.","audio":"Distinct coin sound on claim; no repetitive ambient noise.","hud":"Concise top objective and top-left score list; preserve clear camera view."}
 import * as THREE from 'three';
 
 const ARENA = 22;
