@@ -3,6 +3,7 @@
 import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
+import { findSecret } from './secrets.ts';
 import { dataDir, isId, newId, readJson, ROOT, withLock, writeAtomic } from './files.ts';
 
 export type Game = {
@@ -221,6 +222,8 @@ export function setDraft(id: string, n: number): Promise<void> {
 export function publish(id: string): Promise<void> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
+    const secret = findSecret(await readCode(id, 'draft'));
+    if (secret) throw new HttpError(400, `Not published: the game contains what looks like ${secret}. Anyone could read it. Ask the genie to remove it.`);
     game.live = game.draft;
     await saveGame(game);
   });

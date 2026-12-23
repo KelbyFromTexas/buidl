@@ -825,3 +825,13 @@ test('memory follows the draft, so undo forgets it', async () => {
   await store.setDraft(g.id, 2);
   assert.deepEqual(await store.projectMemory(g.id), ['likes blue']);
 });
+
+test('a game holding what looks like a key is not published', async () => {
+  const g = await store.createGame({ ownerId: 'u', title: 's', template: 'blank' });
+  await store.saveVersion(g.id, `export default {}; // sk-ant-${'a'.repeat(30)}`, 'oops');
+  await assert.rejects(store.publish(g.id), /API key/);
+  await store.saveVersion(g.id, `export default {}; const key = '0x${'ab'.repeat(32)}';`, 'oops');
+  await assert.rejects(store.publish(g.id), /Ethereum private key/);
+  await store.saveVersion(g.id, "export default {}; const colour = 0xff8800; const mint = '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';", 'fine');
+  await store.publish(g.id);
+});

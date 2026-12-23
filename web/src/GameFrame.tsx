@@ -29,6 +29,7 @@ type Props = {
   onSummon?: () => void;
 };
 
+const SILENCE_MS = 12_000;
 const SENDS_PER_SECOND = 40;
 
 /**
@@ -39,7 +40,7 @@ export function GameFrame(props: Props) {
   const { gameOrigin, gameId, version, draftKey } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
-  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen'>('loading');
   const [online, setOnline] = useState(true);
   const [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -62,6 +63,12 @@ export function GameFrame(props: Props) {
     let windowStart = 0;
     let sent = 0;
     const ids = new Set<string>();
+    // a running game reports where you are every second; long silence means it is stuck in a loop
+    let heard = 0;
+    const watchdog = window.setInterval(() => {
+      if (document.hidden) heard &&= performance.now();
+      else if (heard && performance.now() - heard > SILENCE_MS) setPhase('frozen');
+    }, 1000);
     let resume = ''; // lets the server give this player the same id after a drop
     loads.current = 0;
     setPhase('loading');
@@ -120,6 +127,7 @@ export function GameFrame(props: Props) {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       const message = parseFrameMessage(event.data);
       if (!message) return;
+      if (message.type === 'ready' || heard) heard = performance.now();
       if (message.type === 'ready') {
         setPhase('running');
         void init();
@@ -153,6 +161,7 @@ export function GameFrame(props: Props) {
     const slow = window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'stuck' : p)), 12000);
     return () => {
       closed = true;
+      clearInterval(watchdog);
       kept.flush();
       clearTimeout(badgeTimer);
       window.removeEventListener('message', onMessage);
@@ -176,7 +185,7 @@ export function GameFrame(props: Props) {
 
   return (
     <div className="frame">
-      {phase !== 'left' && (
+      {phase !== 'left' && phase !== 'frozen' && (
         <iframe
           key={attempt}
           ref={frame}
@@ -192,9 +201,9 @@ export function GameFrame(props: Props) {
         />
       )}
       {phase === 'loading' && <div className="frame-note">Summoning the world…</div>}
-      {(phase === 'stuck' || phase === 'left') && (
+      {(phase === 'stuck' || phase === 'left' || phase === 'frozen') && (
         <div className="frame-note solid">
-          <p>{phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : 'The game has not started.'}</p>
+          <p>{phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
           <button onClick={() => setAttempt((a) => a + 1)}>Try again</button>
         </div>
       )}
