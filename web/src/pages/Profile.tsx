@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type Avatar, type Me } from '../api.ts';
 import { auth, requireUser } from '../auth.ts';
+import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
 
 const CHOICES: { key: 'color' | 'skin' | 'hair' | 'pants'; label: string; colors: number[] }[] = [
@@ -70,6 +71,8 @@ export function Profile() {
           Both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, adapted for this engine.
         </small>
       </p>
+
+      <p><Link href="/tools">Outside tools: let Claude or another program work on your games</Link></p>
 
       <h2>Friends</h2>
       <p>

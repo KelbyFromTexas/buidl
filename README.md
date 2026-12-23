@@ -118,3 +118,14 @@ settings and reused wishes keep working. If the main model is unreachable, the w
 A self-contained feature the genie builds (a race, a boss) is written as a marked block. Once it passes the
 play-test on its own it joins your private library (`data/addons/`). "add a ring race" then installs it in any of
 your games with no code written, and "remove the ring race" takes it out.
+
+## Packs
+Anybody can share assets and add-ons from their library as a pack (`/packs`), under CC0, CC BY or CC BY-NC, and ask for up to
+30% of what a game using it earns. Terms are copied when a pack is got and never get worse afterwards. Publishing works out
+which packs the version really uses; the game then credits them, also when remixed. Packs together never take more than half.
+**Shares are only written down.** `recordIncome` in `server/packs.ts` has no route and nothing calls it yet.
+
+## Outside tools and agents
+`/tools` makes keys (`gk_…`, stored as hashes, one year). `server/keys.ts` lists what each permission may call; a route that is
+not listed there is closed to keys. `sdk/genie.mjs` is one file without dependencies: a library, a command line and an MCP server.
+The site hands it out at `/api/sdk`.

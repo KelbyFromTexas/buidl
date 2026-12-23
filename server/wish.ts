@@ -1,5 +1,6 @@
 // One genie run, streamed to the owner as server-sent events.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
@@ -67,6 +68,19 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
         if (png) await setCover(gameId, version, png);
       } catch (err) {
         console.error('cover:', (err as Error).message);
+      }
+    },
+
+    /** Moves a game's own add-ons into its owner's library, each after a play-test alone. */
+    async keepAddons(user: User, code: string): Promise<string[]> {
+      const module = await load();
+      if (!module?.playtest) throw new HttpError(503, 'Play-testing is not available on this server');
+      if (testing.has(user.id) || testing.size >= o.concurrency) throw new HttpError(429, 'A bot is already playing. Try again in a moment.');
+      testing.add(user.id);
+      try {
+        return await learn(user.id, code, '', (c) => module.playtest!(c, AbortSignal.timeout(90_000)));
+      } finally {
+        testing.delete(user.id);
       }
     },
 

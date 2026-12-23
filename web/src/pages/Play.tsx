@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
+import { LICENSES } from './Packs.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
@@ -16,6 +17,21 @@ export function PlayNamed({ config, slug }: { config: Config; slug: string }) {
   }, [slug, restoring]);
   if (found) return <Play config={config} id={found} />;
   return <main className="center">{error ? <Notice bad>{error}</Notice> : <p className="muted">Opening…</p>}</main>;
+}
+
+/** What the packs in this game ask for. Shown to its owner only. */
+function Shares({ id }: { id: string }) {
+  const [s, setS] = useState<Awaited<ReturnType<typeof api.shares>> | null>(null);
+  useEffect(() => { api.shares(id).then(setS, () => {}); }, [id]);
+  if (!s || (s.parts.length < 2 && !s.notForSale.length)) return null;
+  return (
+    <p>
+      <small>
+        If this game earns: {s.parts.map((p) => `${p.percent}% ${p.why}${p.name === 'You' ? ' (you)' : ` (${p.name})`}`).join(', ')}. Written down only; nothing is paid yet.
+        {s.notForSale.length > 0 && ` ${s.notForSale.join(', ')} may not be used in a game that makes money.`}
+      </small>
+    </p>
+  );
 }
 
 export function Play({ config, id }: { config: Config; id: string }) {
@@ -125,6 +141,12 @@ export function Play({ config, id }: { config: Config; id: string }) {
         {drawer && (
           <aside className="drawer">
             <ShareLink path={playPath(game)} />
+            {!!game.uses?.length && (
+              <p className="muted">
+                <small>Made with {game.uses.map((u, i) => <span key={u.pack}>{i > 0 && ', '}{u.title} by {u.by} (<a href={LICENSES[u.license]?.url} target="_blank" rel="noreferrer">{u.license}</a>)</span>)}, adapted for this game.</small>
+              </p>
+            )}
+            {owner && <Shares id={id} />}
             <WishBoard gameId={id} />
           </aside>
         )}

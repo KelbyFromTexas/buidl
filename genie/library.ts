@@ -30,6 +30,21 @@ const BARE = `export default {
 
 let queue: Promise<unknown> = Promise.resolve();
 
+async function put(owner: string, addons: Addon[]): Promise<void> {
+  const names = new Set(addons.map((a) => a.name));
+  const list = [...(await library(owner)).filter((a) => !names.has(a.name)), ...addons].slice(-MAX_ADDONS);
+  await mkdir(path.dirname(file(owner)), { recursive: true });
+  await writeFile(`${file(owner)}.tmp`, JSON.stringify(list));
+  await rename(`${file(owner)}.tmp`, file(owner));
+}
+
+/** Adds add-ons that were tested before, from a pack. */
+export function keep(owner: string, addons: Addon[]): Promise<void> {
+  const job = queue.then(() => put(owner, addons));
+  queue = job.catch(() => {});
+  return job;
+}
+
 /** Keeps the add-ons this wish wrote or changed. Returns their names. Runs one at a time. */
 export function learn(owner: string, code: string, before: string, test: Tester): Promise<string[]> {
   const job = queue.then(async () => {
@@ -37,10 +52,7 @@ export function learn(owner: string, code: string, before: string, test: Tester)
     const kept: string[] = [];
     for (const addon of findAddons(code).filter((a) => !old.has(a.block))) {
       if (!(await test(installAddon(BARE, addon))).ok) continue;
-      const list = [...(await library(owner)).filter((a) => a.name !== addon.name), addon].slice(-MAX_ADDONS);
-      await mkdir(path.dirname(file(owner)), { recursive: true });
-      await writeFile(`${file(owner)}.tmp`, JSON.stringify(list));
-      await rename(`${file(owner)}.tmp`, file(owner));
+      await put(owner, [addon]);
       kept.push(addon.name);
     }
     return kept;

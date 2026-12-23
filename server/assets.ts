@@ -120,6 +120,19 @@ export async function addAsset(userId: string, name: unknown, bytes: Buffer, mad
   });
 }
 
+/** Puts files the server already holds into another library. Returns the ones that were new to it. */
+export function adoptAssets(userId: string, assets: Asset[]): Promise<string[]> {
+  return withLock(`library:${userId}`, async () => {
+    const all = await listAssets(userId);
+    const fresh = assets.filter((a) => !all.some((x) => x.id === a.id)).map((a) => ({ ...a, at: Date.now() }));
+    if (!fresh.length) return [];
+    const next = [...fresh, ...all];
+    if (next.length > MAX_OWNED || next.reduce((n, a) => n + a.size, 0) > MAX_OWNED_BYTES) throw new HttpError(429, 'Your library is full. Delete something first.');
+    await writeAtomic(libraryFile(userId), JSON.stringify(next));
+    return fresh.map((a) => a.id);
+  });
+}
+
 function change(userId: string, id: string, edit: (a: Asset) => Asset | null): Promise<void> {
   return withLock(`library:${userId}`, async () => {
     const all = await listAssets(userId);

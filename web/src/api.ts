@@ -15,6 +15,7 @@ export type Game = {
   cover?: number;
   likes?: number;
   plays?: number;
+  uses?: { pack: string; title: string; by: string; license: string; share: number }[];
 };
 /** Where friends play it. */
 export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
@@ -53,6 +54,11 @@ export type Playtest = {
 };
 
 export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
+export type Pack = {
+  id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
+  assets: Asset[]; addons: { name: string; title: string }[];
+};
+export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number };
 export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean> };
@@ -115,6 +121,17 @@ export const api = {
   make: (kind: Make, o: { prompt?: string; from?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
   renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
   removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
+  addons: () => get<{ name: string; title: string }[]>('/api/addons'),
+  keepAddons: (game: string) => post<{ kept: string[] }>('/api/addons', { game }),
+  packs: (q: string) => get<Pack[]>(`/api/packs?${new URLSearchParams({ q })}`),
+  getPack: (id: string, game?: string) => post<{ pack: Pack; version: number | null }>(`/api/packs/${id}/get`, { game }),
+  sharePack: (p: { title: string; blurb: string; license: string; share: number; rights: boolean; assets: string[]; addons: string[] }) => post<Pack>('/api/packs', p),
+  removePack: (id: string) => send(`/api/packs/${id}`, undefined, 'DELETE'),
+  earnings: () => get<{ currency: string; amount: number; why: string }[]>('/api/me/earnings'),
+  shares: (id: string) => get<{ parts: { name: string; why: string; percent: number }[]; notForSale: string[] }>(`${g(id)}/shares`),
+  keys: () => get<Key[]>('/api/keys'),
+  makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
+  removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),

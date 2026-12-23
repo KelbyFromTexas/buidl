@@ -196,3 +196,13 @@ ul { list-style: none; margin: 0; padding: 0; }
 .assets li audio { width: 100%; height: 36px; }
 .assets .thumb { width: 84px; height: 84px; flex: none; border-radius: 10px; background: var(--raised); overflow: hidden; }
 .assets .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pack { cursor: default; gap: 4px; }
+.pack p { margin: 4px 0; }
+.pack .row { margin-top: auto; padding-top: 8px; }
+.makepack { display: grid; gap: 12px; max-width: 560px; padding: 16px; margin: 0 0 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.makepack h2 { margin: 0; }
+.makepack > label { display: grid; gap: 4px; }
+.makepack fieldset { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; max-height: 280px; overflow: auto; }
+.profile pre { padding: 10px; background: #0f0c19; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.profile input[type='checkbox'], .makepack input[type='checkbox'] { width: auto; min-height: 0; margin: 0 6px 0 0; vertical-align: middle; }
+.makepack select, .find select { padding: 10px 12px; font: inherit; color: var(--text); background: #0f0c19; border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }

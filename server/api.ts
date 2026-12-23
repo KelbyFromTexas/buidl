@@ -9,10 +9,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
+import * as keys from './keys.ts';
+import * as packs from './packs.ts';
+import { library } from '../genie/library.ts';
+import { findAddons } from '../engine/addons.js';
 import * as metrics from '../genie/metrics.ts';
 import * as players from './players.ts';
 import { HttpError } from './errors.ts';
-import { withLock } from './files.ts';
+import { ROOT, withLock } from './files.ts';
 import { clientIp, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import * as store from './store.ts';
@@ -78,7 +82,10 @@ export function createApi(o: ApiOptions) {
   const reads = rateLimiter(o.readsPerMinute, 60_000);
   const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
 
+  const byKey = new WeakMap<IncomingMessage, User>(); // requests made with a key, already checked
   function viewer(req: IncomingMessage): User | null {
+    const agent = byKey.get(req);
+    if (agent) return agent;
     const header = req.headers.authorization;
     if (header === undefined) return null;
     const user = header.startsWith('Bearer ') ? o.auth.verifyToken(header.slice(7)) : null;
@@ -130,6 +137,8 @@ export function createApi(o: ApiOptions) {
       if (origin !== undefined && !o.allowedOrigins.has(origin)) throw new HttpError(403, 'Cross-origin request refused');
       if (!writes(ip)) throw new HttpError(429, 'Slow down');
     }
+    const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+    if (keys.isKey(token)) byKey.set(req, await keys.useKey(token, method, parts));
     const is = (m: string, pattern: string) => {
       const want = pattern.split('/');
       return method === m && want.length === parts.length && want.every((w, i) => w === ':' || w === parts[i]);
@@ -141,6 +150,43 @@ export function createApi(o: ApiOptions) {
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    for (const [name, file, type] of [['docs', 'engine/API.md', 'text/markdown'], ['sdk', 'sdk/genie.mjs', 'text/javascript']] as const) {
+      if (is('GET', name) && await sendFile(res, path.join(ROOT, file), { ...APP_HEADERS, 'Cache-Control': 'no-cache', 'Content-Type': `${type}; charset=utf-8` })) return;
+    }
+    if (head === 'keys') {
+      const user = signedIn(req);
+      if (is('GET', 'keys')) return sendJson(res, 200, await keys.listKeys(user.id));
+      if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes)); }
+      if (is('DELETE', 'keys/:')) { await keys.removeKey(user.id, arg!); return sendJson(res, 200, {}); }
+    }
+    if (is('GET', 'addons')) return sendJson(res, 200, (await library(signedIn(req).id)).map(({ name, title }) => ({ name, title })));
+    if (is('POST', 'addons')) {
+      const { user, game } = await owned(req, String((await readBody(req)).game ?? ''));
+      const code = await store.readCode(game.id, game.draft);
+      if (!findAddons(code).length) throw new HttpError(400, 'That game has no add-ons in it');
+      return sendJson(res, 200, { kept: await o.wisher.keepAddons(user, code) });
+    }
+    if (head === 'packs') {
+      const user = viewer(req);
+      if (is('GET', 'packs')) {
+        const mine = url.searchParams.get('mine') === '1';
+        const list = await packs.listPacks({ q: (url.searchParams.get('q') ?? '').slice(0, 100), ...(mine ? { ownerId: signedIn(req).id } : {}) });
+        return sendJson(res, 200, list.map((p) => packs.publicPack(p, user)));
+      }
+      if (is('GET', 'packs/:')) return sendJson(res, 200, packs.publicPack(await packs.findPack(arg!), user, true));
+      const me = signedIn(req);
+      if (is('POST', 'packs')) return sendJson(res, 201, packs.publicPack(await packs.makePack(me, await readBody(req)), me));
+      if (is('PUT', 'packs/:')) return sendJson(res, 200, packs.publicPack(await packs.changePack(me, arg!, await readBody(req)), me));
+      if (is('DELETE', 'packs/:')) { await packs.removePack(me, arg!); return sendJson(res, 200, {}); }
+      if (is('POST', 'packs/:/get')) {
+        const { game: gid } = await readBody(req);
+        const game = gid === undefined ? null : (await owned(req, String(gid))).game;
+        if (game && o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
+        const { pack, version } = await packs.getPack(me, arg!, game);
+        return sendJson(res, 200, { pack: packs.publicPack(pack, me), version });
+      }
+      throw new HttpError(404, 'Not found');
     }
     if (head === 'assets') {
       const user = signedIn(req);
@@ -175,6 +221,7 @@ export function createApi(o: ApiOptions) {
         })),
       });
       if (is('GET', 'me')) return sendJson(res, 200, await mine(await players.myProfile(user)));
+      if (is('GET', 'me/earnings')) return sendJson(res, 200, await packs.earnings(user.id));
       if (is('PUT', 'me')) return sendJson(res, 200, await mine(await players.setAvatar(user, (await readBody(req)).avatar)));
       if (is('POST', 'me/friends')) {
         const body = await readBody(req);
@@ -241,6 +288,11 @@ export function createApi(o: ApiOptions) {
         const next = cleanTweaks({ ...readTweaks(code), ...cleanTweaks(tweaks) });
         const version = await store.saveVersion(game.id, writeTweaks(code, next), 'Settings changed', undefined, game.draft);
         return sendJson(res, 200, { version, tweaks: next });
+      }
+      if (is('GET', 'games/:/shares')) {
+        const { game } = await owned(req, gid);
+        const { parts, notForSale } = await packs.shares(game);
+        return sendJson(res, 200, { parts: parts.map(({ name, why, percent }) => ({ name, why, percent })), notForSale });
       }
       if (is('GET', 'games/:/files')) {
         const { game } = await owned(req, gid);
@@ -326,6 +378,7 @@ export function createApi(o: ApiOptions) {
         const { version } = await readBody(req);
         if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new HttpError(400, 'version must be a positive integer');
         await store.publish(game.id, version as number | undefined);
+        await packs.settle(game, (version as number | undefined) ?? game.draft);
         const now = (await store.getGame(game.id))!;
         if (now.live !== null && now.cover !== now.live) void o.wisher.cover(now.id, now.live);
         return sendJson(res, 200, now);

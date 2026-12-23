@@ -3,9 +3,11 @@ import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
+import { Packs } from './pages/Packs.tsx';
 import { Play, PlayNamed } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
 import { Studio } from './pages/Studio.tsx';
+import { Tools } from './pages/Tools.tsx';
 import { Link, usePath } from './router.tsx';
 import { Lamp, Notice, SignInDialog } from './ui.tsx';
 
@@ -65,6 +67,7 @@ export function App() {
           Genie
         </Link>
         <span className="spacer" />
+        <Link className="who" href="/packs">Packs</Link>
         {user ? (
           <>
             <Link className="who" href="/me">{user.name}</Link>
@@ -91,6 +94,10 @@ export function App() {
         <Home />
       ) : path === '/dev' ? (
         <Dev />
+      ) : path === '/packs' ? (
+        <Packs gameOrigin={config.gameOrigin} />
+      ) : path === '/tools' ? (
+        <Tools />
       ) : path === '/me' ? (
         <Profile />
       ) : named ? (

@@ -14,7 +14,10 @@ export type Game = {
   unlisted?: boolean; // published, but only for people with the link
   cover?: number; // the version its cover picture shows
   likes?: number; plays?: number;
+  uses?: Use[]; // packs in it, worked out when it is published
 };
+/** A pack in a game, on the terms it was got under. */
+export type Use = { pack: string; title: string; by: string; license: string; share: number; items: string[] }; // items: asset ids and add-on names
 export type Version = { n: number; note: string; at: number };
 export type Template = { name: string; title: string; blurb: string };
 type Stored = Version & { parent?: number; wish?: string; summary?: string; remember?: string[] };
@@ -107,6 +110,7 @@ export async function listTemplates(): Promise<Template[]> {
 export async function createGame(o: { ownerId: string; title: string; template?: string; remixOf?: string }): Promise<Game> {
   let code: string;
   let note: string;
+  let uses: Use[] | undefined;
   if (o.remixOf !== undefined) {
     const source = await getGame(o.remixOf);
     if (!source) throw new HttpError(404, 'No such game');
@@ -114,6 +118,7 @@ export async function createGame(o: { ownerId: string; title: string; template?:
     if (!own && source.live === null) throw new HttpError(403, 'That game is not published');
     code = await readCode(source.id, own ? 'draft' : 'live');
     note = `Remixed from ${source.id}`;
+    uses = source.uses;
   } else {
     const template = o.template ?? DEFAULT_TEMPLATE;
     if (!isTemplateName(template)) throw new HttpError(400, 'Unknown template');
@@ -131,6 +136,7 @@ export async function createGame(o: { ownerId: string; title: string; template?:
     title: cleanText(o.title, 80) || 'Untitled game',
     ownerId: o.ownerId,
     ...(o.remixOf !== undefined ? { remixOf: o.remixOf } : {}),
+    ...(uses?.length ? { uses } : {}),
     createdAt: at,
     draft: 1,
     live: null,
@@ -260,6 +266,13 @@ export function publish(id: string, version?: number): Promise<void> {
       game.slug = slug;
       await saveGame(game);
     });
+  });
+}
+
+export function setUses(id: string, uses: Use[]): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    if (JSON.stringify(game.uses ?? []) !== JSON.stringify(uses)) await saveGame({ ...game, uses });
   });
 }
 
