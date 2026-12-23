@@ -35,6 +35,30 @@ export default {
 };
 ```
 
+## Studio hot handoff (optional)
+
+When a builder applies a new code revision in the Studio preview, the engine can prepare a new sandbox before replacing the running one. This is a local draft-preview feature, not a published-game hot deployment or a migration of a public multiplayer match. Ordinary `setup(world)` still runs in the new sandbox. The engine tries to retain compatible progress (local player position, velocity, yaw/pitch, ground state, small JSON player data, compatible camera pose, and stable shared/thing state when the same authority permits it). A changed controller, thing definition, collider or room host may make some older state incompatible. Renderer objects, pending wallet actions, credentials, arbitrary physics joints, input/button state, and JavaScript closures are not transported. Explicit Restart starts afresh rather than requiring handoff.
+
+To preserve a private gameplay counter or timer kept in module variables, put these optional **synchronous** hooks on the game's default export. Neither hook performs multiplayer sends, saves, achievements, payment actions, or other external effects during a handoff; only capture/restore small gameplay data. Capture is called on the old frozen preview; restore runs on the prepared candidate after setup and its room welcome, before its normal update loop becomes visible. Return plain JSON (no cycles, functions, THREE objects, `Map`, or `undefined`), at most 8 KiB UTF-8, and use your own data version for changes to its meaning. Restore must tolerate older or absent custom data and should validate types and ranges before adopting it. Do not move scene objects across sandboxes; rebuild them in setup and restore only semantic progress.
+
+```js
+let lap = 0;
+let secondsLeft = 30;
+export default {
+  title: 'Race',
+  setup(world) { lap = 0; secondsLeft = 30; /* build scenery and HUD */ },
+  update(world, dt) { secondsLeft = Math.max(0, secondsLeft - dt); /* race logic */ },
+  captureHandoff(world) { return { version: 1, lap, secondsLeft }; },
+  restoreHandoff(world, data) {
+    if (data?.version !== 1) return;
+    if (Number.isSafeInteger(data.lap) && data.lap >= 0) lap = data.lap;
+    if (Number.isFinite(data.secondsLeft) && data.secondsLeft >= 0 && data.secondsLeft <= 30) secondsLeft = data.secondsLeft;
+  },
+};
+```
+
+These hooks are optional as a pair; games without custom progress can omit both. Bad or oversized capture data is omitted rather than trusted. A restore error rejects the candidate rather than destroying the active preview. Time and frame counters reset by default (new setup may schedule from zero); only set `handoffClock: true` on both game versions if `setup` and the update loop are deliberately compatible with a continued `world.time` and `world.frame`. Prefer countdowns and stable semantic IDs, so progress is meaningful across revisions. Use the preview to test both an ordinary fresh start and an update while playing; a passing fresh-start playtest alone cannot prove compatibility of a custom migration.
+
 ## world
 
 `THREE`, `scene`, `camera` (PerspectiveCamera), `renderer` (null in headless tests), `time` (seconds since
