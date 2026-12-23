@@ -223,7 +223,7 @@ export function createEditor({ world, stage, post }) {
       } else if (m.what === 'spawn') commit({ ...l, spawn: { ...spot, r: l.spawn?.r ?? 0 } }, 'spawn');
       else {
         const n = id();
-        commit({ ...l, added: [...(l.added ?? []), { id: n, what: String(m.what), ...spot, r: 0, s: 1 }] }, `a:${n}`);
+        commit({ ...l, added: [...(l.added ?? []), { id: n, what: String(m.what), ...spot, r: 0, s: 1, ...(m.text ? { text: String(m.text) } : {}) }] }, `a:${n}`);
       }
     } else if (m.do === 'remove' && selected) commit(stage.changed(selected, null), null);
     else if (m.do === 'copy' && selected?.startsWith('a:')) {

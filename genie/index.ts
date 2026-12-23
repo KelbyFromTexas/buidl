@@ -17,6 +17,7 @@ import type { WishInput, WishResult } from './types.ts';
 
 export type { GenieEvent, WishInput, WishResult } from './types.ts';
 export { testGame } from './test-game.ts';
+export { drawPicture, makeEffect, photograph } from './make.ts';
 
 const WISH_TIMEOUT_MS = 20 * 60_000;
 

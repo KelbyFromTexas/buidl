@@ -1,6 +1,8 @@
 // The JSON API and the built web app, on the app origin.
 import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
+import * as assets from './assets.ts';
+import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -20,7 +22,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; wisher: Wisher; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; wisher: Wisher; maker: Maker; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean;
 };
@@ -36,7 +38,7 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
   const tooLarge = new HttpError(413, 'Request body is too large');
   if (Number(req.headers['content-length']) > max) throw tooLarge;
   const chunks: Buffer[] = [];
@@ -46,10 +48,15 @@ async function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<st
     if (size > max) throw tooLarge;
     chunks.push(chunk as Buffer);
   }
-  if (!size) return {};
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown>> {
+  const bytes = await readBytes(req, max);
+  if (!bytes.length) return {};
   let body: unknown;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new HttpError(400, 'Body must be JSON');
   }
@@ -133,6 +140,22 @@ export function createApi(o: ApiOptions) {
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    if (head === 'assets') {
+      const user = signedIn(req);
+      if (is('GET', 'assets')) return sendJson(res, 200, { assets: await assets.listAssets(user.id), jobs: o.maker.list(user.id), can: await o.maker.able() });
+      if (is('POST', 'assets')) {
+        const a = await assets.addAsset(user.id, url.searchParams.get('name'), await readBytes(req, assets.MAX_BYTES));
+        o.maker.photo(a);
+        return sendJson(res, 200, a);
+      }
+      if (is('POST', 'assets/make')) {
+        mayWish(user);
+        return sendJson(res, 200, await o.maker.start(user, ip, await readBody(req)));
+      }
+      if (is('PATCH', 'assets/:')) { await assets.renameAsset(user.id, arg!, (await readBody(req)).name); return sendJson(res, 200, {}); }
+      if (is('DELETE', 'assets/:')) { await assets.removeAsset(user.id, arg!); return sendJson(res, 200, {}); }
+      throw new HttpError(404, 'Not found');
     }
     if (is('GET', 'metrics')) {
       // the developer's own machine, or a server that asks for it: never public by default

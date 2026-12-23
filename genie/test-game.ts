@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import type { Browser, Route } from 'playwright-core';
+import { assetFile, isAssetId } from '../server/assets.ts';
 import { frameCsp } from '../server/csp.ts';
 import { MAX_CODE_CHARS } from './prompt.ts';
 
@@ -76,7 +77,8 @@ export async function serve(route: Route, code: string, frameHtml: string, block
     if (p === GAME_PATH) return route.fulfill({ body: code, contentType: MIME['.js']!, headers: cors });
     if (p === '/favicon.ico') return route.fulfill({ status: 204 });
     let file: string | null = null;
-    if (p === '/vendor/rapier/rapier.mjs') file = path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist', 'rapier.mjs');
+    if (p.startsWith('/assets/') && isAssetId(p.slice(8))) file = assetFile(p.slice(8));
+    else if (p === '/vendor/rapier/rapier.mjs') file = path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist', 'rapier.mjs');
     else if (p.startsWith('/engine/')) file = safeFile(ENGINE, p.slice('/engine/'.length));
     else if (p.startsWith('/vendor/three/build/') || p.startsWith('/vendor/three/examples/jsm/')) {
       file = safeFile(THREE_DIR, p.slice('/vendor/three/'.length));

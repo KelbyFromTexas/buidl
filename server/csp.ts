@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 /**
  * No nonce: a nonce passes to everything a nonced module imports, and game code can read it back.
  * 'wasm-unsafe-eval' lets the physics engine compile WebAssembly; it does not allow eval.
+ * connect-src: library files, and the textures the model loader unpacks from them (blob:). Nothing else.
  * The only inline script (the import map) is allowed by its hash; all others must come from the game origin.
  */
 export function frameCsp(html: string, gameOrigin: string, appOrigin: string): string {
@@ -13,7 +14,7 @@ export function frameCsp(html: string, gameOrigin: string, appOrigin: string): s
     .join('');
   return (
     `default-src 'none'; script-src ${gameOrigin} 'wasm-unsafe-eval'${hashes}; style-src 'unsafe-inline'; ` +
-    `img-src ${gameOrigin} data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; ` +
+    `img-src ${gameOrigin} data: blob:; connect-src ${gameOrigin}/assets/ blob:; base-uri 'none'; form-action 'none'; ` +
     `frame-src 'none'; frame-ancestors ${appOrigin}; ` +
     // No HTML sinks for game code: a srcdoc child frame would run without engine/early.js and get WebRTC back.
     `require-trusted-types-for 'script'; trusted-types 'none'; ` +

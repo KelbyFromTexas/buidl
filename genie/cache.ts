@@ -13,7 +13,7 @@ type Entry = { result: WishResult; games: string[] };
 export async function cacheKey(o: WishInput): Promise<string> {
   const engine = await readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8');
   const wish = o.wish.toLowerCase().replace(/\s+/g, ' ').replace(/[.!\s]+$/, '').trim();
-  return createHash('sha256').update(JSON.stringify([engine, o.code, wish, o.history, o.memory ?? []])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([engine, o.code, wish, o.history, o.memory ?? [], o.assets ?? []])).digest('hex');
 }
 
 export async function recall(key: string, gameId: string): Promise<WishResult | null> {

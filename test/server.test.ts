@@ -287,7 +287,7 @@ describe('game origin', () => {
     assert.match(csp, new RegExp(`script-src ${s.gameOrigin} 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/]+=*';`));
     assert.ok(frame.text.includes(`data-app-origin="${s.appOrigin}"`));
     assert.ok(frame.text.includes(`data-game-url="${s.gameOrigin}/game/${id}/draft/game.js?k=${k}"`));
-    for (const d of ["default-src 'none'", "connect-src 'none'", `frame-ancestors ${s.appOrigin}`]) assert.ok(csp.includes(d), d);
+    for (const d of ["default-src 'none'", `connect-src ${s.gameOrigin}/assets/ blob:;`, `frame-ancestors ${s.appOrigin}`]) assert.ok(csp.includes(d), d);
     for (const p of [`/game/${id}/draft/game.js?k=${k}`, `/game/${id}/1/game.js?k=${k}`, '/engine/runtime.js', '/vendor/three/build/three.module.js']) {
       const res = await api(p, { base });
       assert.equal(res.status, 200, p);

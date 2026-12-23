@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DOES, PIECES } from '../../engine/layout.js';
-import { api } from './api.ts';
+import { api, type Asset } from './api.ts';
 import type { EditLink } from './GameFrame.tsx';
 import type { SceneInfo, Selected } from './protocol.ts';
 import { applyLive } from './runs.ts';
@@ -12,7 +12,13 @@ const DOING: Record<string, string> = { nothing: 'nothing (the genie can use it)
 const SAVE_AFTER = 3000;
 
 /** The visual editor's panel. The game frame does the editing; this keeps the undo list and saves. */
-export function Editor({ gameId, link, locked, onSaved }: { gameId: string; link: EditLink; locked: boolean; onSaved(): void }) {
+export function Editor({ gameId, link, locked, onSaved, place, onPlaced }: {
+  gameId: string; link: EditLink; locked: boolean; onSaved(): void;
+  /** Something from the library to add as soon as the editor is ready. */
+  place: Asset | null; onPlaced(): void;
+}) {
+  const [mine, setMine] = useState<Asset[]>([]);
+  useEffect(() => { api.library().then((l) => setMine(l.assets.filter((a) => a.kind !== 'sound')), () => {}); }, []);
   const [scene, setScene] = useState<SceneInfo | null>(null);
   const [state, setState] = useState<'saved' | 'unsaved' | 'saving'>('saved');
   const [error, setError] = useState('');
@@ -21,6 +27,8 @@ export function Editor({ gameId, link, locked, onSaved }: { gameId: string; link
   const [, redraw] = useState(0);
   const now = useRef<{ layout: Layout; base: number; past: Layout[]; future: Layout[]; dirty: boolean; timer: number; saving: Promise<void> | null } | null>(null);
   const send = (command: Record<string, unknown>) => link.send?.(command);
+
+  const addMine = (a: Asset) => send({ do: 'add', what: `asset:${a.id}`, text: a.name });
 
   const save = async (): Promise<void> => {
     const n = now.current;
@@ -85,6 +93,12 @@ export function Editor({ gameId, link, locked, onSaved }: { gameId: string; link
       void save();
     };
   }, [gameId, link]);
+  const ready = !!scene && !!now.current && !locked;
+  useEffect(() => {
+    if (!ready || !place) return;
+    addMine(place);
+    onPlaced();
+  }, [ready, place]);
   // closing the tab with unsaved edits asks first
   useEffect(() => {
     const ask = (e: BeforeUnloadEvent) => { if (now.current?.dirty) e.preventDefault(); };
@@ -118,6 +132,13 @@ export function Editor({ gameId, link, locked, onSaved }: { gameId: string; link
         <button onClick={() => send({ do: 'add', what: 'zone' })}>zone</button>
         <button onClick={() => send({ do: 'add', what: 'spawn' })}>start point</button>
       </div>
+
+      {mine.length > 0 && (
+        <>
+          <h3>From your library</h3>
+          <div className="row wrap pieces">{mine.slice(0, 40).map((a) => <button key={a.id} onClick={() => addMine(a)}>{a.name}</button>)}</div>
+        </>
+      )}
 
       {scene.land && (
         <>
@@ -157,7 +178,7 @@ function Properties({ it, set, send }: { it: Selected; set(patch: Partial<Select
   );
   return (
     <div className="props">
-      <h3>{it.key === 'spawn' ? 'Start point' : zone ? 'Zone' : it.what.replace('prefab:', '') || 'Selected'}</h3>
+      <h3>{it.key === 'spawn' ? 'Start point' : zone ? 'Zone' : (it.what.startsWith('asset:') ? it.text : it.what.replace('prefab:', '')) || 'Selected'}</h3>
       {zone && <label>Name<Field value={it.name} maxLength={24} onSave={(name) => set({ name })} /></label>}
       <div className="numbers">
         {number('X', it.x, 'x')}{number('Z', it.z, 'z')}

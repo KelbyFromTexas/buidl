@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { assetFile, isAssetId, thumbFile } from './assets.ts';
 import { frameCsp } from './csp.ts';
 import { isId } from './files.ts';
 import { safeJoin, sendFile } from './static.ts';
@@ -84,6 +85,14 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
     });
     res.end(req.method === 'HEAD' ? undefined : code);
     return;
+  }
+
+  const asset = /^\/assets\/([^/]+?)(\.thumb\.png)?$/.exec(p);
+  if (asset) {
+    // named by its content, so it can never go stale: a CDN in front of this path needs no purging
+    const cache = asset[2] ? 'public, max-age=86400' : 'public, max-age=31536000, immutable';
+    if (isAssetId(asset[1]) && await sendFile(res, asset[2] ? thumbFile(asset[1]) : assetFile(asset[1]), { ...CORS, 'Cache-Control': cache })) return;
+    return notFound(res);
   }
 
   let file: string | null = null;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, playPath, type Game, type Playtest, type Version } from '../api.ts';
+import { api, playPath, type Asset, type Game, type Playtest, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
+import { Assets } from '../Assets.tsx';
 import { Editor } from '../Editor.tsx';
 import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
 import { CodeEditor } from '../CodeEditor.tsx';
@@ -20,7 +21,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -43,6 +44,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const lineKey = useRef(0);
+  const [place, setPlace] = useState<Asset | null>(null); // on its way from the library into the world
   const [link] = useState<EditLink>(() => ({ onScene() {}, onLayout() {}, onUndo() {} }));
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
@@ -184,6 +186,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {players > 0 && <span className="muted">{players} here</span>}
         <span className="spacer" />
         <button aria-pressed={drawer === 'edit'} onClick={() => toggle('edit')}>{drawer === 'edit' ? 'Play' : 'Edit world'}</button>
+        <button aria-pressed={drawer === 'assets'} onClick={() => toggle('assets')}>Library</button>
         <button aria-pressed={drawer === 'code'} onClick={() => toggle('code')}>Code</button>
         <button aria-pressed={drawer === 'inspect'} onClick={() => toggle('inspect')}>Inspect</button>
         <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
@@ -234,7 +237,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (
-              <Editor key={`${reload}${run.running}`} gameId={id} link={link} locked={run.running} onSaved={() => void refresh()} />
+              <Editor key={`${reload}${run.running}`} gameId={id} link={link} locked={run.running} onSaved={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
+            ) : drawer === 'assets' ? (
+              <Assets gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'code' ? (
               <CodeEditor gameId={id} draft={game.draft} locked={run.running} onSaved={() => void refresh()} />
             ) : drawer === 'inspect' ? (

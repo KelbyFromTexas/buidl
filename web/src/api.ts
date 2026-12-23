@@ -52,6 +52,11 @@ export type Playtest = {
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
 };
 
+export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
+export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
+export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
+export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean> };
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -64,8 +69,9 @@ async function send(path: string, body?: unknown, method = body === undefined ? 
   const headers: Record<string, string> = {};
   const token = await getToken();
   if (token) headers.authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['content-type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const file = body instanceof Blob;
+  if (body !== undefined) headers['content-type'] = file ? 'application/octet-stream' : 'application/json';
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : file ? body : JSON.stringify(body) });
   if (res.ok) return res;
   const problem = await res.json().catch(() => null);
   const message = typeof problem?.error === 'string' ? problem.error : `Request failed (${res.status})`;
@@ -103,6 +109,11 @@ export const api = {
     (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown> }>,
   remove: (id: string) => send(g(id), undefined, 'DELETE'),
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
+  library: () => get<Library>('/api/assets'),
+  upload: async (file: File) => (await send(`/api/assets?name=${encodeURIComponent(file.name)}`, file)).json() as Promise<Asset>,
+  make: (kind: Make, o: { prompt?: string; from?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
+  removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),

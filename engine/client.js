@@ -8,6 +8,7 @@ import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
+import { assetUrl, isAsset } from './assets.js';
 
 const MAX_DT = 0.05;
 
@@ -247,7 +248,7 @@ export async function boot({ appOrigin, gameUrl }) {
       else renderer.render(world.scene, world.camera);
       status.calls = renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
-      genie.render(renderer);
+      if (world.controller.genie !== false) genie.render(renderer);
     } catch (e) { report(e); }
   };
   const frame = (t) => {
@@ -376,6 +377,35 @@ function createAudio() {
     s.start();
     s.stop(ctx.currentTime + dur);
   };
+  const files = new Map(); // library sounds, decoded once
+  const sample = (id) => {
+    if (!files.has(id)) {
+      files.set(id, null);
+      fetch(assetUrl(id)).then((r) => { if (!r.ok) throw new Error(`no such sound (${r.status})`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b))
+        .then((b) => files.set(id, b), (e) => console.warn(`Could not load ${id}: ${e.message}`));
+    }
+    return files.get(id);
+  };
+  const playFile = (id, to) => {
+    const buffer = sample(id);
+    if (buffer) return begin(buffer, to);
+    // the first time it is still on its way: play it when it lands, unless the moment has passed
+    const asked = ctx.currentTime;
+    const wait = setInterval(() => {
+      const ready = files.get(id);
+      if (ready || ctx.currentTime - asked > 1) clearInterval(wait);
+      if (ready) begin(ready, to);
+    }, 30);
+  };
+  const begin = (buffer, to, loop = false) => {
+    const s = ctx.createBufferSource();
+    s.buffer = buffer;
+    s.loop = loop;
+    s.connect(to);
+    s.start();
+    return s;
+  };
+  let song = null; // a library file playing as music
   const sounds = {
     hit: () => { tone('square', 240, 80, 0.12, 0.08); hiss(0.08, 2400, 0.08); },
     jump: () => tone('sine', 220, 520, 0.14, 0.07),
@@ -389,12 +419,13 @@ function createAudio() {
     /** A sound name, or { name, pan, gain } for one that comes from somewhere. */
     play(sound) {
       if (ctx?.state !== 'running' || !buses) return;
-      if (typeof sound === 'string') return void sounds[sound]?.();
+      if (typeof sound === 'string') return void (isAsset(sound) ? playFile(sound, buses.sfx) : sounds[sound]?.());
       const g = ctx.createGain(), p = ctx.createStereoPanner();
       g.gain.value = sound.gain;
       p.pan.value = sound.pan;
       p.connect(g).connect(buses.sfx);
       out = p;
+      if (isAsset(sound.name)) { playFile(sound.name, p); return void (out = buses.sfx); }
       try { sounds[sound.name]?.(); } finally { out = buses.sfx; }
     },
     /** Once a frame: volumes, and the next fifth of a second of music. */
@@ -405,8 +436,15 @@ function createAudio() {
         tune = world.music;
         beat = 0;
         nextAt = ctx.currentTime;
+        song?.stop();
+        song = null;
       }
       if (!tune) return;
+      if (tune.asset) {
+        const buffer = song ? null : sample(tune.asset);
+        if (buffer) song = begin(buffer, buses.music, true);
+        return;
+      }
       const step = 30 / tune.bpm; // eighth notes
       if (nextAt < ctx.currentTime) nextAt = ctx.currentTime;
       while (nextAt < ctx.currentTime + 0.2) {

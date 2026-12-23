@@ -6,6 +6,7 @@ import { createFx } from './fx.js';
 import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
+import { installAssets } from './assets.js';
 import { installControls, LOOKING } from './controls.js';
 
 const MAX_DT = 0.05;
@@ -1453,6 +1454,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.play = createPlay(world);
   const stepAi = installWorldAi(world);
   const stepAnim = installAnim(world);
+  installAssets(world);
   const controls = installControls(world, { walk, pushOut, clamp });
   return world;
 }

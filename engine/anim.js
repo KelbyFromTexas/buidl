@@ -1,6 +1,8 @@
 // world.anim: tweens, clip blending, inverse kinematics and retargeting. Also the music and
 // volume settings, which the browser half plays.
 
+import { isAsset } from './assets.js';
+
 export const TUNES = {
   happy: { bpm: 120, lead: [72, null, 76, 79, 76, null, 74, null, 72, 74, 76, null, 79, null, null, null], bass: [48, null, null, null, 53, null, null, null, 55, null, null, null, 48, null, null, null] },
   calm: { bpm: 72, lead: [69, null, null, 72, null, null, 76, null, 74, null, null, 72, null, null, null, null], bass: [45, null, null, null, null, null, null, null, 41, null, null, null, null, null, null, null] },
@@ -26,6 +28,7 @@ export function installAnim(world) {
   world.audio = {
     /** A tune name ('happy', 'calm', 'battle', 'mystery'), { bpm, lead, bass } with MIDI notes, or null. */
     music(tune) {
+      if (isAsset(tune)) { world.music = { asset: tune }; return; }
       const spec = typeof tune === 'string' ? (Object.hasOwn(TUNES, tune) ? TUNES[tune] : null) : tune;
       world.music = spec ? { bpm: Math.max(40, Math.min(240, Number(spec.bpm) || 100)), lead: spec.lead ?? [], bass: spec.bass ?? [] } : null;
     },

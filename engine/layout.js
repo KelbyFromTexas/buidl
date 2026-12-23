@@ -2,6 +2,8 @@
 // It is applied after the game has built its world. Things the code made are recognised by kind and by where
 // the code first put them, so edits elsewhere in the code do not disturb them.
 
+import { isAsset } from './assets.js';
+
 /** What the editor can add. Each gets the kit and { at, rot, scale }. */
 export const PIECES = {
   tree: (k, o) => k.tree({ ...o, kind: 'round' }),
@@ -52,7 +54,7 @@ export function cleanLayout(raw) {
   });
   const added = unique(list(o.added, MOST.added).flatMap((e) => {
     const what = text(e.what, 48);
-    if (!isName(e.id) || !(Object.hasOwn(PIECES, what) || /^prefab:[\w -]{1,40}$/.test(what))) return [];
+    if (!isName(e.id) || !(Object.hasOwn(PIECES, what) || /^prefab:[\w -]{1,40}$/.test(what) || isAsset(what.slice(6)) && /^asset:.*(glb|png|jpg|webp)$/.test(what))) return [];
     return [{ id: e.id, what, ...place(e), ...(e.text ? { text: text(e.text, 48) } : {}), ...(Number.isInteger(e.color) && e.color >= 0 && e.color <= 0xffffff ? { color: e.color } : {}) }];
   }));
   const land = (Array.isArray(o.land) ? o.land : []).filter((s) => Array.isArray(s) && s.length === 4 && s.every(Number.isFinite)).slice(0, MOST.land)
@@ -89,7 +91,10 @@ export function describeLayout(layout) {
   const out = [];
   if (added.length) {
     const count = {};
-    for (const a of added) count[a.what] = (count[a.what] ?? 0) + 1;
+    for (const a of added) {
+      const name = a.what.startsWith('asset:') ? `"${(a.text ?? 'asset').replace(/["<>]/g, '')}" from the library` : a.what;
+      count[name] = (count[name] ?? 0) + 1;
+    }
     out.push(`added ${Object.entries(count).map(([k, n]) => `${n} ${k}`).join(', ')}`);
   }
   if (moved.length) out.push(`moved or removed ${moved.length} things the code makes`);
@@ -183,7 +188,12 @@ export function createStage(world) {
         object.scale.setScalar(a.s);
         return { key: `a:${a.id}`, entry: a, object, entity };
       }
-      object = PIECES[a.what] ? PIECES[a.what](world.kit, o, a) : shape(a, o);
+      if (a.what.startsWith('asset:')) {
+        const id = a.what.slice(6);
+        object = id.endsWith('.glb') ? world.model(id, o) : world.picture(id, o);
+        // a picture is sized by its own shape, so it sits in a group that the editor can scale
+        if (object.isSprite) { const g = new THREE.Group(); g.position.set(a.x, ground(a.x, a.z), a.z); object.position.set(0, 0.75, 0); g.add(object); world.add(g); object = g; }
+      } else object = PIECES[a.what] ? PIECES[a.what](world.kit, o, a) : shape(a, o);
       object.rotation.y = a.r;
       object.scale.setScalar(a.s);
       if (a.h !== undefined) object.position.y = ground(a.x, a.z) + a.h;
@@ -263,7 +273,7 @@ export function createStage(world) {
     items() {
       return [
         ...originals.filter((i) => !claimed.get(i.key)?.gone).map((i) => ({ key: i.key, label: i.k.replace('thing:', ''), group: 'From the code', object: i.object })),
-        ...extras.map((e) => ({ key: e.key, label: e.entry.what.replace('prefab:', ''), group: 'Added', object: e.object })),
+        ...extras.map((e) => ({ key: e.key, label: (e.entry.what.startsWith('asset:') && e.entry.text) || e.entry.what.replace(/^(prefab|asset):/, ''), group: 'Added', object: e.object })),
       ];
     },
     object: (key) => (key.startsWith('a:') ? extras.find((e) => e.key === key)?.object : originals.find((i) => i.key === key)?.object),

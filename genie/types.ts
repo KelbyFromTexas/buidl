@@ -14,6 +14,8 @@ export type WishInput = {
   history: { wish: string; summary: string }[];
   /** Lasting facts noted on earlier wishes. */
   memory?: string[];
+  /** Files in the owner's library that a game may use. */
+  assets?: { id: string; name: string; kind: string; clips?: string[] }[];
   /** Who is wishing: their add-on library is theirs alone. */
   owner?: string;
   onEvent: (e: GenieEvent) => void;

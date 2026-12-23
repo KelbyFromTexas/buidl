@@ -1,7 +1,7 @@
 # Genie engine reference
 
 A game is one ES module, `game.js`. The only imports are `three` and `three/addons/...`.
-There is no network, no DOM UI and no asset loading: build shapes from three.js geometry,
+There is no network and no DOM UI. The only files are the owner's own (`world.model` and friends, below): otherwise build shapes from three.js geometry,
 text from `world.hud`, sound from `world.sound`.
 `world.kit` (below) has ready-made cartoon scenery, animals and toys: use it before hand-building meshes.
 Build on what the game already has; anything others should see must be `shared`, a thing or an event.
@@ -71,6 +71,7 @@ Set fields in setup or any time.
 | `actionLabel` | `'ACT'` | its label, e.g. `'FIRE'` |
 | `markers` | `true` | arrows on the screen edge toward far friends and balls out of view |
 | `avatars` | `true` | `false` hides all player avatars |
+| `genie` | `true` | `false` hides the genie, e.g. during a film |
 | `emotes` | `true` | `false` turns off keys 1-4 and the touch emote button |
 
 More values of `mode`:
@@ -361,6 +362,16 @@ on the host or only after a local input).
 - Never loop without an end; keep lights under about 8 and meshes under about 1500 (use `InstancedMesh` for more).
 - No `document`, `window`, `fetch`, images or fonts. WebRTC is removed, and parsing HTML or SVG from a string
   (`innerHTML`, `DOMParser`, `SVGLoader.parse`) is blocked: build shapes with `THREE.Shape` and geometry.
+
+## Files from the owner's library
+Only for ids listed in `<library>`. All return at once and fill in when the file arrives; a wrong id shows nothing.
+- `world.model(id, { at: [x,z], y, rot, scale, height, solid = true, play, clips, add, onLoad })`: a Group standing on the
+  ground, `height` metres tall. It moves like any object. `model.userData.play('Walk', fade)` switches its animation
+  (an idle clip starts by itself; `userData.clips` lists names once loaded). `clips: [otherId]` borrows animations from
+  another file made for the same skeleton. Use `add: false, solid: false` inside a `world.thing` `make`.
+- `world.picture(id, { at, y, height })`: a picture that faces the camera. `world.texture(id, { repeat, pixels })`: a
+  texture for a material's `map`.
+- `world.sound(id, { at })` plays a sound file; `world.audio.music(id)` loops one as music.
 
 ## Arranged by hand
 The owner can move, add and delete things in a visual editor. That is kept in one `export const layout = {...};` line, applied

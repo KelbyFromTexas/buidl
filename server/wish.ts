@@ -1,5 +1,6 @@
 // One genie run, streamed to the owner as server-sent events.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { takeGenieRun } from './limits.ts';
@@ -16,10 +17,14 @@ export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: numbe
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   plan?(goal: string, signal?: AbortSignal): Promise<string[]>;
+  drawPicture?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer>;
+  makeEffect?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal): Promise<Buffer>;
+  photograph?(assetId: string): Promise<Buffer | undefined>;
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal): Promise<Playtest & { screenshot?: Buffer }>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
+    assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
 };
@@ -138,6 +143,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
             wish: text,
             history: await wishHistory(game.id),
             memory: await projectMemory(game.id),
+            assets: (await listAssets(user.id)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
             signal: abort.signal,
             // 'done' and 'error' are the server's to send.
             onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error') emit(e); },

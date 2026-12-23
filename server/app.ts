@@ -8,6 +8,9 @@ import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { createMaker, findBlender } from './make.ts';
+import type { MakerOptions } from './make.ts';
+import { takeGenieRun } from './limits.ts';
 import { createWisher, loadGenieModule } from './wish.ts';
 import type { GenieLoader } from './wish.ts';
 
@@ -17,6 +20,7 @@ export type ServerOptions = {
   engineDir?: string; threeDir?: string; webDir?: string;
   privyAppId?: string; privyKey?: string;
   loadGenie?: GenieLoader;
+  maker?: Partial<MakerOptions>;
   dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
   writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
   helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -80,8 +84,17 @@ export async function startServers(o: ServerOptions = {}) {
     concurrency: o.genieConcurrency ?? num(env.GENIE_CONCURRENCY, 4),
     timeoutMs: o.genieTimeoutMs ?? 21 * 60_000, // past the genie's own 20 minute limit, which says more
   });
+  const maker = createMaker({
+    load: o.loadGenie ?? loadGenieModule,
+    takeFree: (user, ip) => takeGenieRun(user, ip, o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50), o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50), o.globalDailyLimit ?? num(env.GENIE_GLOBAL_DAILY_LIMIT, 200)),
+    meshyKey: env.MESHY_API_KEY, elevenKey: env.ELEVENLABS_API_KEY,
+    // Blender opens files from strangers, so a server others can reach has to ask for it by name
+    blender: env.GENIE_BLENDER || (['localhost', '127.0.0.1'].includes(new URL(appOrigin).hostname) && ['localhost', '127.0.0.1', '::1'].includes(host) ? findBlender() : null),
+    paidPerDay: num(env.PAID_MAKES_PER_DAY, 20), paidPerUser: num(env.PAID_MAKES_PER_USER, 5),
+    ...o.maker,
+  });
   const api = createApi({
-    auth, wisher, appOrigin, gameOrigin, allowedOrigins,
+    auth, maker, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -123,6 +136,7 @@ export async function startServers(o: ServerOptions = {}) {
     appOrigin, gameOrigin, port, gamePort,
     async close(): Promise<void> {
       wisher.abortAll();
+      maker.stop();
       rooms.close();
       const closed = [appServer, gameServer].map((s) => new Promise<void>((r) => s.close(() => r())));
       appServer.closeAllConnections();
