@@ -67,9 +67,22 @@ export function installAnim(world) {
     const inner = new THREE.AnimationMixer(root);
     const actions = new Map(clips.map((c) => [c.name, inner.clipAction(c)]));
     let current = null;
+    // Tools give clips names like 'Armature|walking_man|baselayer', so 'Walk' also finds a clip with a word that starts so.
+    const found = new Map();
+    function find(name) {
+      if (actions.has(name)) return name;
+      if (!found.has(name)) {
+        const want = String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const words = (c) => ` ${c.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+        const names = [...actions.keys()];
+        found.set(name, want ? names.find((c) => words(c).includes(` ${want} `)) ?? names.find((c) => words(c).includes(` ${want}`)) : undefined);
+      }
+      return found.get(name);
+    }
     const handle = {
       get current() { return current; },
-      play(name, fade = 0.2, { loop = true } = {}) {
+      play(wanted, fade = 0.2, { loop = true } = {}) {
+        const name = find(wanted);
         const next = actions.get(name);
         if (!next || name === current) return;
         next.reset().setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity).play();
@@ -78,7 +91,7 @@ export function installAnim(world) {
         current = name;
       },
       /** Blend by hand: weight('run', 0.3) on a clip that is already playing or not. */
-      weight(name, value) { actions.get(name)?.play().setEffectiveWeight(clamp01(value)); },
+      weight(name, value) { actions.get(find(name))?.play().setEffectiveWeight(clamp01(value)); },
       stop() { inner.stopAllAction(); mixers.delete(handle); },
       update(dt) { inner.update(dt); },
     };

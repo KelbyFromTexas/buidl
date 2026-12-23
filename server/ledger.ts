@@ -97,7 +97,7 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
       const r = rules(game), b = balance(game), h = held(game);
       const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };
       return {
-        on: !!r.on_, test: true, markup, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
+        on: !!r.on_, test: true, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
         usualWish: usual.n === null ? null : text(Math.round(usual.n)),
         lines: lines(game, 100).map((l) => ({ n: l.n, kind: l.kind, amount: text(l.amount), note: l.note, at: l.at, after: text(l.after) })),
       };

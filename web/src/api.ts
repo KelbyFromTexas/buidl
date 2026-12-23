@@ -70,7 +70,7 @@ export type Shop = Omit<TokenSettings, 'door' | 'rewardsPerDay'> & { owned: Reco
 export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; totals: { sold: number; burned: number; rewards: number } };
 
 export type Budget = {
-  on: boolean; test: boolean; markup: number; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
+  on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
   offers: Offer[]; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
 };
 

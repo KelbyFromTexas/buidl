@@ -409,7 +409,7 @@ on the host or only after a local input).
 ## Files from the owner's library
 Only for ids listed in `<library>`. All return at once and fill in when the file arrives; a wrong id shows nothing.
 - `world.model(id, { at: [x,z], y, rot, scale, height, solid = true, play, clips, add, onLoad })`: a Group standing on the
-  ground, `height` metres tall. It moves like any object. `model.userData.play('Walk', fade)` switches its animation
+  ground, `height` metres tall. It moves like any object. `model.userData.play('Walk', fade)` switches its animation (part of a name will do)
   (an idle clip starts by itself; `userData.clips` lists names once loaded). `clips: [otherId]` borrows animations from
   another file made for the same skeleton. Use `add: false, solid: false` inside a `world.thing` `make`.
 - `world.picture(id, { at, y, height })`: a picture that faces the camera. `world.texture(id, { repeat, pixels })`: a

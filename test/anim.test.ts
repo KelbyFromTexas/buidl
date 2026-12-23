@@ -9,6 +9,17 @@ const run = (world: any, seconds: number) => {
   for (let i = 0; i < Math.round(seconds * 60); i++) step(world, {}, 1 / 60);
 };
 
+test('a clip is found by a plain word, whatever a tool called it', () => {
+  const world = make();
+  const names = ['Armature|clip0|baselayer', 'Armature|walking_man|baselayer', 'Armature|running|baselayer', 'mixamo.com|SwordSlash', 'Grunt'];
+  const m = world.anim.mixer(new THREE.Group(), names.map((n) => world.anim.clip(n, { arm: [[0, [0, 0, 0]], [1, [0, 0, 1]]] })));
+  for (const [ask, got] of [['Walk', 1], ['run', 2], ['walking_man', 1], ['slash', 3], ['Sword Slash', 3], [names[2], 2]] as const) {
+    m.play(ask, 0);
+    assert.equal(m.current, names[got], String(ask));
+  }
+  for (const none of ['fly', '', undefined, 'unt', '.*']) { m.play(none); assert.equal(m.current, names[2], `${none} changes nothing`); }
+});
+
 test('tweens arrive and clips blend on named parts', () => {
   const world = make();
   const root = new THREE.Group(), arm = new THREE.Group(), other = new THREE.Group();

@@ -75,7 +75,7 @@ function model(b: Buffer): Facts {
     const from = end + 8 + (Number(view?.byteOffset) || 0);
     if (!view || !picture(b.subarray(from, from + Number(view.byteLength)))) throw bad('A texture in the model is not a PNG, JPEG or WebP');
   }
-  const clips = list(j.animations).slice(0, 40).map((a, i) => cleanText(a?.name, 40) || `clip ${i + 1}`);
+  const clips = list(j.animations).slice(0, 40).map((a, i) => cleanText(String(a?.name ?? '').split('|').find((p) => p && !/^(armature|rig|root|scene|base ?layer)$/i.test(p)), 40) || `clip ${i + 1}`);
   return { ext: 'glb', kind: 'model', triangles, ...(clips.length ? { clips } : {}) };
 }
 
