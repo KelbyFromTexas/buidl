@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path';
 import type { Addon } from '../engine/addons.js';
 import type { WishInput, WishResult } from './types.ts';
+import { GAMEPLAY_TEST_POLICY_VERSION } from './gameplay-playtest.ts';
 import { loadSkillCatalog } from './professional-skills.ts';
 
 const MAX_ENTRIES = 300;
@@ -15,7 +16,8 @@ type Entry = { result: WishResult; games: string[] };
 export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<string> {
   const [engine, { fingerprint }] = await Promise.all([readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8'), loadSkillCatalog()]);
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
-  const context = [3, engine, fingerprint, o.owner, addons, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  // Version 4 invalidates entries granted before gameplay verification.
+  const context = [4, GAMEPLAY_TEST_POLICY_VERSION, engine, fingerprint, o.owner, addons, o.code, o.wish, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 

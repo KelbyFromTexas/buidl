@@ -1,0 +1,72 @@
+/** A wish cannot turn a failed objective check into an unverified smoke test by deleting it. */
+import { readPlaytest } from './gameplay-playtest.ts';
+import type { GameplayReport, PlaytestStep } from './gameplay-playtest.ts';
+import type { TestResult } from './test-game.ts';
+
+function read(code: string): { steps?: PlaytestStep[]; error?: string } {
+  try { return { steps: readPlaytest(code) }; }
+  catch (error) { return { error: (error as Error).message }; }
+}
+
+/** Per wish, not per test/profile. Legacy games may still be observed without a contract.
+ * Once a valid contract exists, keep a contract. Failed assertion names are sticky within
+ * the repair run; changing inputs/timing/expectation for the intended game is still possible.
+ * This is a regression guard, not independent verification of arbitrary gameplay semantics. */
+export function createCandidateQualityGate(base: string) {
+  let required = !!read(base).steps;
+  let actionRequired = false;
+  const failedNames = new Set<string>();
+  const sourceErrors = (steps: PlaytestStep[] | undefined, malformed?: string) => {
+    if (malformed) return [malformed];
+    if (required && !steps) return ['A declarative gameplay playtest contract is required for this build. Include real objective assertions; deleting the contract cannot resolve a failed gameplay check.'];
+    if (!steps) return [];
+    if (actionRequired && !steps.some(step => step.key || step.click)) return ['The gameplay contract for this build must include at least one player-input assertion (key or click) demonstrating a real gameplay effect.'];
+    const names = new Set(steps.map(step => step.name));
+    return [...failedNames].filter(name => !names.has(name)).map(name => `Retain the failed gameplay assertion ${JSON.stringify(name)} during repair; deleting it is not a fix.`);
+  };
+  return {
+    requireContract() { required = true; actionRequired = true; },
+    /** Used to invalidate older passing candidates when a later attempt reveals an additional check. */
+    acceptsSource(candidate: string): boolean {
+      const { steps, error } = read(candidate);
+      return !sourceErrors(steps, error).length;
+    },
+    check(candidate: string, result: TestResult): TestResult {
+      const { steps, error } = read(candidate);
+      if (steps) required = true;
+      const errors = sourceErrors(steps, error);
+      const report = result.gameplay;
+      if (steps) {
+        // Check only declarative assertion names, not generic sampling observations.
+        for (const step of steps) {
+          const observed = report?.contract ? report.checks.slice(-steps.length).find(check => check.name === step.name) : undefined;
+          if (observed?.status !== 'passed') {
+            // Do not lock the assertion on infrastructure/runtime failure before it ran.
+            if (observed?.status === 'failed') failedNames.add(step.name);
+            if (result.ok) errors.push(`Gameplay assertion ${JSON.stringify(step.name)} did not pass (${observed?.status ?? 'not observed'}).`);
+          }
+        }
+      }
+      return errors.length ? { ...result, ok: false, errors: [...new Set([...result.errors, ...errors])].slice(0, 12) } : result;
+    },
+  };
+}
+
+/** User-facing evidence without raw strings or state labels authored by game code. */
+export function gameplayStatus(report: GameplayReport): string {
+  const passed = report.checks.filter(check => check.status === 'passed').length;
+  const failed = report.checks.filter(check => check.status === 'failed').length;
+  const unverified = report.checks.length - passed - failed;
+  return `Gameplay: ${passed} checks observed, ${failed} failed, ${unverified} unverified. ${report.contract ? 'Includes game assertions.' : 'No objective contract; completion unverified.'}`;
+}
+
+export type CandidateQualityGate = ReturnType<typeof createCandidateQualityGate>;
+
+/** Conservative explicit intent only. Art/graphics/menus and ambiguous descriptions stay informational.
+ * The model path still receives the full user goal; this just requires observable objective evidence. */
+export function requiresGameplayContract(wish: string): boolean {
+  const goal = wish.split(/\n\s*<(?:(?:error|selected|context|constraint|editor)_)/i)[0]!.slice(0, 2000);
+  const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
+  return builds.some(m => !/\b(?:for|of|in|from|with|character|asset|art|sprite|menu|logo|poster|icon|thumbnail|banner|screen|texture|model)\b/i.test(m[1]!))
+    || /\b(?:add|implement|build|create|introduce)\s+(?:a\s+|an\s+|the\s+)?(?:scoring system|win condition|lose condition|round loop|lap timer|checkpoint system|quest system|collectible counter)\b/i.test(goal);
+}
