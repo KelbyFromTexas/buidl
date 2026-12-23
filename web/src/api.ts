@@ -1,4 +1,4 @@
-import { getToken, signOut, type Config } from './auth.ts';
+import { getToken, signOut, type Config, type User } from './auth.ts';
 import { sseParser, type GenieEvent } from './protocol.ts';
 
 export type Game = {
@@ -52,6 +52,10 @@ export type Playtest = {
   ok: boolean; errors: string[]; screenshot?: string;
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
 };
+
+export type Network = { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean };
+export type Holdings = { sol: string; tokens: { mint: string; amount: string; decimals: number; name: string; symbol: string; nft: boolean }[] };
+export type Prepared = { tx: string; lastValid: string; fee: string; sponsored: boolean; opensAccount: boolean; token: { mint: string; symbol: string; decimals: number } | null };
 
 export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
 export type Pack = {
@@ -129,6 +133,14 @@ export const api = {
   removePack: (id: string) => send(`/api/packs/${id}`, undefined, 'DELETE'),
   earnings: () => get<{ currency: string; amount: number; why: string }[]>('/api/me/earnings'),
   shares: (id: string) => get<{ parts: { name: string; why: string; percent: number }[]; notForSale: string[] }>(`${g(id)}/shares`),
+  wallets: () => get<{ address: string; at: number }[]>('/api/wallets'),
+  walletAsk: (address: string) => post<{ text: string; nonce: string }>('/api/wallets/ask', { address }),
+  walletProve: (nonce: string, signature: string) => post<{ user: User; token?: string }>('/api/wallets/prove', { nonce, signature }),
+  unlinkWallet: (address: string) => send(`/api/wallets/${address}`, undefined, 'DELETE'),
+  holdings: (network: string, address: string) => get<Holdings>(`/api/chain/${network}/holdings/${address}`),
+  prepare: (network: string, want: object) => post<Prepared>(`/api/chain/${network}/prepare`, want),
+  sendTx: (network: string, tx: string) => post<{ signature: string }>(`/api/chain/${network}/send`, { tx }),
+  txStatus: (network: string, signature: string, last: string) => get<{ status: string }>(`/api/chain/${network}/status/${signature}?last=${last}`),
   keys: () => get<Key[]>('/api/keys'),
   makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),

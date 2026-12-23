@@ -9,6 +9,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
+import type { Chain, Intent } from './chain.ts';
+import * as wallets from './wallets.ts';
 import * as keys from './keys.ts';
 import * as packs from './packs.ts';
 import { library } from '../genie/library.ts';
@@ -27,7 +29,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
-  auth: Auth; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
+  auth: Auth; chain: Chain; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean;
 };
@@ -80,6 +82,7 @@ export function createApi(o: ApiOptions) {
   const writes = rateLimiter(o.writesPerMinute, 60_000);
   const guests = rateLimiter(o.guestsPerMinute, 60_000);
   const reads = rateLimiter(o.readsPerMinute, 60_000);
+  const chainCalls = rateLimiter(120, 60_000); // each one asks a node that has limits of its own
   const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
 
   const byKey = new WeakMap<IncomingMessage, User>(); // requests made with a key, already checked
@@ -145,7 +148,7 @@ export function createApi(o: ApiOptions) {
     };
 
     if (is('GET', 'config')) {
-      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await o.wisher.mode() });
+      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await o.wisher.mode(), networks: o.chain.networks });
     }
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
@@ -159,6 +162,32 @@ export function createApi(o: ApiOptions) {
       if (is('GET', 'keys')) return sendJson(res, 200, await keys.listKeys(user.id));
       if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes)); }
       if (is('DELETE', 'keys/:')) { await keys.removeKey(user.id, arg!); return sendJson(res, 200, {}); }
+    }
+    if (head === 'wallets') {
+      const user = viewer(req);
+      if (is('POST', 'wallets/ask')) return sendJson(res, 200, wallets.challenge(o.appOrigin, (await readBody(req)).address, user));
+      if (is('POST', 'wallets/prove')) {
+        if (!guests(ip)) throw new HttpError(429, 'Slow down');
+        const body = await readBody(req);
+        const owner = await wallets.prove(body.nonce, body.signature, user);
+        return sendJson(res, 200, user ? { user } : o.auth.issue(owner));
+      }
+      const me = signedIn(req);
+      if (is('GET', 'wallets')) return sendJson(res, 200, await wallets.walletsOf(me.id));
+      if (is('DELETE', 'wallets/:')) { await wallets.unlink(me.id, arg!); return sendJson(res, 200, {}); }
+    }
+    if (head === 'chain') {
+      const me = signedIn(req);
+      if (!chainCalls(ip)) throw new HttpError(429, 'Slow down');
+      if (is('GET', 'chain/:/holdings/:')) return sendJson(res, 200, await o.chain.holdings(arg, parts[3]));
+      if (is('GET', 'chain/:/status/:')) return sendJson(res, 200, await o.chain.status(arg, parts[3], url.searchParams.get('last')));
+      if (is('POST', 'chain/:/prepare')) {
+        const w = await readBody(req);
+        if (!['send', 'session', 'end', 'spend'].includes(w.do as string)) throw new HttpError(400, 'Unknown request');
+        return sendJson(res, 200, await o.chain.prepare(arg, me.id, w as unknown as Intent));
+      }
+      if (is('POST', 'chain/:/send')) return sendJson(res, 200, await o.chain.send(arg, (await readBody(req)).tx));
+      throw new HttpError(404, 'Not found');
     }
     if (is('GET', 'addons')) return sendJson(res, 200, (await library(signedIn(req).id)).map(({ name, title }) => ({ name, title })));
     if (is('POST', 'addons')) {

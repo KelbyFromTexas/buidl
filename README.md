@@ -66,7 +66,7 @@ colossus boss fight), `server/`, `genie/`, `web/`. `CONTRACT.md` describes how t
 
 ## What is not included
 
-- **No coin, token, payments or transactions.** Privy only signs people in.
+- **No coin or token of its own, and no real-money sending** unless `SOLANA_MAINNET_SENDS=1`. See Wallets.
 - No pump.fun or livestream integration.
 - No uploaded art, models or audio: games are built from code and synth sounds.
 - No moderation of wishes or game content beyond the model's instructions.
@@ -129,3 +129,17 @@ which packs the version really uses; the game then credits them, also when remix
 `/tools` makes keys (`gk_…`, stored as hashes, one year). `server/keys.ts` lists what each permission may call; a route that is
 not listed there is closed to keys. `sdk/genie.mjs` is one file without dependencies: a library, a command line and an MCP server.
 The site hands it out at `/api/sdk`.
+
+## Wallets
+
+- Any Solana browser wallet (Wallet Standard) can sign in or be added to an account on the profile page. The player signs
+  a sentence that names this site; the server checks it, once, within five minutes.
+- Games use `world.wallet` (see `engine/API.md`). They can only ask for five things: connect, send, start a limited play
+  session, spend within it, end it. The server builds the transaction and tries it out; the app shows it outside the game's
+  frame; the wallet signs; the server passes it on and the page watches until it is done, failed or expired.
+- A play session is a token allowance for a throwaway key kept in the tab. The chain enforces the amount. The page keeps the
+  receiver and the time; closing the tab loses the key.
+- The site never holds a player's key. With `SOLANA_SPONSOR=1` it holds one key of its own (`data/sponsor.json`) that pays
+  fees on test networks. That covers what other chains call account abstraction: paid-for fees and limited keys.
+- Tokens with transfer fees, hooks, freezes by delegate and the like are refused.
+- `test/chain.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).

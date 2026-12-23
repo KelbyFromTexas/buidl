@@ -26,7 +26,17 @@ export type Selected = {
   what: string; name: string; text: string; does: string;
 };
 
+/** What a game may ask of the player's wallet. Every one but refresh and spend is shown to the player first. */
+export type WalletAsk =
+  | { do: 'connect' }
+  | { do: 'refresh' }
+  | { do: 'end' }
+  | { do: 'send'; to: string; amount: string; mint?: string; note: string }
+  | { do: 'session'; to: string; amount: string; mint: string; minutes: number; note: string }
+  | { do: 'spend'; amount: string };
+
 export type FrameMessage =
+  | { type: 'wallet'; id: number; ask: WalletAsk | null }
   | { type: 'scene'; data: SceneInfo }
   | { type: 'layout'; layout: Record<string, unknown> }
   | { type: 'undo'; redo: boolean }
@@ -44,6 +54,24 @@ import { cleanLayout } from '../../engine/layout.js';
 const encoder = new TextEncoder();
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const AMOUNT = /^\d{1,20}(\.\d{1,18})?$/;
+function parseAsk(a: unknown): WalletAsk | null {
+  if (!isObject(a)) return null;
+  if (a.do === 'connect' || a.do === 'refresh' || a.do === 'end') return { do: a.do };
+  if (typeof a.amount !== 'string' || !AMOUNT.test(a.amount)) return null;
+  if (a.do === 'spend') return { do: 'spend', amount: a.amount };
+  if (typeof a.to !== 'string' || !ADDRESS.test(a.to)) return null;
+  const mint = typeof a.mint === 'string' && ADDRESS.test(a.mint) ? a.mint : undefined;
+  if (a.mint !== undefined && !mint) return null;
+  // the game's words, without anything that could hide or reorder the rest of the line
+  const note = typeof a.note === 'string' ? a.note.replace(/[^\P{C}]|\p{Default_Ignorable_Code_Point}/gu, '').slice(0, 80) : '';
+  if (a.do === 'send') return { do: 'send', to: a.to, amount: a.amount, mint, note };
+  if (a.do !== 'session' || !mint) return null;
+  const minutes = typeof a.minutes === 'number' && a.minutes >= 1 ? Math.min(240, Math.round(a.minutes)) : 30;
+  return { do: 'session', to: a.to, amount: a.amount, mint, minutes, note };
+}
+
 /** Validates a message from the game frame. Anything unexpected is dropped. */
 export function parseFrameMessage(data: unknown): FrameMessage | null {
   if (!isObject(data) || data.genie !== 1) return null;
@@ -54,6 +82,7 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
     if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
     return { type: 'where', at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw } as Place };
   }
+  if (data.type === 'wallet') return Number.isSafeInteger(data.id) ? { type: 'wallet', id: data.id as number, ask: parseAsk(data.ask) } : null;
   if (data.type === 'layout') return { type: 'layout', layout: cleanLayout(data.layout) };
   if (data.type === 'undo') return { type: 'undo', redo: data.redo === true };
   if (data.type === 'scene') {

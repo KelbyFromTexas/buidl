@@ -1,7 +1,7 @@
 import { createStore } from './store.ts';
 
 export type User = { id: string; name: string };
-export type Config = { gameOrigin: string; privyAppId: string | null; genie: 'api' | 'claude-cli' | 'off' };
+export type Config = { gameOrigin: string; privyAppId: string | null; genie: 'api' | 'claude-cli' | 'off'; networks: { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean }[] };
 
 type State = {
   user: User | null;
@@ -106,9 +106,14 @@ export async function guestSignIn(name: string) {
   });
   const body = await res.json().catch(() => null);
   if (!res.ok || !body?.token || !body?.user?.id) throw new Error(body?.error || 'Could not sign in');
-  guestToken = body.token;
-  save({ mode: 'guest', token: body.token, user: body.user });
-  signedIn(body.user, 'guest');
+  adoptSession(body.token, body.user);
+}
+
+/** Signs in with a token of our own server: a guest, or somebody who proved a wallet. */
+export function adoptSession(token: string, user: User) {
+  guestToken = token;
+  save({ mode: 'guest', token, user });
+  signedIn(user, 'guest');
 }
 
 export function startPrivyLogin() {

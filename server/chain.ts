@@ -1,0 +1,254 @@
+// Solana, for games. The server builds every transaction from a few named wishes, tries it out, and passes on what
+// the player's own wallet signed. It holds no player's key. The one key it may hold pays fees, on test networks only.
+import * as k from '@solana/kit';
+import { getTransferSolInstruction } from '@solana-program/system';
+import * as t from '@solana-program/token';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { HttpError } from './errors.ts';
+import { dataDir } from './files.ts';
+import { takePaidRun } from './limits.ts';
+import { cleanText } from './store.ts';
+
+export type Network = { id: string; name: string; url: string; test: boolean; sends: boolean };
+export type Holding = { mint: string; amount: string; decimals: number; name: string; symbol: string; nft: boolean };
+export type Intent =
+  | { do: 'send'; from: string; to: string; amount: string; mint?: string }
+  | { do: 'session'; from: string; key: string; amount: string; mint: string }
+  | { do: 'end'; from: string; mint: string }
+  | { do: 'spend'; from: string; key: string; to: string; amount: string; mint: string };
+export type Prepared = { tx: string; network: string; lastValid: string; fee: string; sponsored: boolean; opensAccount: boolean; token: { mint: string; symbol: string; decimals: number } | null };
+
+const TOKEN_2022 = k.address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
+const METADATA = k.address('metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s');
+const PROGRAMS: k.Address[] = [t.TOKEN_PROGRAM_ADDRESS, TOKEN_2022];
+const MIN_SPONSOR = 20_000_000n; // lamports kept back, so sponsoring stops before the account is empty
+
+const NAMES: Record<string, { name: string; url: string; test: boolean }> = {
+  localnet: { name: 'Local test chain', url: 'http://127.0.0.1:8899', test: true },
+  devnet: { name: 'Solana test network', url: 'https://api.devnet.solana.com', test: true },
+  mainnet: { name: 'Solana', url: 'https://api.mainnet-beta.solana.com', test: false },
+};
+/** The real network can be looked at; sending there stays off until SOLANA_MAINNET_SENDS=1. */
+export function networksFromEnv(env = process.env): Network[] {
+  return (env.SOLANA_NETWORKS || 'devnet,mainnet').split(',').map((s) => s.trim()).filter((id) => Object.hasOwn(NAMES, id)).map((id) => {
+    const n = NAMES[id]!;
+    return { id, ...n, url: env[`SOLANA_${id.toUpperCase()}_URL`] || n.url, sends: n.test || env.SOLANA_MAINNET_SENDS === '1' };
+  });
+}
+
+const account = (s: unknown, what = 'address'): k.Address => {
+  if (typeof s !== 'string' || !k.isAddress(s)) throw new HttpError(400, `That is not a Solana ${what}`);
+  return s;
+};
+/** "1.5" with 6 decimals is 1500000. Text all the way, so nothing is ever rounded. */
+export function units(amount: unknown, decimals: number): bigint {
+  const m = /^(\d{1,20})(?:\.(\d{1,18}))?$/.exec(String(amount));
+  if (!m) throw new HttpError(400, 'The amount must be a plain number, like 1.5');
+  const part = (m[2] ?? '').replace(/0+$/, '');
+  if (part.length > decimals) throw new HttpError(400, `At most ${decimals} digits after the point`);
+  const n = BigInt(m[1]! + part.padEnd(decimals, '0'));
+  if (n <= 0n || n >= 1n << 64n) throw new HttpError(400, 'That amount is out of range');
+  return n;
+}
+export function shown(amount: bigint, decimals: number): string {
+  const s = amount.toString().padStart(decimals + 1, '0');
+  return decimals ? `${s.slice(0, -decimals)}.${s.slice(-decimals)}`.replace(/\.?0+$/, '') : s;
+}
+
+/** Name and symbol from a Metaplex metadata account: fixed places, then two length-prefixed texts. */
+function readNames(b: Buffer): { name: string; symbol: string } | null {
+  try {
+    if (b[0] !== 4) return null;
+    let at = 65;
+    const next = (max: number) => { const n = b.readUInt32LE(at); if (n > 200) throw new Error('long'); at += 4 + n; return cleanText(b.toString('utf8', at - n, at).replaceAll('\0', ''), max); };
+    return { name: next(40), symbol: next(12) };
+  } catch { return null; }
+}
+
+export type ChainOptions = { networks: Network[]; sponsor?: boolean; sponsorPerUser?: number; sponsorPerDay?: number };
+
+export function createChain(o: ChainOptions) {
+  const rpcs = new Map(o.networks.map((n) => [n.id, k.createSolanaRpc(n.url)]));
+  const names = new Map<string, { name: string; symbol: string }>();
+  let sponsor: Promise<k.KeyPairSigner> | null = null;
+
+  function on(id: unknown, sending = false) {
+    const net = o.networks.find((n) => n.id === id);
+    if (!net) throw new HttpError(400, 'That network is not available here');
+    if (sending && !net.sends) throw new HttpError(403, `Sending on ${net.name} is switched off. Use the test network.`);
+    return { net, rpc: rpcs.get(net.id)! };
+  }
+  /** Network trouble is the network's, and says so. */
+  async function ask<T>(request: { send(o?: { abortSignal?: AbortSignal }): Promise<T> }): Promise<T> {
+    try {
+      return await request.send({ abortSignal: AbortSignal.timeout(15_000) });
+    } catch (err) {
+      console.error('solana:', (err as Error).message);
+      throw new HttpError(502, 'Solana did not answer. Try again in a moment.');
+    }
+  }
+
+  function sponsorKey(): Promise<k.KeyPairSigner> {
+    return (sponsor ??= (async () => {
+      const file = path.join(dataDir(), 'sponsor.json');
+      const saved = await readFile(file, 'utf8').catch(() => null);
+      if (saved) return k.createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(saved)));
+      const pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
+      const secret = Buffer.from((await crypto.subtle.exportKey('pkcs8', pair.privateKey)).slice(-32));
+      const bytes = [...secret, ...new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))];
+      await mkdir(dataDir(), { recursive: true });
+      await writeFile(file, JSON.stringify(bytes), { flag: 'wx', mode: 0o600 });
+      await chmod(file, 0o600);
+      return k.createKeyPairSignerFromBytes(new Uint8Array(bytes));
+    })());
+  }
+
+  async function mintInfo(rpc: k.Rpc<k.SolanaRpcApi>, mint: k.Address) {
+    const { value } = await ask(rpc.getAccountInfo(mint, { encoding: 'jsonParsed' }));
+    const data = value?.data as any;
+    if (!value || !PROGRAMS.includes(value.owner) || data?.parsed?.type !== 'mint') throw new HttpError(400, 'That is not a token on this network');
+    // these can take a cut or run code of their own, so what the player is shown would not be what happens
+    const odd = (data.parsed.info.extensions ?? []).find((e: any) => ['transferFeeConfig', 'transferHook', 'confidentialTransferMint', 'permanentDelegate', 'nonTransferable', 'pausableConfig'].includes(e.extension));
+    if (odd) throw new HttpError(400, 'That token has special transfer rules, which games cannot use yet');
+    return { program: value.owner, decimals: data.parsed.info.decimals as number };
+  }
+  async function namesOf(network: string, rpc: k.Rpc<k.SolanaRpcApi>, mints: k.Address[]) {
+    const unknown = mints.filter((m) => !names.has(`${network} ${m}`)).slice(0, 100);
+    if (unknown.length) {
+      const enc = k.getAddressEncoder();
+      const pdas = await Promise.all(unknown.map(async (m) => (await k.getProgramDerivedAddress({ programAddress: METADATA, seeds: ['metadata', enc.encode(METADATA), enc.encode(m)] }))[0]));
+      const { value } = await ask(rpc.getMultipleAccounts(pdas, { encoding: 'base64' }));
+      if (names.size > 20_000) names.clear();
+      value.forEach((a, i) => {
+        const said = a && a.owner === METADATA ? readNames(Buffer.from((a.data as unknown as [string])[0], 'base64')) : null;
+        names.set(`${network} ${unknown[i]}`, said ?? { name: '', symbol: '' });
+      });
+    }
+    return (m: string) => names.get(`${network} ${m}`) ?? { name: '', symbol: '' };
+  }
+
+  return {
+    networks: o.networks.map(({ id, name, test, sends }) => ({ id, name, test, sends, sponsored: !!o.sponsor && test })),
+    sponsorAddress: async () => (o.sponsor ? (await sponsorKey()).address : null),
+
+    /** What an address holds. Things with a supply of one are NFTs. */
+    async holdings(network: unknown, owner: unknown): Promise<{ sol: string; tokens: Holding[] }> {
+      const { net, rpc } = on(network);
+      const who = account(owner);
+      const [sol, ...lists] = await Promise.all([ask(rpc.getBalance(who)), ...PROGRAMS.map((programId) => ask(rpc.getTokenAccountsByOwner(who, { programId }, { encoding: 'jsonParsed' })))]);
+      const held = new Map<string, { amount: bigint; decimals: number }>();
+      for (const { value } of lists) for (const a of value) {
+        const info = (a.account.data as any).parsed.info;
+        const amount = BigInt(info.tokenAmount.amount);
+        if (amount > 0n) held.set(info.mint, { amount: (held.get(info.mint)?.amount ?? 0n) + amount, decimals: info.tokenAmount.decimals });
+      }
+      const mints = [...held.keys()].slice(0, 200) as k.Address[];
+      const single = mints.filter((m) => held.get(m)!.decimals === 0 && held.get(m)!.amount === 1n).slice(0, 100);
+      const [nameOf, supplies] = await Promise.all([
+        mints.length ? namesOf(net.id, rpc, mints) : () => ({ name: '', symbol: '' }),
+        single.length ? ask(rpc.getMultipleAccounts(single, { encoding: 'jsonParsed' })) : null,
+      ]);
+      const nfts = new Set(single.filter((_, i) => (supplies!.value[i]?.data as any)?.parsed?.info?.supply === '1'));
+      return {
+        sol: shown(sol.value, 9),
+        tokens: mints.map((m) => ({ mint: m, amount: shown(held.get(m)!.amount, held.get(m)!.decimals), decimals: held.get(m)!.decimals, ...nameOf(m), nft: nfts.has(m) })),
+      };
+    },
+
+    /** Builds one transaction for a wish, tries it out, and signs for the fee when it is sponsored. */
+    async prepare(network: unknown, userId: string, w: Intent): Promise<Prepared> {
+      const { net, rpc } = on(network, true);
+      const from = account(w.from);
+      const to = w.do === 'send' || w.do === 'spend' ? account(w.to) : null;
+      const key = w.do === 'session' || w.do === 'spend' ? account(w.key, 'key') : null;
+      const pays = o.sponsor && net.test ? await sponsorKey() : null;
+      if (pays && [from, to, key].includes(pays.address)) throw new HttpError(400, 'That address belongs to this site');
+      if (to === from) throw new HttpError(400, 'That is the same wallet');
+      const ix: k.Instruction[] = [];
+      let token: Prepared['token'] = null;
+      let opensAccount = false;
+      if (w.do === 'send' && !w.mint) ix.push(getTransferSolInstruction({ source: k.createNoopSigner(from), destination: to!, amount: units(w.amount, 9) }));
+      else {
+        const mint = account(w.mint, 'token');
+        const { program, decimals } = await mintInfo(rpc, mint);
+        const ata = async (owner: k.Address) => (await t.findAssociatedTokenPda({ owner, mint, tokenProgram: program }))[0];
+        const mine = await ata(from);
+        const at = { programAddress: program };
+        const nameOf = await namesOf(net.id, rpc, [mint]);
+        token = { mint, symbol: nameOf(mint).symbol, decimals };
+        if (w.do === 'end') ix.push(t.getRevokeInstruction({ source: mine, owner: k.createNoopSigner(from) }, at));
+        else if (w.do === 'session') ix.push(t.getApproveCheckedInstruction({ source: mine, mint, delegate: key!, owner: k.createNoopSigner(from), amount: units(w.amount, decimals), decimals }, at));
+        else {
+          if (k.isOffCurveAddress(to!)) throw new HttpError(400, 'Tokens can only go to a wallet');
+          const theirs = await ata(to!);
+          opensAccount = !(await ask(rpc.getAccountInfo(theirs, { encoding: 'base64' }))).value;
+          const signer = k.createNoopSigner(w.do === 'spend' ? key! : from);
+          if (opensAccount && w.do === 'spend') throw new HttpError(400, 'The receiver has never held this token. Send it once by hand first.');
+          if (opensAccount) ix.push(t.getCreateAssociatedTokenIdempotentInstruction({ payer: signer, ata: theirs, owner: to!, mint, tokenProgram: program }));
+          ix.push(t.getTransferCheckedInstruction({ source: mine, mint, destination: theirs, authority: signer, amount: units(w.amount, decimals), decimals }, at));
+        }
+      }
+      const rich = pays ? (await ask(rpc.getBalance(pays.address))).value > MIN_SPONSOR : false;
+      if (key && !rich) throw new HttpError(503, 'Play sessions need this site to pay the fees, and it cannot right now');
+      const { value: life } = await ask(rpc.getLatestBlockhash());
+      const message = k.pipe(
+        k.createTransactionMessage({ version: 0 }),
+        (m) => k.setTransactionMessageFeePayer(rich ? pays!.address : from, m),
+        (m) => k.setTransactionMessageLifetimeUsingBlockhash(life, m),
+        (m) => k.appendTransactionMessageInstructions(ix, m),
+      );
+      let tx = k.compileTransaction(message);
+      const { value: tried } = await ask(rpc.simulateTransaction(k.getBase64EncodedWireTransaction(tx as never), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false }));
+      if (tried.err) throw new HttpError(400, why(tried.err, tried.logs ?? []));
+      if (rich) {
+        // counted before it is signed: a signature given away is a fee we may owe
+        await takePaidRun(userId, o.sponsorPerUser ?? 100, o.sponsorPerDay ?? 2000, 'sponsored', 'This site has paid all the fees it can today');
+        tx = await k.partiallySignTransaction([pays!.keyPair], tx) as typeof tx;
+      }
+      const fee = shown(BigInt(Object.keys(tx.signatures).length) * 5000n, 9);
+      return { tx: k.getBase64EncodedWireTransaction(tx as never), network: net.id, lastValid: String(life.lastValidBlockHeight), fee, sponsored: rich, opensAccount, token };
+    },
+
+    /** Passes on a signed transaction. Safe to repeat: the network takes the same one only once. */
+    async send(network: unknown, wire: unknown): Promise<{ signature: string }> {
+      const { rpc } = on(network, true);
+      if (typeof wire !== 'string' || wire.length > 1700) throw new HttpError(400, 'That is not a transaction');
+      let signature: string;
+      try {
+        const tx = k.getTransactionDecoder().decode(Buffer.from(wire, 'base64'));
+        if (Object.values(tx.signatures).some((s) => !s)) throw new Error('unsigned');
+        signature = k.getSignatureFromTransaction(tx);
+      } catch { throw new HttpError(400, 'That transaction is not fully signed'); }
+      try {
+        await rpc.sendTransaction(wire as k.Base64EncodedWireTransaction, { encoding: 'base64', preflightCommitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(15_000) });
+      } catch (err) {
+        const known = (await ask(rpc.getSignatureStatuses([signature as k.Signature]))).value[0];
+        if (!known) { console.error('solana send:', (err as Error).message); throw new HttpError(502, 'The network did not take it. Nothing was sent.'); }
+      }
+      return { signature };
+    },
+
+    /** Where a transaction is: waiting, done, failed, or expired (it can no longer happen). */
+    async status(network: unknown, signature: unknown, lastValid: unknown): Promise<{ status: 'waiting' | 'done' | 'failed' | 'expired' }> {
+      const { rpc } = on(network);
+      if (typeof signature !== 'string' || !k.isSignature(signature) || !/^\d{1,15}$/.test(String(lastValid))) throw new HttpError(400, 'That is not a transaction');
+      // the height first: a transaction that lands in between is then still found
+      const height = await ask(rpc.getBlockHeight({ commitment: 'confirmed' }));
+      const s = (await ask(rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }))).value[0];
+      if (s?.err) return { status: 'failed' };
+      if (s && s.confirmationStatus !== 'processed') return { status: 'done' };
+      return { status: !s && height > BigInt(String(lastValid)) ? 'expired' : 'waiting' };
+    },
+  };
+}
+export type Chain = ReturnType<typeof createChain>;
+
+function why(err: unknown, logs: readonly string[]): string {
+  const text = `${JSON.stringify(err, (_, v) => (typeof v === 'bigint' ? String(v) : v))} ${logs.join(' ')}`;
+  if (/insufficient (funds|lamports)|InsufficientFunds|"Custom":"?1\b/i.test(text)) return 'There is not enough in the wallet for that';
+  if (/AccountNotFound|could not find account|InvalidAccountData/i.test(text)) return 'The wallet has none of that here';
+  if (/OwnerMismatch|"Custom":"?4\b/i.test(text)) return 'This session is over or was replaced';
+  if (/frozen/i.test(text)) return 'That token is frozen';
+  return 'The test run failed, so nothing was sent';
+}

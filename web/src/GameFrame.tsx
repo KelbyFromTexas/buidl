@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from './auth.ts';
 import { keeper } from './keeper.ts';
+import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
 
 // where you stood in each draft, so an edit does not send you back to the start
@@ -164,6 +165,8 @@ export function GameFrame(props: Props) {
           clearTimeout(badgeTimer);
           badgeTimer = window.setTimeout(() => setBadge(''), 4000);
         }
+      } else if (message.type === 'wallet') {
+        void askWallet(gameId, message.ask).then((answer) => { if (!closed) post({ type: 'wallet', id: message.id, answer }); });
       } else if (message.type === 'summon') {
         latest.current.onSummon?.();
       } else if (message.type === 'error') {
@@ -182,6 +185,7 @@ export function GameFrame(props: Props) {
     const slow = window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'stuck' : p)), 12000);
     return () => {
       closed = true;
+      leaveGame(gameId);
       clearInterval(watchdog);
       kept.flush();
       clearTimeout(badgeTimer);

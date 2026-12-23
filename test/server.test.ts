@@ -115,7 +115,9 @@ function raw(port: number, p: string): Promise<number> {
 describe('auth', () => {
   test('config and guest tokens', async () => {
     const config = (await api('/api/config')).json;
-    assert.deepEqual(config, { gameOrigin: s.gameOrigin, privyAppId: APP_ID, genie: 'api' });
+    const { networks, ...rest } = config;
+    assert.deepEqual(rest, { gameOrigin: s.gameOrigin, privyAppId: APP_ID, genie: 'api' });
+    assert.deepEqual(networks.map((n: { id: string; sends: boolean }) => [n.id, n.sends]), [['devnet', true], ['mainnet', false]]);
     const g = await guest('  Ali\u0000ce \u202e ' + 'x'.repeat(50));
     assert.match(g.user.id, /^g_[a-z0-9]{10}$/);
     assert.ok(g.user.name.length <= 24 && !/[\u0000\u202e]/.test(g.user.name));

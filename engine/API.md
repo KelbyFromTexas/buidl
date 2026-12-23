@@ -308,6 +308,18 @@ dropped player keeps the same id for 30 seconds. `world.spectating` is true for 
   `world.kept` when `world.on('welcome', ...)` fires and you are the host; call `keep` when something changes.
 - All of it comes from players' browsers: fine for progress, never for anything of value.
 
+## `world.wallet` (Solana)
+Only when the wish asks for wallets or tokens. The app shows the player every request in its own window; a game never
+sees a key. All calls resolve to `{ ok, error?, signature? }` and never throw, so always handle `!ok`.
+- `await connect()`: call it from a press or a prompt, never in `setup`. Then `address`, `network { id, name, test }`,
+  `sol`, `tokens [{ mint, amount, symbol, name, nft }]`, `nfts`, `amount(mint)`, `holds(mint, min = 1)`. `await refresh()`
+  looks again. `world.on('wallet', () => ...)` fires on every change.
+- `await send({ to, amount, mint?, note? })`: one payment, SOL when `mint` is missing.
+- `await startSession({ to, mint, limit, minutes = 30, note? })`: one approval, then `await spend(amount)` pays `to`
+  without asking until the limit or the time is used up. `endSession()`. Tokens only.
+- Addresses and mints come from the wish; never invent one. What a wallet holds is told by the player's own browser:
+  fine for skins and doors, not for prizes of value. The game must stay playable without a wallet.
+
 ## `world.ai`, `world.gen` and menus
 - `ai.agent(object, { speed, brain(agent, dt) })`: walks on the ground around solids. `goTo(point)`,
   `follow(player or object, gap)`, `wander(radius)`, `stop()`, `moving`. `agent.talk(dialogueTree)` adds a Talk prompt.

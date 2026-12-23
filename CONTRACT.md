@@ -141,7 +141,8 @@ Pages: home (published games, my games, new from template), studio (`/g/:id`: ga
 events, undo/versions, publish, share link, wish board), play (`/p/:id`: live version full screen, remix).
 Studio loads `draft` and reloads the iframe on `done`; frame `error` messages are shown with a "fix this" button.
 Login: guest name by default; Privy login (Solana embedded wallet) lazily loaded only when `privyAppId` is set.
-No coin buying/signing in this version: do not build it. Render all user/game/model strings as text, never HTML.
+Signing happens only in the app's wallet window (`web/src/wallet.ts`), never in or near the game frame; a game sends
+`{type:'wallet', id, ask}` and gets `{type:'wallet', id, answer}`. Render all user/game/model strings as text, never HTML.
 The look: original, dark, a lamp/genie motif, usable on a phone.
 
 ## Rooms (added)

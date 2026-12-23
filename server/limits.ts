@@ -37,13 +37,13 @@ export function takeGenieRun(userId: string, ip: string, perUser: number, perIp:
 }
 
 /** Makings that cost real money, counted apart from wishes. */
-export function takePaidRun(userId: string, perUser: number, overall: number): Promise<void> {
-  return withLock('paid', async () => {
-    const file = path.join(dataDir(), 'paid.json');
+export function takePaidRun(userId: string, perUser: number, overall: number, what = 'paid', full = 'That is all the paid making for today. Try again tomorrow.'): Promise<void> {
+  return withLock(what, async () => {
+    const file = path.join(dataDir(), `${what}.json`);
     const day = new Date().toISOString().slice(0, 10);
     let u = await readJson<Usage>(file, { day, total: 0, users: {} });
     if (u.day !== day) u = { day, total: 0, users: {} };
-    if (u.total >= overall || (u.users[userId] ?? 0) >= perUser) throw new HttpError(429, 'That is all the paid making for today. Try again tomorrow.');
+    if (u.total >= overall || (u.users[userId] ?? 0) >= perUser) throw new HttpError(429, full);
     u.total++;
     u.users[userId] = (u.users[userId] ?? 0) + 1;
     await writeAtomic(file, JSON.stringify(u));

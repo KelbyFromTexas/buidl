@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { ProveWallet } from './WalletDesk.tsx';
 import { auth, cancelSignIn, guestSignIn, randomName, startPrivyLogin } from './auth.ts';
 
 export function Lamp({ size = 28 }: { size?: number }) {
@@ -43,9 +44,11 @@ export function SignInDialog({ privy }: { privy: boolean }) {
         </button>
         {privy && (
           <button type="button" onClick={startPrivyLogin}>
-            Sign in with a wallet
+            Sign in with email
           </button>
         )}
+        <p className="muted">Or sign in with a Solana wallet:</p>
+        <ProveWallet />
         <button type="button" className="quiet" onClick={cancelSignIn}>
           Not now
         </button>

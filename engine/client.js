@@ -60,6 +60,13 @@ export async function boot({ appOrigin, gameUrl }) {
     } catch (e) { report(e); }
   };
   let words = null; // what the app last asked him to say
+  const asks = new Map(); // wallet questions the player has not answered yet
+  let askId = 0;
+  const askWallet = framed && ((ask) => new Promise((resolve) => {
+    if (ask.do !== 'spend' && ask.do !== 'refresh') { document.exitPointerLock?.(); world?.input.releaseAll(); }
+    asks.set(++askId, resolve);
+    post('wallet', { id: askId, ask });
+  }));
 
   window.addEventListener('message', (ev) => {
     if (!framed || ev.source !== window.parent) return;
@@ -89,6 +96,9 @@ export async function boot({ appOrigin, gameUrl }) {
       } else {
         try { editor?.run(m); } catch (e) { report(e); }
       }
+    } else if (m.type === 'wallet') {
+      asks.get(m.id)?.(m.answer);
+      asks.delete(m.id);
     } else if (m.type === 'inspect') {
       inspector.set(m.on === true);
     } else if (m.type === 'pause') {
@@ -127,6 +137,7 @@ export async function boot({ appOrigin, gameUrl }) {
     onError: report,
     onSave: (data) => post('save', { data }),
     onAward: (id, title) => post('award', { id, title }),
+    onWallet: askWallet || undefined,
     makeLabel: nameTag,
   });
   if (test) status.world = world;

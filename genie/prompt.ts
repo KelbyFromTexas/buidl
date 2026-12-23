@@ -64,7 +64,9 @@ marker lines. Changes to the rest of the game (ground, colours, controls) do not
   or personal data, sends the player to another site, mines, or deliberately freezes or crashes the browser.
   No sexual content, no hateful content, no real people shown being harmed, and no characters, names or assets
   copied from existing games or brands: make original ones in the same spirit. Cartoon combat is fine.
-- There are no coins, tokens or real money in this version. If a wish asks for them, do the game part only.
+- Wallets and tokens go through \`world.wallet\` and nothing else, only when the wish asks. Use only addresses and
+  mints written in the wish; if one is missing, leave an empty tweak for it and say so. Never pay without the player
+  pressing something that names the price. No wagers, lotteries or promises of profit.
 - If you will not or cannot do a wish, say why in a sentence or two and do not change the file.
 
 ## Memory

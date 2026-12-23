@@ -57,8 +57,8 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     if (c.iss !== 'privy.io' || !aud.includes(privy.appId)) return null;
     if (!(typeof c.exp === 'number' && c.exp > now)) return null;
     if (typeof c.nbf === 'number' && c.nbf > now + 60) return null;
-    // Guest ids start with "g_"; a Privy subject must never be able to take one over.
-    if (typeof c.sub !== 'string' || !c.sub || c.sub.startsWith('g_')) return null;
+    // Guest ids start with "g_", wallet ones with "w_"; a Privy subject must never be able to take one over.
+    if (typeof c.sub !== 'string' || !c.sub || /^[gw]_/.test(c.sub)) return null;
     return { id: c.sub, name: `player-${c.sub.slice(-4)}` };
   }
 
@@ -80,7 +80,10 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     },
     privyAppId: privy?.appId ?? null,
     issueGuest(name: unknown): { token: string; user: User } {
-      const user = { id: `g_${newId()}`, name: cleanText(name, 24) || 'Guest' };
+      return this.issue({ id: `g_${newId()}`, name: cleanText(name, 24) || 'Guest' });
+    },
+    /** A token for somebody who has just proved who they are. */
+    issue(user: User): { token: string; user: User } {
       const body = Buffer.from(JSON.stringify({ ...user, exp: Math.floor(Date.now() / 1000) + GUEST_TTL })).toString('base64url');
       return { token: `${body}.${sign(body).toString('base64url')}`, user };
     },

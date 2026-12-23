@@ -10,6 +10,8 @@ import { handleGameOrigin } from './frame.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
 import { gamesRepoFromEnv } from './git.ts';
 import type { GamesRepo } from './git.ts';
+import { createChain, networksFromEnv } from './chain.ts';
+import type { ChainOptions } from './chain.ts';
 import { createMaker, findBlender } from './make.ts';
 import type { MakerOptions } from './make.ts';
 import { takeGenieRun } from './limits.ts';
@@ -24,6 +26,7 @@ export type ServerOptions = {
   loadGenie?: GenieLoader;
   maker?: Partial<MakerOptions>;
   gamesRepo?: GamesRepo | null;
+  chain?: ChainOptions;
   dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
   writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
   helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -98,8 +101,9 @@ export async function startServers(o: ServerOptions = {}) {
   });
   const gamesRepo = o.gamesRepo ?? null;
   gamesRepo?.all().catch((err) => console.error('games repo:', (err as Error).message));
+  const chain = createChain(o.chain ?? { networks: networksFromEnv(), sponsor: env.SOLANA_SPONSOR === '1', sponsorPerUser: num(env.SPONSORED_PER_USER, 100), sponsorPerDay: num(env.SPONSORED_PER_DAY, 2000) });
   const api = createApi({
-    auth, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
+    auth, chain, maker, gamesRepo, wisher, appOrigin, gameOrigin, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,

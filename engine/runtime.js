@@ -9,6 +9,7 @@ import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
 import { installAssets } from './assets.js';
+import { createWallet } from './wallet.js';
 import { installControls, LOOKING } from './controls.js';
 
 const MAX_DT = 0.05;
@@ -281,7 +282,7 @@ function skyDome(world, top, horizon) {
  * @param {boolean} [o.isHost] default true when there is no transport
  * @param {(name:string)=>object} [o.makeLabel] builds the name tag above other players (needs a canvas)
  */
-export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel, onSave, onAward }) {
+export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel, onSave, onAward, onWallet }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000);
   camera.position.set(0, 6, 10);
@@ -686,6 +687,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     // a new host sends everything it knows, so all copies agree with it
     for (const thing of world.things.values()) thing.sent = null;
   }
+
+  world.wallet = createWallet(onWallet, (w) => emit('wallet', w, me.id));
 
   // ---- saves, achievements and the kept world ----
   const cloneData = (v) => (v === undefined || v === null ? null : JSON.parse(JSON.stringify(v)));

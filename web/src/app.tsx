@@ -10,6 +10,8 @@ import { Studio } from './pages/Studio.tsx';
 import { Tools } from './pages/Tools.tsx';
 import { Link, usePath } from './router.tsx';
 import { Lamp, Notice, SignInDialog } from './ui.tsx';
+import { startWallets } from './wallet.ts';
+import { WalletDesk } from './WalletDesk.tsx';
 
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 
@@ -42,6 +44,7 @@ const start = () =>
   (boot ??= api.config().then((config) => {
     restrictFrames(config);
     initAuth(config);
+    startWallets(config.networks);
     return config;
   }));
 
@@ -73,7 +76,7 @@ export function App() {
             <Link className="who" href="/me">{user.name}</Link>
             <button
               className="quiet"
-              onClick={() => confirm('Sign out? A guest cannot get their games back afterwards.') && void signOut()}
+              onClick={() => confirm('Sign out? Without a wallet or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
             >
               Sign out
             </button>
@@ -114,6 +117,7 @@ export function App() {
           </Link>
         </main>
       )}
+      <WalletDesk />
       {asking && <SignInDialog privy={!!config?.privyAppId} />}
       {privyWanted && config?.privyAppId && (
         <PrivyBoundary>

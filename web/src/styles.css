@@ -206,3 +206,11 @@ ul { list-style: none; margin: 0; padding: 0; }
 .profile pre { padding: 10px; background: #0f0c19; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .profile input[type='checkbox'], .makepack input[type='checkbox'] { width: auto; min-height: 0; margin: 0 6px 0 0; vertical-align: middle; }
 .makepack select, .find select { padding: 10px 12px; font: inherit; color: var(--text); background: #0f0c19; border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }
+.wallets { display: grid; gap: 8px; margin: 8px 0; }
+.wallets button { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.dialog select { width: 100%; padding: 10px 12px; font: inherit; color: var(--text); background: #0f0c19; border: 1px solid var(--line); border-radius: 10px; }
+.desk .sum { font-size: 1.5rem; font-weight: 600; overflow-wrap: anywhere; }
+.desk dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; text-align: left; font-size: 0.9rem; }
+.desk dt { color: var(--muted); }
+.desk dd { margin: 0; overflow-wrap: anywhere; }
+.swatches button:not(.word) { width: 34px; min-width: 0; height: 34px; min-height: 0; }
