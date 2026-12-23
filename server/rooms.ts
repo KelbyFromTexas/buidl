@@ -24,6 +24,8 @@ export const WATCH_CAP = 24;
 const RESUME_MS = 30_000; // how long a dropped player keeps their id
 const MAX_SESSIONS = 5000;
 const CODE = /^[a-z0-9]{4,12}$/;
+const HANDOFF_NONCE = /^[A-Za-z0-9_-]{1,64}$/;
+const RESYNC_MS = 250; // full room snapshots are larger than ordinary state messages
 
 type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown };
 type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; shared: unknown; kept: unknown };
@@ -123,6 +125,7 @@ export function createRooms(o: {
     let tokens = RATE;
     let last = Date.now();
     let dropped = 0;
+    let lastResync = -Infinity;
     const helloTimer = setTimeout(() => ws.close(4001, 'No hello'), o.helloTimeoutMs ?? 10_000);
     // Pings are answered by the browser itself; only messages count as being there.
     const idleTimer = setTimeout(() => ws.close(4002, 'Idle'), o.idleTimeoutMs ?? IDLE_MS);
@@ -187,6 +190,22 @@ export function createRooms(o: {
         broadcast(r, { t: 'join', player: { id: me.id, name: me.name, avatar: me.avatar, state: null } }, me.id);
         // Watchers can be here before the first player, including after everybody left.
         if (r.players.size === 1 && r.watchers.size) broadcast(r, { t: 'host', hostId: me.id }, me.id);
+      } else if (m.t === 'resync') {
+        // A handoff rehydrates the next iframe while the owning parent retains
+        // this joined draft socket. Treat the nonce as a correlation ID, not
+        // a credential. Never issue a new resume credential or notify peers.
+        // The original draft admission authenticated this existing socket.
+        // No old draft key is retained/rechecked: the app may renew its frame
+        // key before swapping, and a new numeric frame is authenticated separately.
+        const now = performance.now();
+        if (base.split(':')[1] !== 'draft' || r.players.get(me.id) !== me
+          || typeof m.nonce !== 'string' || !HANDOFF_NONCE.test(m.nonce) || Object.keys(m).length !== 2
+          || now - lastResync < RESYNC_MS) return;
+        lastResync = now;
+        send(ws, JSON.stringify({
+          t: 'welcome', handoff: m.nonce, id: me.id, hostId: hostId(r),
+          players: others(), shared: r.shared, kept: r.kept,
+        }));
       } else if (m.t === 'state' && m.s !== undefined) {
         me.state = m.s;
         broadcast(r, { t: 'state', id: me.id, s: m.s }, me.id);
@@ -245,12 +264,13 @@ export function createRooms(o: {
     if (!isId(g) || v === null) return reject(socket, '400 Bad Request');
     const game = await getGame(g);
     const n = game ? await resolveVersion(game, v) : null;
+    const draftKey = url.searchParams.get('k');
     if (!game || n === null) return reject(socket, '404 Not Found');
     // Only the published version has a public room.
-    if ((v === 'draft' || n !== game.live) && !o.checkDraftKey(g, url.searchParams.get('k'))) {
+    if ((v === 'draft' || n !== game.live) && !o.checkDraftKey(g, draftKey)) {
       return reject(socket, '403 Forbidden');
     }
-    if (v !== 'draft' && !(await o.mayPlay(g, url.searchParams.get('k')))) return reject(socket, '403 Forbidden');
+    if (v !== 'draft' && !(await o.mayPlay(g, draftKey))) return reject(socket, '403 Forbidden');
     // "live" is keyed by its number, so players of an old release never share a room with a new one.
     const code = url.searchParams.get('room');
     if (code !== null && !CODE.test(code)) return reject(socket, '400 Bad Request');
