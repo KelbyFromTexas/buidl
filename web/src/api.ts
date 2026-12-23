@@ -22,7 +22,9 @@ export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`)
 export type Template = { name: string; title: string; blurb: string };
 export type Version = { n: number; note: string; at: number; by?: string };
 /** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
-export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null };
+export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null;
+  /** What each builder may spend on wishes in a day, in dollars. `used` (by person) is for the owner; `mine` and `left` for a builder. */
+  wishes: { limit: string | null; on: boolean; used?: Record<string, string>; mine?: string; left?: boolean } | null };
 export type News = {
   draft: number; live: number | null; busy: boolean; rev: number;
   by?: string; sameCode?: boolean; layout?: Record<string, unknown>; tweaks?: Record<string, unknown>;
@@ -94,7 +96,8 @@ export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
   assets: Asset[]; addons: { name: string; title: string }[];
 };
-export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number };
+/** dayLimit and usedToday are dollars of game budgets. */
+export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number; dayLimit: string; usedToday: string };
 export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
@@ -135,6 +138,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
   metrics: () => get<Metrics>('/api/metrics'),
   setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
@@ -200,7 +204,7 @@ export const api = {
   claim: (game: string, reward: string, to: string) => post<{ order: string; amount: string }>(`${g(game)}/token/claim`, { reward, to }),
   useItem: (game: string, item: string) => post(`${g(game)}/token/use`, { item }),
   keys: () => get<Key[]>('/api/keys'),
-  makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
+  makeKey: (name: string, scopes: string[], dayLimit?: string) => post<Key & { key: string }>('/api/keys', { name, scopes, dayLimit }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
   // building together
   /** Null when the visitor does not build this game. */
@@ -208,6 +212,7 @@ export const api = {
   news: (id: string, from: number) => get<News>(`${g(id)}/builders/news?from=${from}`),
   building: () => get<Game[]>('/api/games?building=1'),
   inviteBuilders: (id: string) => post<{ invite: string; ends: number }>(`${g(id)}/builders/invite`),
+  builderWishes: (id: string, wishLimit: string | null) => send(`${g(id)}/builders`, { wishLimit }, 'PUT'),
   closeInvite: (id: string) => send(`${g(id)}/builders/invite`, undefined, 'DELETE'),
   joinBuilders: (id: string, invite: string) => post(`${g(id)}/builders`, { invite }),
   removeBuilder: (id: string, member: string) => send(`${g(id)}/builders/${member}`, undefined, 'DELETE'),

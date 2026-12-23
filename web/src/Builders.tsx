@@ -29,6 +29,9 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const owner = team.me === 'owner';
+  const w = team.wishes;
+  const [wishes, setWishes] = useState({ open: !!w?.limit, limit: w?.limit ?? '1' });
+  useEffect(() => void onChanged(), []); // the budget may have changed since
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -57,7 +60,7 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
             const me = p.id === team.me;
             return (
               <li key={p.id}>
-                <span>{p.name}{me && ' (you)'}<small>{p.id === 'owner' ? 'Owner' : 'Builder'}{now ? `, ${DOING[now.at]}` : ''}</small></span>
+                <span>{p.name}{me && ' (you)'}<small>{p.id === 'owner' ? 'Owner' : 'Builder'}{now ? `, ${DOING[now.at]}` : ''}{w?.limit && w.on && w.used?.[p.id] !== undefined ? `, $${w.used[p.id]} of $${w.limit} used today` : ''}</small></span>
                 {p.id !== 'owner' && (owner || me) && (
                   <button className="quiet bad" disabled={busy}
                     onClick={() => confirm(me ? 'Stop building this game? You need a new invite to come back.' : `Remove ${p.name}? They lose access right away.`) && void act(() => api.removeBuilder(gameId, p.id))}>
@@ -69,9 +72,16 @@ export function Builders({ gameId, team, t, onChanged }: { gameId: string; team:
           })}
         </ul>
       ) : <p className="muted">Invite people to build this game with you.</p>}
+      {w?.mine !== undefined && <p className="muted">You can make wishes here. Used today: ${w.mine} of ${w.limit}, paid by this game.</p>}
       {owner && (
         <>
-          <p className="muted">Builders can edit the world and the code, test, and restore versions. Only you can publish, make wishes, and manage money and tokens.</p>
+          <p className="muted">Builders can edit the world and the code, test, and restore versions. Only you can publish, and manage money and tokens.</p>
+          <form className="token team-wishes" onSubmit={(e) => { e.preventDefault(); void act(() => api.builderWishes(gameId, wishes.open ? wishes.limit : null)); }}>
+            <label className="check"><input type="checkbox" checked={wishes.open} onChange={(e) => setWishes({ ...wishes, open: e.target.checked })} /> Builders can make wishes, paid by this game</label>
+            {wishes.open && <label>Most for each builder in a day, $<input value={wishes.limit} inputMode="decimal" required onChange={(e) => setWishes({ ...wishes, limit: e.target.value.trim() })} /></label>}
+            {(wishes.open !== !!w?.limit || (wishes.open && wishes.limit !== w?.limit)) && <button className="primary" disabled={busy}>Save</button>}
+          </form>
+          {w?.limit && !w.on && <p className="bad">Builders cannot wish yet: turn on "This game pays for its genie" under Budget.</p>}
           {link && team.inviteEnds && <ShareLink path={link} />}
           {team.inviteEnds && <small>Anyone with the link can join until {new Date(team.inviteEnds).toLocaleDateString()}.</small>}
           <div className="row wrap">

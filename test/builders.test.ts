@@ -5,16 +5,27 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { mergeLayouts } from '../engine/merge.js';
 import { startServers } from '../server/app.ts';
+import type { GenieModule } from '../server/wish.ts';
 import { parseLive } from '../web/src/team.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
+// each wish costs the site 25 cents, so a game 50; one that says "wait" goes on until it is stopped
+const genie: GenieModule = {
+  genieMode: () => 'api',
+  plan: async (_goal, _signal, purse) => { purse?.spend(0.05); return ['one', 'two']; },
+  async grantWish({ code, wish, purse, signal }) {
+    purse?.spend(0.25);
+    if (wish === 'wait') await new Promise((_, no) => signal!.addEventListener('abort', () => no(signal!.reason)));
+    return { code: `${code}\n// ${wish}`, summary: 'Done' };
+  },
+};
 let tmp: string, s: Awaited<ReturnType<typeof startServers>>;
 before(async () => {
   await mkdir(path.join(root, 'data', 'scratch'), { recursive: true });
   tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'builders-'));
   process.env.DATA_DIR = tmp;
   delete process.env.TEMPLATES_DIR;
-  s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, writesPerMinute: 10_000, guestsPerMinute: 1000,
+  s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => genie, ipConcurrency: 9, ipDailyLimit: 999, writesPerMinute: 10_000, guestsPerMinute: 1000,
     live: { key: 'pk_test_12345678', sdk: 'http://127.0.0.1:9/mp.js', endpoint: 'ws://127.0.0.1:9' } });
 });
 after(async () => { await s?.close(); await rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
@@ -79,6 +90,76 @@ test('a builder may build and nothing else; a stranger may do neither', async ()
   await call(t.owner, 'POST', `${g}/publish`, {});
   assert.deepEqual((await call(t.eve, 'GET', `${g}/builders`)).body, { me: null }, 'a player learns nothing about the team');
   assert.equal((await call(t.eve, 'GET', `${g}/builders/news?from=1`)).status, 403);
+});
+
+test('builders wish on the game\'s money, each up to a daily limit the owner sets', async () => {
+  const t = await team();
+  const g = `games/${t.id}`;
+  const wish = async (token: string, text: string) => {
+    const res = await fetch(`http://127.0.0.1:${s.port}/api/${g}/wish`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
+    return { status: res.status, text: await res.text() };
+  };
+  const seen = async (token: string) => (await call(token, 'GET', `${g}/builders`)).body.wishes;
+  const limit = (token: string, wishLimit: unknown) => call(token, 'PUT', `${g}/builders`, { wishLimit }).then((r) => r.status);
+  assert.equal(await seen(t.sam), null);
+  assert.equal((await wish(t.sam, 'early')).status, 403, 'closed until the owner opens it');
+  assert.equal(await limit(t.sam, '5'), 403, 'a builder does not raise their own limit');
+  for (const bad of ['', '-1', '0.001', '1001', 5e9, undefined]) assert.equal(await limit(t.owner, bad), 400, String(bad));
+  assert.equal(await limit(t.owner, '1.2'), 200);
+  assert.equal((await wish(t.sam, 'no budget')).status, 403, 'never on the site\'s own account');
+  await call(t.owner, 'POST', `${g}/budget/credits`, { amount: '10', ref: 'credits-1' });
+  const { rev } = (await call(t.sam, 'GET', `${g}/builders`)).body;
+  await call(t.owner, 'PUT', `${g}/budget`, { on: true, dayLimit: '5', jobLimit: '1' });
+  assert.ok((await call(t.sam, 'GET', `${g}/builders/news`)).body.rev > rev, 'open studios hear of it');
+  assert.deepEqual(await seen(t.sam), { limit: '1.2', on: true, mine: '0', left: true });
+  assert.match((await wish(t.sam, 'a boss')).text, /"done"/);
+  assert.equal((await call(t.owner, 'GET', `${g}/versions`)).body.at(-1).by, 'Sam');
+  assert.deepEqual((await call(t.sam, 'POST', `${g}/plan`, { text: 'more' })).body.steps, ['one', 'two']);
+  assert.equal((await seen(t.sam)).mine, '0.6');
+  assert.match((await wish(t.sam, 'a moon')).text, /"done"/);
+  const member = (await call(t.sam, 'GET', `${g}/builders`)).body.me;
+  assert.deepEqual((await seen(t.owner)).used, { [member]: '1.1' });
+  assert.match((await wish(t.sam, 'a lake')).text, /"done"/, 'the last one may use what is left');
+  assert.deepEqual([(await seen(t.sam)).mine, (await seen(t.sam)).left], ['1.2', false], 'and is charged no more than that');
+  assert.equal((await wish(t.sam, 'a star')).status, 402);
+  // leaving and coming back does not start a new day
+  assert.equal((await call(t.sam, 'DELETE', `${g}/builders/${member}`)).status, 200);
+  assert.equal((await wish(t.sam, 'gone')).status, 404);
+  const { invite } = (await call(t.owner, 'POST', `${g}/builders/invite`)).body;
+  await call(t.sam, 'POST', `${g}/builders`, { invite });
+  assert.equal((await wish(t.sam, 'a star')).status, 402);
+  assert.match((await wish(t.owner, 'mine')).text, /"done"/, 'the owner is not held back');
+  assert.equal((await call(t.owner, 'GET', `${g}/versions`)).body.at(-1).by, undefined);
+  // a builder who is removed in the middle of a wish stops spending, and nothing of it is saved
+  await call(t.eve, 'POST', `${g}/builders`, { invite });
+  const { draft } = (await call(t.owner, 'GET', g)).body;
+  const under = wish(t.eve, 'wait');
+  while (!(await call(t.owner, 'GET', `${g}/builders/news`)).body.busy) await new Promise((r) => setTimeout(r, 20));
+  await call(t.owner, 'DELETE', `${g}/builders/${(await call(t.eve, 'GET', `${g}/builders`)).body.me}`);
+  assert.match((await under).text, /"error"/);
+  assert.equal((await call(t.owner, 'GET', g)).body.draft, draft);
+  // keys: neither a builder's nor the owner's can move the limit, and a builder's cannot wish here
+  const key = async (token: string) => (await call(token, 'POST', 'keys', { name: 'bot', scopes: ['edit', 'wish'] })).body.key as string;
+  assert.equal(await limit(await key(t.owner), '9'), 403);
+  assert.equal((await wish(await key(t.sam), 'x')).status, 403);
+  assert.equal(await limit(t.owner, null), 200);
+  assert.equal((await wish(t.sam, 'x')).status, 403);
+});
+
+test('where wishes are for named people only, being a builder opens nothing', async () => {
+  const t = await team();
+  const g = `games/${t.id}`;
+  const only = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => genie, wishers: ['somebody'], live: null });
+  try {
+    await call(t.owner, 'POST', `${g}/budget/credits`, { amount: '10', ref: 'credits-1' });
+    await call(t.owner, 'PUT', `${g}/budget`, { on: true, dayLimit: '5', jobLimit: '1' });
+    await call(t.owner, 'PUT', `${g}/builders`, { wishLimit: '1' });
+    for (const p of ['wish', 'plan']) {
+      const res = await fetch(`http://127.0.0.1:${only.port}/api/${g}/${p}`, { method: 'POST', headers: { Authorization: `Bearer ${t.sam}` }, body: JSON.stringify({ text: 'x' }) });
+      assert.equal(res.status, 403);
+      assert.match(await res.text(), /closed here for now/);
+    }
+  } finally { await only.close(); }
 });
 
 test('removing a builder ends their key, their room and the invite at once', async () => {

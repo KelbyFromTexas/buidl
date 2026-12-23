@@ -41,7 +41,9 @@ function save(s: Saved | null) {
   }
 }
 
-let guestToken: string | null = null;
+const first = load();
+// known before the first request, as the site's answer to that one depends on who asks
+let guestToken: string | null = first?.mode === 'guest' ? first.token : null;
 let privyHandle: { getToken: () => Promise<string | null>; logout: () => Promise<void> } | null = null;
 let waiters: { resolve: (u: User) => void; reject: (e: Error) => void }[] = [];
 let settleRestore: () => void = () => {};
@@ -67,6 +69,12 @@ export function initAuth(config: Config) {
     restored = new Promise((r) => (settleRestore = r));
     auth.set({ restoring: true, privyWanted: true });
   }
+}
+
+/** Takes over an account that is already on this site. The page then starts again as that account. */
+export function become(token: string, user: User) {
+  save({ mode: 'guest', token, user });
+  location.replace('/games');
 }
 
 export async function getToken(): Promise<string | null> {

@@ -15,6 +15,7 @@ import * as board from './board.ts';
 import * as builders from './builders.ts';
 import { mergeLayouts, sameLayout } from '../engine/merge.js';
 import type { Live } from './live.ts';
+import { shown } from './chain.ts';
 import type { Chain, Intent } from './chain.ts';
 import * as wallets from './wallets.ts';
 import * as tokens from './tokens.ts';
@@ -30,7 +31,7 @@ import { clientIp, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import * as store from './store.ts';
 import type { Game } from './store.ts';
-import type { Wisher } from './wish.ts';
+import type { Payer, Wisher } from './wish.ts';
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
@@ -38,7 +39,7 @@ const MAX_TEXT = 2000;
 export type ApiOptions = {
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
-  trustProxy: boolean; requireLoginToWish: boolean; live: Live | null;
+  trustProxy: boolean; requireLoginToWish: boolean; wishers: Set<string> | null; live: Live | null;
 };
 
 const APP_HEADERS = {
@@ -94,6 +95,9 @@ function bare(code: string): string {
   }
 }
 
+/** By account and not by membership, so leaving and coming back does not start a new day. */
+const builderId = (gameId: string, userId: string) => `builder:${gameId}:${userId}`;
+
 export function createApi(o: ApiOptions) {
   /** Prices as a game pays them. */
   const offers = o.maker.offers.map((x) => ({ ...x, price: x.price * o.ledger.markup, fromPicture: x.fromPicture * o.ledger.markup }));
@@ -103,10 +107,10 @@ export function createApi(o: ApiOptions) {
   const chainCalls = rateLimiter(120, 60_000); // each one asks a node that has limits of its own
   const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
 
-  const byKey = new WeakMap<IncomingMessage, User>(); // requests made with a key, already checked
+  const byKey = new WeakMap<IncomingMessage, Awaited<ReturnType<typeof keys.useKey>>>(); // requests made with a key, already checked
   function viewer(req: IncomingMessage): User | null {
     const agent = byKey.get(req);
-    if (agent) return agent;
+    if (agent) return agent.user;
     const header = req.headers.authorization;
     if (header === undefined) return null;
     const user = header.startsWith('Bearer ') ? o.auth.verifyToken(header.slice(7)) : null;
@@ -138,6 +142,23 @@ export function createApi(o: ApiOptions) {
     const m = byKey.has(req) ? undefined : builders.memberOf(game.id, user.id);
     if (!m) throw new HttpError(403, 'Only the owner can do that');
     return { user, game, member: m.id, by: m.name };
+  }
+  /** Who pays for a wish: the owner freely, a key up to its limit, a builder up to what the owner allows each of them in a day. */
+  function payer(req: IncomingMessage, game: Game, user: User): Payer | undefined {
+    if (game.ownerId === user.id) return byKey.get(req)?.spender;
+    const day = builders.wishLimit(game.id), name = builders.memberOf(game.id, user.id)?.name;
+    if (!day || !name || !o.ledger.view(game.id).on) throw new HttpError(403, 'The owner has not opened wishes to builders. You can suggest one instead.');
+    return { id: builderId(game.id, user.id), name, day, builder: true };
+  }
+  /** What the studio says about builders' wishes: everybody's use to the owner, only their own to a builder. */
+  function wishes(game: Game, user: User) {
+    const day = builders.wishLimit(game.id), { on } = o.ledger.view(game.id);
+    const limit = day ? shown(BigInt(day), 6) : null;
+    const used = (id: string) => o.ledger.usedBy(builderId(game.id, id));
+    if (game.ownerId === user.id) return { limit, on, used: Object.fromEntries(builders.members(game.id).map((m) => [m.id, used(m.user)])) };
+    if (!day || !on) return null;
+    const mine = used(user.id);
+    return { limit, on, mine, left: Number(limit) - Number(mine) >= 0.02 }; // less than this cannot start a wish
   }
   /** Saves an arrangement. If others saved since `base`, both sets of edits are kept. */
   function saveLayout(id: string, raw: unknown, base: number, by?: string) {
@@ -176,6 +197,7 @@ export function createApi(o: ApiOptions) {
     });
   }
   function mayWish(user: User): void {
+    if (o.wishers && !o.wishers.has(user.id)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
     if (o.requireLoginToWish && user.id.startsWith('g_')) {
       throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
     }
@@ -202,19 +224,27 @@ export function createApi(o: ApiOptions) {
     };
 
     if (is('GET', 'config')) {
-      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await o.wisher.mode(), networks: o.chain.networks });
+      const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
+      const closed = !!o.wishers && !(user && o.wishers.has(user.id));
+      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed ? 'off' : await o.wisher.mode(), networks: o.chain.networks });
     }
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    if (is('POST', 'move')) {
+      if (!guests(ip)) throw new HttpError(429, 'Slow down');
+      const user = o.auth.useMoveCode((await readBody(req)).code);
+      if (!user) throw new HttpError(403, 'This link was used already or is too old. Ask for a new one.');
+      return sendJson(res, 200, o.auth.issue(user));
     }
     for (const [name, file, type] of [['docs', 'engine/API.md', 'text/markdown'], ['sdk', 'sdk/genie.mjs', 'text/javascript']] as const) {
       if (is('GET', name) && await sendFile(res, path.join(ROOT, file), { ...APP_HEADERS, 'Cache-Control': 'no-cache', 'Content-Type': `${type}; charset=utf-8` })) return;
     }
     if (head === 'keys') {
       const user = signedIn(req);
-      if (is('GET', 'keys')) return sendJson(res, 200, await keys.listKeys(user.id));
-      if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes)); }
+      if (is('GET', 'keys')) return sendJson(res, 200, (await keys.listKeys(user.id)).map((k) => ({ ...k, usedToday: o.ledger.usedBy(`key:${k.id}`) })));
+      if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes, body.dayLimit)); }
       if (is('DELETE', 'keys/:')) { await keys.removeKey(user.id, arg!); return sendJson(res, 200, {}); }
     }
     if (head === 'wallets') {
@@ -379,7 +409,7 @@ export function createApi(o: ApiOptions) {
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="budget.csv"', 'Cache-Control': 'no-store', ...APP_HEADERS });
         return void res.end(o.ledger.csv(game.id));
       }
-      if (is('PUT', 'games/:/budget')) o.ledger.setRules(game.id, await readBody(req));
+      if (is('PUT', 'games/:/budget')) { o.ledger.setRules(game.id, await readBody(req)); await builders.touch(game.id); }
       else if (is('POST', 'games/:/budget/credits')) { const b = await readBody(req); o.ledger.credit(game.id, b.amount, b.ref); }
       else if (!is('GET', 'games/:/budget')) throw new HttpError(404, 'Not found');
       // what landed since the page was last open; a slow network does not hold up the page
@@ -403,12 +433,13 @@ export function createApi(o: ApiOptions) {
         const game = await visible(gid, user);
         if (game.ownerId !== user.id && (byKey.has(req) || !builders.memberOf(game.id, user.id))) return sendJson(res, 200, { me: null });
         const { room, ...team } = builders.view(game, user);
-        return sendJson(res, 200, { ...team, room: o.live ? room : null });
+        return sendJson(res, 200, { ...team, wishes: wishes(game, user), room: o.live ? room : null });
       }
+      if (is('PUT', 'games/:/builders')) { const { game } = await owned(req, gid); await builders.setWishLimit(game.id, (await readBody(req)).wishLimit); return sendJson(res, 200, {}); }
       const { game, member } = await building(req, gid);
       if (is('DELETE', 'games/:/builders/:')) {
         if (member !== undefined && member !== parts[3]) throw new HttpError(403, 'Only the owner can do that');
-        await builders.remove(game.id, parts[3]!);
+        o.wisher.dismiss(game.id, await builders.remove(game.id, parts[3]!));
         return sendJson(res, 200, {});
       }
       // What changed since version `from`: asked every few seconds, so it says little when nothing did.
@@ -569,20 +600,20 @@ export function createApi(o: ApiOptions) {
         return sendJson(res, 200, now);
       }
       if (is('POST', 'games/:/wish')) {
-        const { user, game } = await owned(req, gid);
+        const { user, game } = await building(req, gid);
         mayWish(user);
         const text = wishText((await readBody(req)).text);
-        return o.wisher.run(req, res, ip, user, game, text);
+        return o.wisher.run(req, res, ip, user, game, text, undefined, payer(req, game, user));
       }
       if (is('POST', 'games/:/playtest')) {
         const { user, game } = await building(req, gid);
         return sendJson(res, 200, await o.wisher.playtest(user, game.id));
       }
       if (is('POST', 'games/:/plan')) {
-        const { user, game } = await owned(req, gid);
+        const { user, game } = await building(req, gid);
         mayWish(user);
         const text = wishText((await readBody(req)).text);
-        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text) });
+        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text, payer(req, game, user)) });
       }
       if (is('GET', 'games/:/wishes')) {
         const user = viewer(req);

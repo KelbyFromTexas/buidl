@@ -55,7 +55,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
   delete process.env.TEMPLATES_DIR;
   const mpa = await standIn();
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--mute-audio'] });
-  const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => null, live: withLive ? mpa.live : null });
+  const s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', loadGenie: async () => ({ genieMode: () => 'api', grantWish: async ({ code, wish, purse }) => { purse?.spend(0.25); return { code: `${code}\n// ${wish}`, summary: 'A boss is here' }; } }), live: withLive ? mpa.live : null });
   const errors: string[] = [];
   const shot = (page: Page, n: string) => (process.env.SHOTS ? page.screenshot({ path: path.join(process.env.SHOTS, `${n}.png`) }) : null);
   const person = async (name: string) => {
@@ -127,6 +127,28 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await sam.getByLabel('Your wish').fill('a boss');
     await button(sam, 'Suggest').click();
     await sam.getByText('Added to the wish board').waitFor();
+
+    // the owner lets builders wish; Sam's own studio notices, and the owner sees what it cost
+    const say = (p: string, method: string, body: unknown) => fetch(`${s.appOrigin}/api/games/${g.id}/${p}`, { method, headers: head, body: JSON.stringify(body) });
+    await say('budget/credits', 'POST', { amount: '5', ref: 'credits-1' });
+    await button(olive, 'Builders').click();
+    await olive.getByLabel('Builders can make wishes, paid by this game').check();
+    await olive.locator('.team-panel').getByRole('button', { name: 'Save' }).click();
+    await olive.getByText('Builders cannot wish yet').waitFor();
+    await say('budget', 'PUT', { on: true, dayLimit: '5', jobLimit: '1' });
+    await button(sam, 'Wish').waitFor();
+    await sam.getByLabel('Your wish').fill('a boss');
+    await button(sam, 'Wish').click();
+    await sam.getByText('A boss is here').first().waitFor();
+    await olive.getByText('Sam saved a newer version').waitFor();
+    await button(olive, 'Builders').click();
+    await button(olive, 'Builders').click();
+    await olive.getByText('$0.5 of $1 used today').waitFor();
+    await shot(olive, `b4-${withLive}`);
+    await button(sam, 'Builders').click();
+    await sam.getByText('Used today: $0.5 of $1').waitFor();
+    await shot(sam, `b5-${withLive}`);
+    await button(olive, 'Builders').click();
 
     await button(olive, 'Builders').click();
     await olive.locator('.team-panel li', { hasText: 'Sam' }).getByRole('button', { name: 'Remove' }).click();

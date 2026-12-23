@@ -1,6 +1,7 @@
 // Builds and starts both listeners. main.ts uses the environment; tests pass options.
+import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createApi } from './api.ts';
@@ -8,6 +9,7 @@ import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { gameData, closeGameData } from './game-data.ts';
 import { handleGameOrigin } from './frame.ts';
+import { createRelay, RELAY } from './relay.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
 import { liveFromEnv } from './live.ts';
 import type { Live } from './live.ts';
@@ -41,6 +43,7 @@ export type ServerOptions = {
   ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number;
   trustProxy?: boolean; requireLoginToWish?: boolean;
+  wishers?: string[]; proxySecret?: string;
   live?: Live | null;
 };
 
@@ -65,6 +68,9 @@ export async function startServers(o: ServerOptions = {}) {
   const storage = dataDir();
   gameData(storage); // migrate old boards and shop books before accepting requests
   const host = o.host ?? (env.HOST || '127.0.0.1');
+  // Behind the program in cloudflare/ nobody else is let in: it proves itself with a secret and says who is asking.
+  const proxySecret = o.proxySecret ?? env.PROXY_SECRET ?? '';
+  if (proxySecret && proxySecret.length < 32) throw new Error('PROXY_SECRET is too short');
   const appServer = createServer();
   const gameServer = createServer();
   const port = await listen(appServer, o.port ?? num(env.PORT, 8787), host);
@@ -93,7 +99,18 @@ export async function startServers(o: ServerOptions = {}) {
     privyAppId: o.privyAppId ?? env.PRIVY_APP_ID,
     privyKey: o.privyKey ?? env.PRIVY_VERIFICATION_KEY,
   });
-  const trustProxy = o.trustProxy ?? env.TRUST_PROXY === '1';
+  const wishers = o.wishers ?? (env.GENIE_WISHERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const trustProxy = proxySecret ? true : o.trustProxy ?? env.TRUST_PROXY === '1';
+  const proof = Buffer.from(proxySecret);
+  function letIn(req: IncomingMessage): boolean {
+    if (!proxySecret) return true;
+    const given = Buffer.from(String(req.headers['x-genie-proxy'] ?? '')), from = req.headers['x-genie-ip'];
+    if (given.length !== proof.length || !timingSafeEqual(given, proof) || typeof from !== 'string' || !from) return false;
+    req.headers['x-forwarded-for'] = from;
+    delete req.headers['x-genie-proxy'];
+    return true;
+  }
+  const turnAway = (res: ServerResponse) => { res.writeHead(302, { Location: appOrigin, 'Cache-Control': 'no-store' }); res.end(); };
   const ledger = openLedger({ testCredits: o.testCredits ?? env.TEST_CREDITS !== '0', markup: o.markup ?? num(env.PRICE_MARKUP, 2) });
   const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
     perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
@@ -129,6 +146,7 @@ export async function startServers(o: ServerOptions = {}) {
     readsPerMinute: o.readsPerMinute ?? 1200,
     trustProxy, live,
     requireLoginToWish: o.requireLoginToWish ?? env.GENIE_REQUIRE_LOGIN === '1',
+    wishers: wishers.length ? new Set(wishers) : null,
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
   });
@@ -147,14 +165,19 @@ export async function startServers(o: ServerOptions = {}) {
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
 
-  appServer.on('request', (req, res) => void api(req, res));
+  const relay = createRelay((p, init, ip) => fetch(`http://127.0.0.1:${port}${p}`, { ...init, headers: { ...init.headers, 'x-genie-proxy': proxySecret, 'x-genie-ip': ip } }));
+
+  appServer.on('request', (req, res) => { if (letIn(req)) void api(req, res); else turnAway(res); });
   appServer.on('upgrade', (req, socket, head) => {
+    if (!letIn(req)) { socket.destroy(); return; }
+    if (proxySecret && req.url === RELAY) { relay.upgrade(req, socket, head); return; }
     rooms.upgrade(req, socket, head).catch((err) => {
       console.error(err);
       socket.destroy();
     });
   });
   gameServer.on('request', (req, res) => {
+    if (!letIn(req)) { turnAway(res); return; }
     handleGameOrigin(req, res, frame).catch((err) => {
       console.error(err);
       if (!res.headersSent) res.writeHead(500);
@@ -170,6 +193,7 @@ export async function startServers(o: ServerOptions = {}) {
       maker.stop();
       await gamesRepo?.close();
       rooms.close();
+      relay.close();
       const closed = [appServer, gameServer].map((s) => new Promise<void>((r) => s.close(() => r())));
       appServer.closeAllConnections();
       gameServer.closeAllConnections();

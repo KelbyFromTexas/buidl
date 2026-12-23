@@ -27,11 +27,13 @@ function isLoopback(host: string): boolean {
   return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
-/** The local CLI spends the developer's own account on their own machine: never on a reachable server. */
+/** The local CLI spends the developer's own account on their own machine: never on a server others can reach, unless
+ *  that one person is the only one who may wish there (GENIE_WISHERS, which server/api.ts enforces). */
 function localOnly(): boolean {
   const { HOST, APP_ORIGIN } = process.env;
   if (HOST && !isLoopback(HOST)) return false;
   if (!APP_ORIGIN) return true;
+  if ((process.env.GENIE_WISHERS ?? '').split(',').filter((s) => s.trim()).length === 1) return true;
   try {
     return isLoopback(new URL(APP_ORIGIN).hostname);
   } catch {

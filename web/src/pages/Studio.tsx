@@ -56,6 +56,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const owner = !!game && user?.id === game.ownerId;
   const builds = !!team;
+  const wishes = owner || (!!team?.wishes?.left && config.genie !== 'off'); // a builder who cannot wish can still suggest
   const request = useRef(0);
 
   const restart = () => {
@@ -159,8 +160,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!text.trim() || (owner && locked)) return;
-    if (!owner) return void change(async () => { await api.pitch(id, text.trim()); setText(''); setSuggested(true); });
+    if (!text.trim() || (wishes && locked)) return;
+    setSuggested(false);
+    if (!wishes) return void change(async () => { await api.pitch(id, text.trim()); setText(''); setSuggested(true); });
     wish(text.trim());
     setText('');
   };
@@ -230,7 +232,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     ? { mood: 'work' as const, text: last?.kind === 'test' && !last.ok ? 'Hmm, that one broke. Trying again…' : last?.kind === 'say' ? last.text : run.status }
     : last
       ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
-      : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+      : { mood: 'idle' as const, text: off ? 'Zzz… wishes are closed here for now.' : 'What do you wish for?' };
   // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));
@@ -392,7 +394,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
             maxLength={MAX_WISH}
             rows={text.includes('<error_output>') ? 8 : 1}
             aria-label="Your wish"
-            placeholder={owner ? 'I wish…' : 'Suggest a wish to the owner…'}
+            placeholder={wishes ? 'I wish…' : 'Suggest a wish to the owner…'}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onChange={(e) => setText(e.target.value)}
@@ -401,10 +403,10 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) submit(e);
             }}
           />
-          <button className="primary" disabled={owner ? off || locked || !text.trim() : busy || !text.trim()}>
-            {!owner ? 'Suggest' : locked ? 'Working' : 'Wish'}
+          <button className="primary" disabled={wishes ? off || locked || !text.trim() : busy || !text.trim()}>
+            {!wishes ? 'Suggest' : locked ? 'Working' : 'Wish'}
           </button>
-          {owner && text.trim() && !plan && (
+          {wishes && text.trim() && !plan && (
             <button type="button" disabled={off || locked || planning} onClick={planIt}>
               {planning ? 'Planning…' : 'Plan steps'}
             </button>

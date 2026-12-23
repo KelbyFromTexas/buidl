@@ -154,9 +154,12 @@ The look: original, dark, a lamp/genie motif, usable on a phone.
 Several people can build one game. `server/builders.ts` holds the list (`data/builders.json`), `engine/merge.js` the merging.
 - The owner makes an invite link, `/join/<game>#<secret>`: 7 days, up to 10 builders, only its hash is stored. A builder may read and
   save code, layout and settings, undo, playtest and see the draft. Everything else stays `owned()` in `server/api.ts`: publishing,
-  details, deleting, wishes and plans, budget, tokens, launch, shares, files, the list itself. Access keys get no builder rights.
+  details, deleting, budget, tokens, launch, shares, files, the list itself. Access keys get no builder rights.
 - A builder's draft key names their membership and is checked against the list, so removing someone ends it at once. Removing also
   changes the live room and closes the invite.
+- Wishes and plans by builders are closed until the owner sets a daily limit for each of them (`PUT games/:id/builders { wishLimit }`, null
+  closes it). They are paid from the game's budget only, by a ledger `Spender` named after the account, so rejoining starts no new day.
+  `GENIE_WISHERS` and the site's own limits still apply. Removing a builder stops the wish they have under way. Granting stays the owner's.
 - Layout saves are merged item by item against version `base` (last change to one thing wins; a change outlives a delete). Code saves
   still fail with 409 when `base` is old. `GET games/:id/builders/news?from=<version>` tells a studio what others saved.
 - Live layer (who is here, selections, chat, "I saved"): Multiplayer Agent, in the hidden frame `/live` on the game origin

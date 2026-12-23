@@ -8,3 +8,6 @@
 .team-panel input { flex: 1; min-width: 0; }
 .team-games li { padding: 6px 0; }
 .team-news { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.team-wishes { margin: 12px 0; }
+.team-wishes .check { display: flex; align-items: center; gap: 8px; }
+.team-panel .team-wishes .check input { flex: none; width: auto; }

@@ -1,9 +1,11 @@
 // Who may build a game besides its owner. The owner hands out a link; whoever opens it signed in joins.
-// Builders arrange, code, undo and test. Money, tokens, publishing and this list stay the owner's.
+// Builders arrange, code, undo and test, and make wishes up to a daily limit if the owner sets one.
+// Other money, tokens, publishing and this list stay the owner's.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { User } from './auth.ts';
+import { units } from './chain.ts';
 import { HttpError } from './errors.ts';
 import { dataDir, newId, withLock, writeAtomic } from './files.ts';
 import { cleanText } from './store.ts';
@@ -14,8 +16,9 @@ const INVITE_MS = 7 * 24 * 3600_000;
 
 /** `id` names the membership, not the person: joining again gives a new one, so old keys stay dead. */
 type Member = { id: string; user: string; name: string; at: number };
-/** `room` is the secret name of the live room; `rev` changes whenever the list does. */
-type Team = { room: string; rev: number; owner: string; members: Member[]; invite?: { hash: string; ends: number } };
+/** `room` is the secret name of the live room; `rev` changes whenever the list or what builders may do does.
+ *  `wish` is what each builder may use of the game's budget in a day, in millionths of a dollar. */
+type Team = { room: string; rev: number; owner: string; members: Member[]; wish?: number; invite?: { hash: string; ends: number } };
 type Teams = Record<string, Team>;
 
 const file = () => path.join(dataDir(), 'builders.json');
@@ -53,6 +56,8 @@ const newRoom = () => `b-${randomBytes(18).toString('base64url')}`;
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 
 export const memberOf = (gameId: string, userId: string | undefined) => teamOf(gameId)?.members.find((m) => m.user === userId);
+export const members = (gameId: string): readonly { id: string; user: string }[] => teamOf(gameId)?.members ?? [];
+export const wishLimit = (gameId: string) => teamOf(gameId)?.wish ?? 0;
 export const isMember = (gameId: string, memberId: string) => !!teamOf(gameId)?.members.some((m) => m.id === memberId);
 export const rev = (gameId: string) => teamOf(gameId)?.rev ?? 0;
 export const ownerName = (gameId: string) => teamOf(gameId)?.owner || 'The owner';
@@ -68,6 +73,15 @@ export function invite(game: Game, owner: User): Promise<{ invite: string; ends:
     return { invite: secret, ends };
   });
 }
+/** Null closes wishes to builders. */
+export async function setWishLimit(gameId: string, limit: unknown): Promise<void> {
+  const day = limit === null ? 0 : Number(units(limit, 6));
+  if (day > 1000_000_000) throw new HttpError(400, 'A builder can use at most 1000 a day');
+  if (day && day < 20_000) throw new HttpError(400, 'Less than 0.02 a day cannot start a wish');
+  await change(gameId, (t) => { if (day) t.wish = day; else delete t.wish; });
+}
+/** Tells open studios to look again. */
+export const touch = async (gameId: string) => { if (teamOf(gameId)) await change(gameId, () => {}); };
 export const closeInvite = (gameId: string) => change(gameId, (t) => { delete t.invite; });
 
 export async function join(game: Game | null, user: User, secret: unknown): Promise<void> {
@@ -85,13 +99,15 @@ export async function join(game: Game | null, user: User, secret: unknown): Prom
   });
 }
 
-/** The live room and the invite change too, so whoever left cannot listen in or walk back in. */
-export function remove(gameId: string, memberId: string): Promise<void> {
+/** The live room and the invite change too, so whoever left cannot listen in or walk back in. Answers whose account it was. */
+export function remove(gameId: string, memberId: string): Promise<string> {
   return change(gameId, (t) => {
-    if (!t.members.some((m) => m.id === memberId)) throw new HttpError(404, 'No such builder');
+    const gone = t.members.find((m) => m.id === memberId);
+    if (!gone) throw new HttpError(404, 'No such builder');
     t.members = t.members.filter((m) => m.id !== memberId);
     t.room = newRoom();
     delete t.invite;
+    return gone.user;
   });
 }
 
