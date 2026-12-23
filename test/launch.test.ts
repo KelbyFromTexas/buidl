@@ -1,0 +1,151 @@
+// A game's token on Meteora's real program, on a private chain: the launch, trades, and every share of the fees.
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import * as k from '@solana/kit';
+import { startServers } from '../server/app.ts';
+import { createChain, units } from '../server/chain.ts';
+import { createLauncher, divide } from '../server/launch.ts';
+import { openLedger } from '../server/ledger.ts';
+import { rewardKey } from '../server/tokens.ts';
+import { hasMeteora, hasValidator, startValidator } from './validator.ts';
+
+const root = path.resolve(import.meta.dirname, '..');
+const skip = hasValidator && hasMeteora ? false : 'needs a test chain with Meteora on it';
+let tmp: string, s: Awaited<ReturnType<typeof startServers>>, v: Awaited<ReturnType<typeof startValidator>>;
+const real = { id: 'mainnet', name: 'Real', url: 'http://127.0.0.1:1', test: false, sends: true };
+before(async () => {
+  if (skip) return;
+  await mkdir(path.join(root, 'data', 'scratch'), { recursive: true });
+  tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'launch-test-'));
+  process.env.DATA_DIR = path.join(tmp, 'data');
+  process.env.TEMPLATES_DIR = path.join(tmp, 'templates');
+  await mkdir(path.join(tmp, 'templates', 'field'), { recursive: true });
+  await writeFile(path.join(tmp, 'templates', 'field', 'game.js'), 'export default { setup() {} };\n');
+  v = await startValidator();
+  s = await startServers({ port: 0, gamePort: 0, host: '127.0.0.1', webDir: tmp, writesPerMinute: 10_000, guestsPerMinute: 10_000,
+    chain: { networks: [{ id: 'localnet', name: 'Local', url: v.url, test: true, sends: true }, real] },
+    loadGenie: async () => ({ genieMode: () => 'off', grantWish: async () => { throw new Error('no'); } }) });
+});
+after(async () => {
+  await s?.close();
+  await v?.stop();
+  if (tmp) await rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+async function api(p: string, token?: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
+  const res = await fetch(`http://127.0.0.1:${s.port}/api/${p}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: await res.json() as any };
+}
+async function person() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  const signer = await k.createKeyPairSignerFromBytes(new Uint8Array([...privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32), ...raw]));
+  const c = (await api('wallets/ask', undefined, { address: signer.address })).body;
+  const r = (await api('wallets/prove', undefined, { nonce: c.nonce, signature: sign(null, Buffer.from(c.text), privateKey).toString('base64') })).body;
+  const signTx = async (tx: string) => k.getBase64EncodedWireTransaction(await k.partiallySignTransaction([signer.keyPair], k.getTransactionDecoder().decode(Buffer.from(tx, 'base64'))) as never) as string;
+  return { signer, address: signer.address as string, token: r.token as string, signTx };
+}
+
+test('every share adds up to what came in, whatever the amount', () => {
+  for (const n of [1n, 7n, 8n, 999_999n, 1_000_001n, 123_456_789n]) {
+    const d = divide(n);
+    assert.equal(d.inference + d.rewards + d.creator + d.platform, n);
+    assert.ok(d.inference >= d.rewards && d.rewards >= d.creator);
+  }
+  // 2% of 1000 dollars traded: 10 for the genie, 5 for rewards, 2.50 each for the creator and the platform
+  assert.deepEqual(divide(20_000_000n), { total: 20_000_000n, inference: 10_000_000n, rewards: 5_000_000n, creator: 2_500_000n, platform: 2_500_000n });
+});
+
+test('fees count once, only when they landed, and only as credits where those are allowed', () => {
+  for (const testCredits of [true, false]) {
+    const l = openLedger({ file: ':memory:', testCredits });
+    const claim = (sig: string) => l.claimSent({ sig, game: 'g', network: 'localnet', valid: '9', ...divide(8_000_000n) });
+    claim('one');
+    assert.throws(() => claim('two'), /UNIQUE/, 'one at a time');
+    assert.equal(l.view('g').balance, '0', 'nothing before it has landed');
+    l.claimEnd('one', 'done'); l.claimEnd('one', 'done');
+    claim('three'); l.claimEnd('three', 'expired');
+    assert.equal(l.view('g').balance, testCredits ? '4' : '0');
+    assert.deepEqual(l.claimed('g'), { times: 1, total: '8', inference: '4', rewards: '2', creator: '1', platform: '1' });
+    l.close();
+  }
+});
+
+test('a token is launched, traded, and its fees reach everybody', { skip }, async () => {
+  const [owner, ann] = await Promise.all([person(), person()]);
+  // what the person running the site does once: the terms, on the chain
+  const networks = [{ id: 'localnet', name: 'Local', url: v.url, test: true, sends: true }, real];
+  const books = openLedger({ file: ':memory:', testCredits: true });
+  const desk = createLauncher({ chain: createChain({ networks }), ledger: books, networks });
+  await Promise.all([owner.address, ann.address, await desk.claimer()].map((a) => v.fund(a, 5)));
+  const usd = await v.token(ann.signer, ann.address, 100_000_000_000n, 6);
+  const game = (await api('games', owner.token, { title: 'Coin' })).body.id ?? (await api('games/mine', owner.token)).body.games?.[0]?.id;
+  assert.ok(game);
+  assert.equal((await api(`games/${game}/publish`, owner.token, {})).status, 200);
+  const ask = { network: 'localnet', name: 'Lamp Coin', symbol: 'LAMP', from: owner.address };
+  assert.equal((await api(`games/${game}/launch`, owner.token, ask)).status, 503, 'not before it is set up');
+  assert.equal((await api(`games/${game}/launch`, owner.token, { ...ask, network: 'mainnet' })).status, 403, 'never on the real network');
+  await assert.rejects(desk.setUp('mainnet', { start: 5000, graduate: 69_000, send: true }), /security review/);
+  assert.equal((await desk.setUp('localnet', { quote: usd, start: 5000, graduate: 69_000, send: false })).config, null, 'a try writes nothing');
+  assert.ok((await desk.setUp('localnet', { quote: usd, start: 5000, graduate: 69_000, send: true })).config);
+
+  assert.equal((await api(`games/${game}/launch`, ann.token, { ...ask, from: ann.address })).status >= 403, true, 'only the owner');
+  assert.equal((await api(`games/${game}/launch`, owner.token, { ...ask, from: ann.address })).status, 400, 'only to a wallet of their own');
+  const p = await api(`games/${game}/launch`, owner.token, ask);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.equal((await api(`games/${game}/launch`, owner.token)).body.launch, null, 'asked for is not launched');
+  const again = await api(`games/${game}/launch`, owner.token, ask);
+  assert.equal((await api(`games/${game}/launch/send`, owner.token, { tx: await owner.signTx(p.body.tx) })).status, 400, 'only the newest one');
+  const tx = await owner.signTx(again.body.tx);
+  await Promise.all([1, 2].map(() => api(`games/${game}/launch/send`, owner.token, { tx })));
+  const until = async (is: (b: any) => boolean) => { for (let i = 0; i < 80; i++) { const { body } = await api(`games/${game}/launch`, owner.token); if (is(body)) return body; await new Promise((r) => setTimeout(r, 250)); } throw new Error('never came'); };
+  const born = await until((b) => b.launch?.status === 'done');
+  const mint = born.launch.mint;
+  assert.ok(Math.abs(born.market.value - 5000) < 5, `starts at 5000, not ${born.market.value}`);
+  assert.equal(born.market.graduated, false);
+  const set = (await api(`games/${game}/token`, ann.token)).body;
+  assert.deepEqual([set.mint, set.symbol, set.treasury], [mint, 'LAMP', owner.address], 'the game uses it from now on');
+  assert.equal((await api(`games/${game}/launch`, owner.token, ask)).status, 409, 'one token for each game');
+
+  const held = async (who: string, m: string) => units((await api(`chain/localnet/holdings/${who}`, ann.token)).body.tokens.find((t: any) => t.mint === m)?.amount ?? '0.000001', 6);
+  const trade = async (body: object) => {
+    const r = await api(`games/${game}/launch/trade`, ann.token, { from: ann.address, ...body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const sent = await api('chain/localnet/send', ann.token, { tx: await ann.signTx(r.body.prepared.tx) });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    await v.landed(sent.body.signature);
+    return r.body;
+  };
+  const bought = await trade({ side: 'buy', amount: '1000' });
+  assert.equal(bought.fee, '25', '2.5% of 1000');
+  assert.equal(await held(ann.address, mint), units(bought.out, 6), 'what was shown is what came');
+  assert.equal(await held(ann.address, usd), 99_000_000_000n);
+  const { market, fees } = await until((b) => b.fees.waiting !== '0');
+  assert.equal(fees.waiting, '20', 'Meteora keeps a fifth of the 25');
+  assert.ok(market.value > 5000);
+  assert.equal((await api(`games/${game}/launch`, ann.token)).body.fees, undefined, 'the books are for the owner');
+  assert.equal((await api(`games/${game}/launch/trade`, ann.token, { from: ann.address, side: 'buy', amount: '1', atLeast: '900000000' })).status, 400, 'a promise that cannot be kept is not sent');
+
+  const pot = (await rewardKey(game)).address;
+  const took = await api(`games/${game}/launch/collect`, owner.token, {});
+  assert.deepEqual(took.body, { collected: '20' });
+  assert.deepEqual([await held(owner.address, usd), await held(pot, usd), await held(await desk.claimer(), usd)], [2_500_000n, 5_000_000n, 12_500_000n], 'creator, rewards, and the genie with the platform');
+  assert.equal((await api(`games/${game}/budget`, owner.token)).body.balance, '10', 'the genie can work with it');
+  assert.deepEqual((await api(`games/${game}/launch/collect`, owner.token, {})).body, { collected: null }, 'nothing twice');
+  assert.equal((await api(`games/${game}/launch/collect`, ann.token, {})).status >= 403, true);
+
+  const sold = await trade({ side: 'sell', amount: bought.out });
+  assert.ok(Number(sold.out) > 940 && Number(sold.out) < 960, `1000 in and out costs two fees, got ${sold.out}`);
+  const both = await Promise.all([1, 2, 3].map(() => api(`games/${game}/launch/collect`, owner.token, {})));
+  assert.equal(both.filter((r) => r.body.collected).length, 1, 'asked three times at once, collected once');
+  const all = (await api(`games/${game}/launch`, owner.token)).body.fees;
+  assert.equal(all.times, 2);
+  const sum = (a: string[]) => a.reduce((n, x) => n + units(x, 6), 0n);
+  assert.equal(sum([all.inference, all.rewards, all.creator, all.platform]), units(all.total, 6));
+  assert.equal(await held(owner.address, usd), units(all.creator, 6), 'the books say what the chain says');
+  assert.equal(await held(pot, usd), units(all.rewards, 6));
+  assert.equal(await held(await desk.claimer(), usd), sum([all.inference, all.platform]));
+  books.close();
+});
