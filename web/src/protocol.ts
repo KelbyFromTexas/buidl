@@ -47,6 +47,12 @@ export type FrameMessage =
   | { type: 'undo'; redo: boolean }
   | { type: 'inspect'; data: Inspection }
   | { type: 'ready' }
+  | { type: 'prepared' }
+  | { type: 'handoff-state'; id: string; state: ReturnType<typeof validateHandoff> }
+  | { type: 'handoff-restored'; id: string }
+  | { type: 'handoff-activated'; id: string }
+  | { type: 'tweaks-applied'; id: string }
+  | { type: 'handoff-failed'; id: string; message: string }
   | { type: 'summon' }
   | { type: 'where'; at: Place }
   | { type: 'save'; data: unknown }
@@ -55,6 +61,7 @@ export type FrameMessage =
   | { type: 'error'; message: string; stack: string };
 
 import { cleanLayout } from '../../engine/layout.js';
+import { validateHandoff } from '../../engine/handoff.js';
 
 const encoder = new TextEncoder();
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -79,9 +86,40 @@ function parseAsk(a: unknown): WalletAsk | null {
   return { do: 'session', to: a.to, amount: a.amount, mint, minutes, note };
 }
 
+// Unlike `$`, a negated alphabet check cannot accept a terminal line break.
+const handoffId = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 64 && !/[^a-zA-Z0-9_-]/.test(v);
+/** Strict handshake envelopes: no extra fields, getters, symbols, or inherited data. */
+function handoffEnvelope(data: Record<string, unknown>, keys: string[]): boolean {
+  const names = Reflect.ownKeys(data);
+  return names.length === keys.length && keys.every(key => {
+    const d = Object.getOwnPropertyDescriptor(data, key);
+    return !!d?.enumerable && Object.hasOwn(d, 'value');
+  });
+}
+
 /** Validates a message from the game frame. Anything unexpected is dropped. */
 export function parseFrameMessage(data: unknown): FrameMessage | null {
-  if (!isObject(data) || data.genie !== 1) return null;
+  try { return parseFrameMessageInner(data); } catch { return null; }
+}
+
+function parseFrameMessageInner(data: unknown): FrameMessage | null {
+  if (!isObject(data) || ![Object.prototype, null].includes(Object.getPrototypeOf(data))) return null;
+  const marker = Object.getOwnPropertyDescriptor(data, 'genie');
+  const messageType = Object.getOwnPropertyDescriptor(data, 'type');
+  if (!marker || !Object.hasOwn(marker, 'value') || marker.value !== 1 || !messageType || !Object.hasOwn(messageType, 'value') || typeof messageType.value !== 'string') return null;
+  if (messageType.value === 'prepared') return handoffEnvelope(data, ['genie', 'type']) ? { type: 'prepared' } : null;
+  if (messageType.value === 'handoff-state') {
+    if (!handoffEnvelope(data, ['genie', 'type', 'id', 'state']) || !handoffId(data.id)) return null;
+    return { type: 'handoff-state', id: data.id, state: validateHandoff(data.state) };
+  }
+  if (messageType.value === 'handoff-restored' || messageType.value === 'handoff-activated' || messageType.value === 'tweaks-applied') {
+    if (!handoffEnvelope(data, ['genie', 'type', 'id']) || !handoffId(data.id)) return null;
+    return { type: messageType.value, id: data.id };
+  }
+  if (messageType.value === 'handoff-failed') {
+    if (!handoffEnvelope(data, ['genie', 'type', 'id', 'message']) || !handoffId(data.id) || typeof data.message !== 'string' || !data.message.trim()) return null;
+    return { type: 'handoff-failed', id: data.id, message: data.message.slice(0, 500) };
+  }
   if (data.type === 'ready') return { type: 'ready' };
   if (data.type === 'summon') return { type: 'summon' };
   if (data.type === 'where') {
@@ -164,6 +202,9 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
       return null;
     }
     if (!isObject(msg) || typeof msg.t !== 'string' || typeof wire !== 'string') return null;
+    // The trusted outer app alone may request a room resynchronization. A game
+    // frame must never smuggle a reserved handoff control into the socket.
+    if (msg.t === 'resync' || msg.t === 'prepared' || msg.t === 'tweaks-applied' || msg.t === 'handoff' || msg.t.startsWith('handoff-')) return null;
     if (wire.length > MAX_NET_BYTES || encoder.encode(wire).length > MAX_NET_BYTES) return null;
     return { type: 'net', wire, t: msg.t };
   }

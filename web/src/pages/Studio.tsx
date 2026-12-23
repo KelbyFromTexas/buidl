@@ -5,7 +5,7 @@ import { Assets } from '../Assets.tsx';
 import { Builders, HereNow, LiveFrame } from '../Builders.tsx';
 import { useTeam } from '../team.ts';
 import { Editor } from '../Editor.tsx';
-import { forgetPlace, GameFrame, type EditLink, type FrameError } from '../GameFrame.tsx';
+import { forgetPlace, GameFrame, type EditLink, type FrameError, type HandoffState } from '../GameFrame.tsx';
 import { Cubes, type CubeState } from '../Cubes.tsx';
 import { HostingPanel } from '../Multiplayer.tsx';
 import { Budget } from '../Budget.tsx';
@@ -28,6 +28,9 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
+type PreviewTarget = { gameId: string; code: number; draft: number; live?: { version: number; tweaks: Record<string, unknown> } };
+type VisibleDraft = { gameId: string; code: number; draft: number };
+
 type Drawer = 'history' | 'board' | 'test' | 'details' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
@@ -43,6 +46,16 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [focused, setFocused] = useState(false);
   const [text, setText] = useState('');
   const [reload, setReload] = useState(0);
+  const [handoffRetry, setHandoffRetry] = useState(0);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const [handoff, setHandoff] = useState<HandoffState | null>(null);
+  const [visible, setVisible] = useState<VisibleDraft | null>(null);
+  const arrangedLive = useRef<number | undefined>(undefined);
+  const latestHandoff = useRef<HandoffState | null>(null);
+  const latestPreview = useRef<PreviewTarget | null>(null);
+  const session = useRef({ id, reload });
+  session.current = { id, reload };
+  latestPreview.current = preview;
   const [frameErrors, setFrameErrors] = useState<FrameError[]>([]);
   const [paused, setPaused] = useState(false);
   const [players, setPlayers] = useState(0);
@@ -62,7 +75,17 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const request = useRef(0);
 
   const restart = () => {
+    // A manual reset loads the exact current draft, even if the last revisions were applied live.
+    arrangedLive.current = undefined;
+    if (run.live) consumeLive(id, run.live);
+    latestHandoff.current = null;
+    setHandoff(null);
+    setVisible(null);
+    setPreview(game ? { gameId: id, code: game.draft, draft: game.draft } : null);
     setFrameErrors([]);
+    setInspection(null);
+    setLines([]);
+    setPlayers(0);
     setReload((r) => r + 1);
   };
   const refresh = useCallback(async () => {
@@ -84,8 +107,13 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const t = useTeam(id, team, game?.draft, run.finished, refresh);
   const locked = run.running || t.busy; // the genie may be working for somebody else
   const saved = () => { t.saved(); void refresh(); };
-  /** The editor already shows version `n`. Anything newer comes as news, so it never restarts the game under it. */
-  const arranged = (n: number, mine: boolean) => { if (mine) t.saved(); setGame((g) => g && { ...g, draft: n }); };
+  /** The editor has already applied this same-code layout. A pending refresh must not overwrite that acknowledgement. */
+  const arranged = (n: number, mine: boolean) => {
+    arrangedLive.current = n;
+    request.current++;
+    if (mine) t.saved();
+    setGame((g) => g && { ...g, draft: n });
+  };
   const [picked, setPicked] = useState('');
   useEffect(() => { t.at(drawer === 'edit' ? 'world' : drawer === 'code' ? 'code' : 'play', picked); }, [drawer, picked, t.at, t.up]);
 
@@ -94,7 +122,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     return () => { request.current++; };
   }, [refresh, restoring, user?.id]);
 
-  // A draft key is valid across edits. Renew just before expiry because changing it restarts the frame.
+  // Renew the credential independently of the active iframe. It is only used for future frame requests.
   useEffect(() => {
     if (!builds) return;
     let gone = false;
@@ -126,21 +154,97 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     return () => { gone = true; };
   }, [id, builds, drawer, game?.draft]);
 
-  // Reload the game when a run changes the draft (only for runs that finish while this page is open).
+  // Observe new server drafts, but don't remount the playing iframe. The frame owns transactional handoff.
   const seen = useRef(run.finished);
-  const draft = useRef<number | undefined>(undefined);
+  const target = preview?.gameId === id ? preview : null;
+  const playing = visible?.gameId === id ? visible : null;
+  const frameRevision = target?.code ?? game?.draft;
+  const previewReady = !!game && !!target && !!playing && handoff?.status === 'running'
+    && handoff.revision === target.code && handoff.requested === target.code
+    && target.draft === game.draft && playing.code === target.code && playing.draft === game.draft && !target.live;
+  // Same-code editor saves have already changed the visible layout; don't close/reopen the
+  // editor (and lose its local undo history) while dispatching their live settings acknowledgement.
+  const liveEditorTransition = !!target && !!playing && handoff?.status === 'running'
+    && handoff.revision === target.code && handoff.requested === target.code && playing.code === target.code
+    && ((target.draft === game?.draft && !!target.live)
+      || (run.live?.version === game?.draft && arrangedLive.current === game?.draft && playing.draft === target.draft));
+  const editLocked = locked || (!previewReady && !liveEditorTransition);
   useEffect(() => {
     if (run.finished === seen.current) return;
     seen.current = run.finished;
     void refresh();
   }, [run.finished, refresh]);
+  const draft = game?.draft;
   useEffect(() => {
-    if (!game) return;
-    // a settings-only version is applied to the running game instead (the `tweaks` prop below)
-    if (run.live?.version === game.draft) consumeLive(id, run.live);
-    else if (draft.current !== undefined && draft.current !== game.draft) restart();
-    draft.current = game.draft;
-  }, [game]);
+    if (draft === undefined) return;
+    const live = run.live?.version === draft ? run.live : undefined;
+    if (!target) {
+      setPreview({ gameId: id, code: draft, draft });
+      // This frame starts from the exact stored revision, so no stale tweaks need replaying.
+      return;
+    }
+    if (target.draft === draft) {
+      // Consume only after React committed the target/live payload. The external run store must
+      // not clear the marker in a render that still points at the preceding target.
+      if (live) consumeLive(id, live);
+      else if (run.live && run.live.version < draft) consumeLive(id, run.live);
+      if (arrangedLive.current === draft) arrangedLive.current = undefined;
+      return;
+    }
+    const wasVisible = !!playing && playing.code === target.code && playing.draft === target.draft
+      && handoff?.status === 'running' && handoff.revision === target.code && handoff.requested === target.code && !target.live;
+    const editorConfirmed = arrangedLive.current === draft;
+    const loadExact = () => {
+      arrangedLive.current = undefined;
+      setPreview({ gameId: id, code: draft, draft });
+      // A restored history revision can be the already-loaded source with newer live settings on it.
+      // The same revision number must still get a fresh candidate to undo those settings.
+      if (playing?.code === draft && playing.draft !== draft) setHandoffRetry((n) => n + 1);
+    };
+    const applyTweaks = () => {
+      setPreview({ gameId: id, code: target.code, draft, live });
+    };
+    if (!live || !wasVisible) { loadExact(); return; }
+    // Don't overlay settings from a different code branch. The editor explicitly acknowledges
+    // its merged same-code layout; otherwise verify the saved version's parent (version numbers
+    // can jump after history restores or collaboration). Fall back to exact handoff on uncertainty.
+    if (editorConfirmed) { applyTweaks(); return; }
+    let gone = false;
+    void api.versions(id).then((list) => {
+      if (gone) return;
+      const saved = list.find((v) => v.n === draft) as (Version & { parent?: number }) | undefined;
+      if (saved?.parent === target.draft) applyTweaks();
+      else loadExact();
+    }, () => { if (!gone) loadExact(); });
+    return () => { gone = true; };
+  }, [id, draft, target, playing, handoff, run.live]);
+
+  const onHandoff = useCallback((state: HandoffState) => {
+    if (session.current.id !== id || session.current.reload !== reload) return;
+    const before = latestHandoff.current;
+    latestHandoff.current = state;
+    setHandoff(state);
+    // Positive revision denotes an actual active renderer, even if a newer request is already
+    // preparing. A stopped/failed initial renderer reports zero and must not be shown as playing.
+    if (!state.revision) { setVisible(null); return; }
+    // Same-revision candidate success resets a restored revision to its exact stored content.
+    if (!before || before.revision !== state.revision
+      || (state.status === 'running' && state.revision === state.requested && before.status !== 'running')) {
+      setVisible({ gameId: id, code: state.revision, draft: state.revision });
+      setFrameErrors([]);
+      setInspection(null);
+      setLines([]);
+    }
+  }, [id, reload]);
+  const onTweaksApplied = useCallback((tweaks: Record<string, unknown>) => {
+    if (session.current.id !== id || session.current.reload !== reload) return;
+    const pending = latestPreview.current;
+    const state = latestHandoff.current;
+    if (!pending || pending.gameId !== id || pending.live?.tweaks !== tweaks
+      || state?.status !== 'running' || state.revision !== pending.code || state.requested !== pending.code) return;
+    setVisible({ gameId: id, code: pending.code, draft: pending.draft });
+    setPreview((p) => p === pending ? { gameId: id, code: p.code, draft: p.draft } : p);
+  }, [id, reload]);
 
   // Errors come from untrusted code: keep a few distinct ones and ignore the rest.
   const onError = useCallback((e: FrameError) => {
@@ -266,11 +370,22 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <button onClick={() => { forgetPlace(id); restart(); }}>Restart</button>
         </div>
         {/* the version on screen, which may not be the newest: nobody publishes what they have not seen */}
-        {owner && <button className="primary" disabled={busy || locked || game.live === game.draft} onClick={() => change(() => api.publish(id, game.draft))}>
+        {owner && <button className="primary" disabled={busy || locked || !previewReady || game.live === game.draft} onClick={() => change(() => api.publish(id, game.draft))}>
           {game.live === game.draft ? 'Published' : 'Publish'}
         </button>}
       </div>
       {error && <Notice bad>{error}</Notice>}
+      {previewReady ? (
+        <div className="notice" role="status">Playing v{game.draft}{target?.code !== game.draft ? ` (live edits on code v${target?.code})` : ''}.</div>
+      ) : handoff?.status === 'failed' && handoff.requested === frameRevision && target?.draft === game.draft ? (
+        <div className="notice bad" role="alert">
+          {playing ? `Still playing v${playing.draft}. ` : 'No active preview. '}Could not apply v{game.draft}.
+          {handoff.error && <span> {handoff.error}</span>}
+          <button disabled={locked || busy} onClick={() => { if (!handoff.revision) restart(); else { setPreview({ gameId: id, code: game.draft, draft: game.draft }); setHandoffRetry((n) => n + 1); } }}>Retry update</button>
+        </div>
+      ) : (
+        <div className="notice" role="status">{playing ? `Playing v${playing.draft} while preparing v${game.draft}…` : `Preparing v${game.draft}…`}</div>
+      )}
       {game.live !== null && (
         <div className="published">
           <Link href={playPath(game)}>Play the published version</Link>
@@ -286,19 +401,23 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       <LiveFrame gameOrigin={config.gameOrigin} t={t} />
       <div className="stage">
         {draftKey && <GameFrame
-          key={`${reload}:${draftKey}`}
+          key={`${id}:${reload}`}
           gameOrigin={config.gameOrigin}
           gameId={id}
           version="draft"
           draftKey={draftKey}
+          draftRevision={frameRevision}
+          handoffRetry={handoffRetry}
+          onHandoffState={onHandoff}
+          onTweaksApplied={onTweaksApplied}
           player={playerFor(user)}
           paused={paused}
           onError={onError}
           onPlayers={setPlayers}
-          edit={drawer === 'edit' && !locked ? link : undefined}
+          edit={drawer === 'edit' && !editLocked ? link : undefined}
           onInspect={drawer === 'inspect' ? onInspect : undefined}
           genie={genie}
-          tweaks={run.live?.version === game.draft ? run.live.tweaks : undefined}
+          tweaks={target?.live?.tweaks}
           onSummon={() => input.current?.focus()}
         />}
           {frameErrors.length > 0 && (
@@ -315,7 +434,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         {drawer && (
           <aside className={`drawer${drawer === 'code' ? ' wide' : ''}`}>
             {drawer === 'edit' ? (
-              <Editor key={`${reload}${locked}`} gameId={id} draft={game.draft} link={link} locked={locked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
+              !locked && editLocked ? <p className="muted">The world editor will reopen when the current draft is running.</p> : <Editor key={`${reload}:${editLocked}`} gameId={id} draft={game.draft} link={link} locked={editLocked} news={t.news} others={t.here} onSelect={setPicked} onSaved={arranged} onReload={() => void refresh()} place={place} onPlaced={() => setPlace(null)} />
             ) : drawer === 'assets' ? (
               <Assets gameId={id} gameOrigin={config.gameOrigin} onPlace={(a) => { setPlace(a); setDrawer('edit'); }} onWish={(words) => { setText(words); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'code' ? (
@@ -324,7 +443,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
                 <CodeEditor gameId={id} draft={t.news?.draft ?? game.draft} locked={locked} onSaved={saved} />
               </>
             ) : drawer === 'inspect' ? (
-              <Inspector gameId={id} draft={game.draft} locked={locked} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={saved} />
+              <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} onClear={() => setLines([])} onSaved={saved} />
             ) : drawer === 'builders' ? (
               <Builders gameId={id} team={team} t={t} onChanged={refresh} />
             ) : drawer === 'token' && owner ? (
@@ -351,17 +470,18 @@ export function Studio({ config, id }: { config: Config; id: string }) {
                     <p>{v.note}</p>
                     <small>
                       v{v.n} · {v.by && `${v.by} · `}{new Date(v.at).toLocaleString()}
-                      {v.n === game.draft ? ' · editing' : ''}
+                      {v.n === game.draft ? ' · draft' : ''}
+                      {v.n === playing?.draft ? ' · on screen' : ''}
                       {v.n === game.live ? ' · published' : ''}
                     </small>
                   </div>
                   {v.n !== game.draft && (
-                    <button disabled={busy || locked} onClick={() => change(() => api.undo(id, v.n))}>
+                    <button disabled={busy || locked} onClick={() => { if (run.live) consumeLive(id, run.live); arrangedLive.current = undefined; void change(() => api.undo(id, v.n)); }}>
                       Restore
                     </button>
                   )}
                   {owner && game.live !== null && v.n !== game.live && (
-                    <button disabled={busy || locked} onClick={() => change(() => api.publish(id, v.n))}>
+                    <button title={v.n !== playing?.draft ? 'Restore this version and preview it before publishing' : undefined} disabled={busy || locked || !previewReady || v.n !== playing?.draft} onClick={() => change(() => api.publish(id, v.n))}>
                       Make live
                     </button>
                   )}

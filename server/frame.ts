@@ -40,7 +40,7 @@ async function existing(id: string, v: string | null | undefined, key: string | 
   const published = version !== 'draft' && n === game.live;
   if (!published && !o.checkDraftKey(id, key)) return null;
   if (published && !(await o.mayPlay(id, key))) return null;
-  return { id, version, query: published && !key ? '' : `?k=${encodeURIComponent(key!)}` };
+  return { id, version, number: n, query: published && !key ? '' : `?k=${encodeURIComponent(key!)}` };
 }
 
 export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse, o: FrameOptions): Promise<void> {
@@ -82,7 +82,9 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
   if (game) {
     const hit = await existing(game[1]!, game[2], url.searchParams.get('k'), o);
     if (!hit) return notFound(res);
-    const code = await readCode(hit.id, hit.version);
+    // Read the exact version authorized above, even if a draft or live alias
+    // changes between resolution and the file read. Numeric iframe URLs stay pinned.
+    const code = await readCode(hit.id, hit.number);
     res.writeHead(200, {
       'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'no-store',

@@ -734,6 +734,13 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       onSave?.(cloneData(saved));
     },
   };
+  /** Stage a fresh local save without notifying the persistent parent keeper.
+   * Only a later normal save.set() from the activated game is published. */
+  world.restoreHandoffSave = (value) => {
+    const text = JSON.stringify(value ?? null);
+    if (bytes(text) > 16 * 1024) throw new Error('Handoff save is too large');
+    saved = JSON.parse(text);
+  };
   world.award = (id, title) => {
     if (awarded.has(id)) return;
     awarded.add(id);
@@ -1515,6 +1522,60 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
 
   const shakeOffset = new THREE.Vector3();
+
+  /** A hidden candidate may have issued setup events/saves. None may leak
+   * on activation. Keep fresh inbound room data and regenerate replication
+   * from the candidate's restored state instead. */
+  world.resetHandoffReplication = ({ restoreSave = false } = {}) => {
+    net.queue.length = 0;
+    net.echoes.length = 0;
+    net.acts.clear();
+    net.sends.length = 0;
+    net.tokens = EVENT_BURST;
+    net.refill = clock();
+    net.stateAt = net.sharedAt = net.thingsAt = -1;
+    net.stateSent = net.sharedSent = '';
+    net.stateBeat = net.sharedBeat = 0;
+    net.cursor = net.refreshAt = net.refresh = 0;
+    for (const thing of world.things.values()) thing.sent = null;
+    keepNext = null;
+    keepAt = pingAt = 0;
+    awarded.clear(); // hidden setup awards were never published
+    if (restoreSave) saved = cloneData(player?.save);
+    world.sounds.length = 0;
+    shake = 0;
+    shakeOffset.set(0, 0, 0);
+  };
+
+  /** Project state visually without advancing simulation, processing inputs,
+   * executing game updates, running physics or emitting any network messages. */
+  world.projectHandoffVisuals = ({ preserveCamera = false } = {}) => {
+    world.holding = null;
+    for (const thing of world.things.values()) {
+      thing.seen = false;
+      drawThing(thing, 0);
+      if (thing.spec.carry && thing.state.by === me.id) world.holding = thing.id;
+    }
+    shake = 0;
+    shakeOffset.set(0, 0, 0);
+    if (!preserveCamera) placeCamera(0);
+    const c = world.controller;
+    const showAll = c.avatars !== false;
+    const project = (p, visible) => {
+      const a = ensureAvatar(p);
+      a.last.copy(p.pos);
+      a.root.visible = visible;
+      a.root.position.copy(p.pos);
+      a.root.rotation.y = p.yaw;
+      // A ride that was explicitly restored needs its visible model, but do
+      // not manufacture an automatic car merely by drawing this preview.
+      if (p !== me || c.mode !== 'vehicle' || p.ride) animateAvatar(p, 0, visible);
+    };
+    project(me, showAll && !world.spectating && c.mode !== 'first' && c.mode !== 'none');
+    for (const p of world.players.values()) project(p, showAll && p.seen);
+    if (world.skyMesh) world.skyMesh.position.copy(camera.position);
+    camera.updateMatrixWorld();
+  };
 
   world.step = (game, rawDt) => {
     const dt = clamp(Number(rawDt) || 0, 0, MAX_DT);

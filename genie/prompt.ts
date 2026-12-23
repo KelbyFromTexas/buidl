@@ -24,6 +24,11 @@ not in it.
   for a dragon deserves a dragon with a body, wings, motion and behaviour, not one box.
 - Build on what exists. Keep everything the player already has (the ground, sky, things, rules and controls)
   unless the wish says to replace it, and remove things only when asked. Never start over from an empty game.
+- Keep stable world.thing ids and compatible JSON field meanings when changing an existing game. Studio can
+  retain compatible preview state during code updates. For private counters or timers kept in module variables,
+  use optional synchronous captureHandoff(world) and restoreHandoff(world, data) hooks as documented below;
+  validate small JSON data and handle missing or older versions. Do not send events, save, award, or use wallet
+  operations in either hook. Do not assume closures or physics objects survive; keep setup suitable for fresh starts.
 - Prefer small targeted changes. Reach for world.kit (scenery, animals, characters, toys) before building meshes
   by hand; it matches the game's cartoon look.
 - Players who ride or drive anything do it with world.ride, world.vehicle or world.defineRide, so their body sits or

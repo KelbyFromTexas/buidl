@@ -3,6 +3,7 @@ import type { User } from './auth.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
+import { DraftHandoffFrame } from './DraftHandoffFrame.tsx';
 
 // where you stood in each draft, so an edit does not send you back to the start
 const places = new Map<string, Place>();
@@ -16,7 +17,8 @@ export type EditLink = {
   onUndo(redo: boolean): void;
 };
 export type FrameError = { message: string; stack: string };
-type Props = {
+export type HandoffState = { status: 'running' | 'preparing' | 'failed'; revision: number; requested: number; error?: string };
+export type GameFrameProps = {
   /** Settings to apply to the running game. */
   tweaks?: Record<string, unknown>;
   /** A private room code, and whether to only watch. */
@@ -29,6 +31,12 @@ type Props = {
   version: 'draft' | 'live';
   /** The owner's key for an unpublished version. */
   draftKey?: string;
+  /** Immutable code version for a draft; the multiplayer room still uses v=draft. */
+  draftRevision?: number;
+  /** Explicit retry/restore, including a fresh load of the very same code version. */
+  handoffRetry?: number;
+  onHandoffState?: (state: HandoffState) => void;
+  onTweaksApplied?: (tweaks: Record<string, unknown>) => void;
   player: User;
   paused?: boolean;
   onError?: (e: FrameError) => void;
@@ -50,7 +58,13 @@ const SENDS_PER_SECOND = 40;
  * Hosts one game in a sandboxed iframe and relays its net messages to the room's socket.
  * Everything coming out of the frame is untrusted; remount (change `key`) to reload the game.
  */
-export function GameFrame(props: Props) {
+export function GameFrame(props: GameFrameProps) {
+  return props.version === 'draft' && Number.isSafeInteger(props.draftRevision) && props.draftRevision! > 0
+    ? <DraftHandoffFrame {...props} draftRevision={props.draftRevision!} places={places} />
+    : <LegacyGameFrame {...props} />;
+}
+
+function LegacyGameFrame(props: GameFrameProps) {
   const { gameOrigin, gameId, version, draftKey } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
@@ -182,7 +196,7 @@ export function GameFrame(props: Props) {
         latest.current.onSummon?.();
       } else if (message.type === 'error') {
         latest.current.onError?.({ message: message.message, stack: message.stack });
-      } else {
+      } else if (message.type === 'net') {
         const now = performance.now();
         if (now - windowStart > 1000) [windowStart, sent] = [now, 0];
         if (++sent > SENDS_PER_SECOND) return;

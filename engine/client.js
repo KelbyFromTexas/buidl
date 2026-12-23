@@ -9,22 +9,171 @@ import { createGenie } from './genie.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
 import { assetUrl, isAsset } from './assets.js';
+import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
 
 const MAX_DT = 0.05;
+const HANDOFF_MESSAGES = new Set(['ready', 'error', 'prepared', 'handoff-state', 'handoff-restored', 'handoff-activated', 'handoff-failed']);
+const MAX_HANDOFF_BACKLOG = 1024;
+const handoffMessage = (e) => (String(e?.message ?? e).trim() || 'Handoff failed').slice(0, 500);
+const validHandoffId = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 64 && !/[^a-zA-Z0-9_-]/.test(value);
+
+// A staged frame draws but never simulates or performs app side effects. Freeze the
+// old world synchronously before copying it; no timer or inbound game event may
+// advance that world across the capture boundary. The parent owns the room socket.
+export function createFrameHandoff({ post, healthy, release, pendingWallet, capture, restore, discardEffects, activateRendering = () => {}, receive, report }) {
+  let phase = 'live';
+  let prepared = false, welcomed = false, paused = false, id = null;
+  let queued = [];
+  const fail = (value, error) => {
+    if (validHandoffId(value)) post('handoff-failed', { id: value, message: handoffMessage(error) });
+  };
+  const deliver = (msg) => {
+    try {
+      receive(msg);
+      if (msg.t === 'welcome') welcomed = true;
+    } catch (e) { report(e); }
+  };
+  const drain = () => {
+    const messages = queued;
+    queued = [];
+    for (const msg of messages) deliver(msg);
+  };
+  const abortStage = (error) => {
+    phase = 'failed';
+    queued = [];
+    fail(id, error);
+    if (!id) report(error);
+  };
+  const control = {
+    get active() { return phase === 'live'; },
+    get simulating() { return phase === 'live' && !paused; },
+    get candidate() { return phase === 'staged' || phase === 'restoring' || phase === 'restored'; },
+    get welcomed() { return welcomed; },
+    allows(type) { return phase === 'live' || HANDOFF_MESSAGES.has(type); },
+    begin(staged) {
+      if (staged === true) phase = 'staged';
+    },
+    pause(value) {
+      paused = !!value;
+      if (paused) release();
+    },
+    receive(msg) {
+      if (phase === 'failed') return;
+      // A staged welcome is the only network event used to establish authority
+      // before restore. Keep gameplay events for activation, not the dry run.
+      if (phase === 'live' || (phase === 'staged' && msg.t === 'welcome')) return deliver(msg);
+      if (queued.length >= MAX_HANDOFF_BACKLOG) {
+        const error = new Error('Too many room messages during hot update');
+        if (phase === 'frozen') {
+          const failedId = id;
+          phase = 'live';
+          id = null;
+          drain();
+          deliver(msg);
+          fail(failedId, error);
+        } else abortStage(error);
+        return;
+      }
+      queued.push(msg);
+    },
+    capture(value) {
+      if (!validHandoffId(value)) return;
+      if (phase !== 'live' || !prepared || !healthy()) return fail(value, 'The current game is not ready to hand off');
+      if (pendingWallet()) return fail(value, 'Finish the wallet request before updating');
+      phase = 'frozen';
+      id = value;
+      try {
+        release();
+        const state = capture();
+        if (!healthy()) throw new Error('The game reported an error during handoff capture');
+        post('handoff-state', { id, state });
+      } catch (e) { fail(id, e); }
+    },
+    resume(value, valuePaused) {
+      if (phase !== 'frozen' || value !== id) return false;
+      // Even if a DOM/input cleanup goes wrong, never strand the old simulation.
+      try { release(); } catch (e) { report(e); }
+      paused = !!valuePaused;
+      id = null;
+      phase = 'live';
+      drain();
+      return true;
+    },
+    restore(value, state) {
+      if (!validHandoffId(value)) return;
+      if (phase !== 'staged' || !prepared || !welcomed || !healthy()) {
+        return fail(value, 'The candidate is not ready, or has not received its room welcome');
+      }
+      phase = 'restoring';
+      id = value;
+      try {
+        release();
+        restore(state);
+        discardEffects();
+        if (!healthy()) throw new Error('The candidate reported an error during restore');
+      } catch (e) { abortStage(e); }
+    },
+    drawn(ok) {
+      // Do not use a count of RAF ticks as readiness: setup and a real successful
+      // scene render (including optional post-processing and HUD) must have run.
+      if (!healthy()) {
+        if (phase === 'restoring' || phase === 'restored') abortStage(new Error('The candidate could not render without errors'));
+        return;
+      }
+      if (!ok) return;
+      if (!prepared && (phase === 'live' || phase === 'staged')) {
+        prepared = true;
+        post('prepared');
+      } else if (phase === 'restoring') {
+        phase = 'restored';
+        post('handoff-restored', { id });
+      }
+    },
+    activate(value, valuePaused) {
+      if (phase !== 'restored' || value !== id) return false;
+      if (!healthy()) {
+        abortStage(new Error('The candidate is no longer healthy'));
+        return false;
+      }
+      try {
+        release();
+        activateRendering();
+        discardEffects();
+        if (!healthy()) throw new Error('The candidate reported an error during activation');
+        paused = !!valuePaused;
+        phase = 'live';
+        // The old iframe must not be discarded until the candidate has committed.
+        // Publish the acknowledgment BEFORE any live network callbacks or tick.
+        post('handoff-activated', { id });
+      } catch (e) { abortStage(e); return false; }
+      id = null;
+      // These are real room events, not candidate setup effects. They must only
+      // reach handlers once saves/awards etc. are live again.
+      drain();
+      return true;
+    },
+  };
+  return control;
+}
 
 export async function boot({ appOrigin, gameUrl }) {
   const status = window.__genie;
   const test = new URLSearchParams(location.search).get('test') === '1';
   const framed = window.parent !== window && !test;
 
+  let handoff;
   const post = (type, extra) => {
     if (!framed) return;
+    if (handoff && !handoff.allows(type)) return;
     window.parent.postMessage({ genie: 1, type, ...extra }, appOrigin === 'null' ? '*' : appOrigin);
   };
 
   const seen = new Set();
+  let reportCount = 0, lastReportedMessage = '';
   const report = (e) => {
     const message = String(e?.message ?? e).slice(0, 500);
+    reportCount++;
+    lastReportedMessage = message;
     const stack = String(e?.stack ?? '').slice(0, 2000);
     status.status = 'error';
     if (seen.has(message) || seen.size >= 20) return;
@@ -40,9 +189,8 @@ export async function boot({ appOrigin, gameUrl }) {
 
   // ---- app messages ----
   let world = null;
-  let paused = false;
   let started = false;
-  let welcomed = false;
+  let game, ui;
   let player = null;
   let onInit;
   const inited = new Promise((resolve) => { onInit = resolve; });
@@ -55,18 +203,49 @@ export async function boot({ appOrigin, gameUrl }) {
   const openEditor = async () => {
     try {
       editor ??= (await import('./editor.js')).createEditor({ world, stage, post });
-      if (editing) editor.open();
+      if (editing && handoff.active) editor.open();
       else editor.close();
     } catch (e) { report(e); }
   };
   let words = null; // what the app last asked him to say
   const asks = new Map(); // wallet questions the player has not answered yet
   let askId = 0;
-  const askWallet = framed && ((ask) => new Promise((resolve) => {
-    if (ask.do !== 'spend' && ask.do !== 'refresh') { document.exitPointerLock?.(); world?.input.releaseAll(); }
-    asks.set(++askId, resolve);
-    post('wallet', { id: askId, ask });
-  }));
+  const releaseInput = () => {
+    try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* pointer lock may be denied */ }
+    try { ui?.releaseInput(); } finally { world?.input.releaseAll(); }
+  };
+  const discardEffects = (options) => {
+    world.resetHandoffReplication(options);
+    world.sounds.length = 0;
+  };
+  handoff = createFrameHandoff({
+    post,
+    healthy: () => started && status.status !== 'error' && status.errors.length === 0,
+    release: releaseInput,
+    pendingWallet: () => asks.size !== 0,
+    capture: () => captureHandoff(world, game),
+    restore: (state) => restoreHandoff(world, game, state),
+    discardEffects,
+    activateRendering: () => {
+      // Restore normal rendering quality while rollback is still possible. A
+      // resize/post-process/context error must reject the candidate, not the old.
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      resize();
+      if (!draw()) throw new Error('The candidate could not render at activation');
+    },
+    receive: (msg) => world.receive(msg),
+    report,
+  });
+  const askWallet = framed && ((ask) => {
+    // A game can ask during setup or a restore hook and await the reply.
+    // Answer immediately without presenting a prompt or scheduling a spend.
+    if (!handoff.active) return Promise.resolve({ ok: false, error: 'Wallet unavailable during hot update' });
+    return new Promise((resolve) => {
+      if (ask.do !== 'spend' && ask.do !== 'refresh') releaseInput();
+      asks.set(++askId, resolve);
+      post('wallet', { id: askId, ask });
+    });
+  });
 
   window.addEventListener('message', (ev) => {
     if (!framed || ev.source !== window.parent) return;
@@ -75,26 +254,40 @@ export async function boot({ appOrigin, gameUrl }) {
     if (!m || m.genie !== 1) return;
     if (m.type === 'init' && m.player) {
       const p = { id: String(m.player.id), name: String(m.player.name ?? 'Player').slice(0, 24), avatar: m.player.avatar, save: m.save, at: m.at };
-      if (!player) onInit((player = p));
-      else if (started) hello(); // the app reconnected its socket
+      if (!player) {
+        handoff.begin(m.staged === true);
+        onInit((player = p));
+      } else if (started && handoff.active) hello(); // the app reconnected its socket
     } else if (m.type === 'net' && m.msg) {
-      if (m.msg.t === 'welcome') welcomed = true;
-      if (started) world.receive(m.msg);
-      else backlog.push(m.msg);
+      if (started) handoff.receive(m.msg);
+      // Before setup, the live frame still needs the initial welcome.
+      else if (backlog.length < MAX_HANDOFF_BACKLOG) backlog.push(m.msg);
+      else report(new Error('Too many room messages before setup'));
     } else if (m.type === 'genie') {
       words = [String(m.text ?? '').slice(0, 240), ['work', 'happy', 'sad'].includes(m.mood) ? m.mood : 'idle'];
       genie?.say(...words);
     } else if (m.type === 'tweaks') {
       // live: nothing restarts, so positions, scores and the room stay as they are
-      if (started) {
-        try { applied = applyTweaks(world, m.tweaks, applied); } catch (e) { report(e); }
+      if (started && handoff.active) {
+        try {
+          const errorsBefore = reportCount;
+          applied = applyTweaks(world, m.tweaks, applied);
+          if (validHandoffId(m.id)) {
+            if (reportCount > errorsBefore) {
+              post('handoff-failed', { id: m.id, message: handoffMessage(lastReportedMessage) });
+            } else post('tweaks-applied', { id: m.id });
+          }
+        } catch (e) {
+          report(e);
+          if (validHandoffId(m.id)) post('handoff-failed', { id: m.id, message: handoffMessage(e) });
+        }
       }
     } else if (m.type === 'edit') {
       if (m.do === 'open' || m.do === 'close') {
         editing = m.do === 'open';
-        if (started && (editing || editor)) void openEditor();
+        if (started && handoff.active && (editing || editor)) void openEditor();
       } else {
-        try { editor?.run(m); } catch (e) { report(e); }
+        if (handoff.active) try { editor?.run(m); } catch (e) { report(e); }
       }
     } else if (m.type === 'wallet') {
       asks.get(m.id)?.(m.answer);
@@ -102,8 +295,15 @@ export async function boot({ appOrigin, gameUrl }) {
     } else if (m.type === 'inspect') {
       inspector.set(m.on === true);
     } else if (m.type === 'pause') {
-      paused = !!m.paused;
-      if (paused) world?.input.releaseAll();
+      handoff.pause(m.paused);
+    } else if (m.type === 'handoff-capture') {
+      handoff.capture(m.id);
+    } else if (m.type === 'handoff-resume') {
+      if (handoff.resume(m.id, m.paused) && (editing || editor)) void openEditor();
+    } else if (m.type === 'handoff-restore') {
+      handoff.restore(m.id, m.state);
+    } else if (m.type === 'handoff-activate') {
+      if (handoff.activate(m.id, m.paused) && editing) void openEditor();
     }
   });
   const hello = () => post('net', { msg: { t: 'hello', name: player.name, avatar: player.avatar } });
@@ -122,7 +322,8 @@ export async function boot({ appOrigin, gameUrl }) {
   let bloomPass = null;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Two WebGL contexts coexist only during preparation. Avoid double high-DPI targets.
+    renderer.setPixelRatio(handoff.candidate ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -162,10 +363,10 @@ export async function boot({ appOrigin, gameUrl }) {
   window.addEventListener('resize', resize);
   resize();
 
-  const ui = createUi(world);
+  ui = createUi(world, () => handoff.active);
   // Enter calls the genie: the app moves typing to its wish line, outside the game.
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Enter' || e.repeat) return;
+    if (!handoff.active || e.code !== 'Enter' || e.repeat) return;
     document.exitPointerLock?.();
     post('summon');
   });
@@ -173,7 +374,6 @@ export async function boot({ appOrigin, gameUrl }) {
   if (framed) setInterval(() => inspector.tick(world, renderer, status), 500);
 
   // ---- game ----
-  let game;
   try {
     const mod = await import(gameUrl);
     game = mod.default;
@@ -197,7 +397,15 @@ export async function boot({ appOrigin, gameUrl }) {
       world.me.pos.set(at.x, at.y, at.z);
       world.me.yaw = at.yaw;
     }
+    markHandoffBaseline(world);
+    if (handoff.candidate) {
+      // Setup's dry run must not overwrite the keeper-backed init save. A
+      // valid, fresh captured save will be restored silently before activation.
+      discardEffects({ restoreSave: true });
+      world.projectHandoffVisuals();
+    }
     if (framed) setInterval(() => {
+      if (!handoff.active) return;
       const { pos, yaw } = world.me;
       post('where', { at: { x: pos.x, y: pos.y, z: pos.z, yaw } });
     }, 1000);
@@ -211,13 +419,16 @@ export async function boot({ appOrigin, gameUrl }) {
   genie = createGenie(world, document.getElementById('genie'));
   if (words) genie.say(...words);
   started = true;
-  if (editing) void openEditor();
+  if (editing && handoff.active) void openEditor();
   if (online) {
-    hello();
-    for (const msg of backlog.splice(0)) world.receive(msg);
+    if (handoff.active) hello();
+    for (const msg of backlog.splice(0)) handoff.receive(msg);
+  }
+  if (online && handoff.active) {
     let tries = 0;
     const retry = setInterval(() => {
-      if (welcomed) return clearInterval(retry);
+      if (handoff.welcomed) return clearInterval(retry);
+      if (!handoff.active) return;
       if (++tries > 3) {
         clearInterval(retry);
         if (world.hostId === null) { // no room server: play alone
@@ -261,10 +472,15 @@ export async function boot({ appOrigin, gameUrl }) {
         composing = true;
         compose().then(() => { composing = false; }, report);
       }
+      if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
       // count every pass of the game, and not the genie drawn after it
       renderer.info.autoReset = false;
       renderer.info.reset();
-      if (editor?.on) return editor.render(renderer);
+      if (editor?.on) {
+        editor.render(renderer);
+        if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
+        return !composing;
+      }
       if (composer && world.postEffects) {
         bloomPass.strength = world.postEffects.bloom;
         bloomPass.threshold = world.postEffects.threshold;
@@ -274,31 +490,36 @@ export async function boot({ appOrigin, gameUrl }) {
       status.calls = renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
       if (world.controller.genie !== false) genie.render(renderer);
-    } catch (e) { report(e); }
+      if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
+      return !composing;
+    } catch (e) { report(e); return false; }
   };
   const frame = (t) => {
     requestAnimationFrame(frame);
     const dt = Math.min(MAX_DT, Math.max(0, (t - last) / 1000));
     last = Math.max(last, t);
     const began = performance.now();
-    if (!paused && !editor?.on) {
+    if (handoff.simulating && !editor?.on) {
       advance(dt);
       try { genie.update(dt); } catch (e) { report(e); }
     }
-    draw();
-    ui.render();
-    inspector.frame(performance.now() - began);
+    let drawn = draw();
+    try {
+      ui.render(handoff.active);
+      inspector.frame(performance.now() - began);
+    } catch (e) { drawn = false; report(e); }
     status.frames++;
-    if (!status.ready) {
+    if (drawn && !status.ready && status.status !== 'error') {
       status.ready = true;
       if (status.status === 'loading') status.status = 'running';
     }
+    handoff.drawn(drawn);
   };
   requestAnimationFrame(frame);
 
   // Browsers stop animation frames in hidden tabs; a hidden host must keep the room running.
   setInterval(() => {
-    if (!document.hidden || paused || editor?.on) return;
+    if (!document.hidden || !handoff.simulating || editor?.on) return;
     const now = performance.now();
     let behind = Math.min(1, (now - last) / 1000);
     last = now;
@@ -490,7 +711,7 @@ function createAudio() {
 }
 
 // ---------------- input + HUD ----------------
-function createUi(world) {
+function createUi(world, inputEnabled = () => true) {
   const input = world.input;
   const canvas = document.getElementById('view');
   const layer = document.getElementById('hud');
@@ -505,6 +726,7 @@ function createUi(world) {
 
   const gameKeys = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
   window.addEventListener('keydown', (e) => {
+    if (!inputEnabled()) return;
     if (gameKeys.has(e.code)) e.preventDefault();
     audio.unlock();
     if (e.repeat) return;
@@ -531,6 +753,7 @@ function createUi(world) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (!inputEnabled()) return;
     window.focus();
     audio.unlock();
     ndc(e);
@@ -555,6 +778,7 @@ function createUi(world) {
   });
 
   window.addEventListener('pointermove', (e) => {
+    if (!inputEnabled()) return;
     const f = fingers.get(e.pointerId);
     if (e.pointerType === 'touch') {
       if (!f) return;
@@ -628,7 +852,7 @@ function createUi(world) {
     };
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (owner !== null) return;
+      if (owner !== null || !inputEnabled()) return;
       owner = e.pointerId;
       audio.unlock();
       b.setPointerCapture(e.pointerId);
@@ -665,6 +889,7 @@ function createUi(world) {
   }
   promptButton.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (!inputEnabled()) return;
     audio.unlock();
     use();
   });
@@ -678,6 +903,7 @@ function createUi(world) {
     b.textContent = name;
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (!inputEnabled()) return;
       audio.unlock();
       world.emote(['wave', 'dance', 'cheer', 'sit'][i]);
       emoteRow.hidden = true;
@@ -811,7 +1037,8 @@ function createUi(world) {
 
   let toastSig = '';
   return {
-    render() {
+    releaseInput,
+    render(playAudio = true) {
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {
@@ -842,8 +1069,10 @@ function createUi(world) {
       }
       showPrompt(world.prompt);
       showMarkers(world.markers);
-      audio.update(world);
-      for (const sound of world.sounds.splice(0)) audio.play(sound);
+      if (playAudio) {
+        audio.update(world);
+        for (const sound of world.sounds.splice(0)) audio.play(sound);
+      }
     },
   };
 }
