@@ -125,14 +125,14 @@ test('a key has a daily limit over all games of its owner', async () => {
     assert.match((await wish(a, made.json.key)).text, /"done"/);
     assert.match((await wish(b, made.json.key)).text, /"done"/);
     const no = await wish(a, made.json.key);
-    assert.equal(no.status, 402); assert.match(no.text, /The key \\"bot\\" has used its limit for today/);
+    assert.equal(no.status, 402); assert.match(no.text, /Today.s limit for the key \\"bot\\" is used up/);
     assert.match((await wish(a, ann)).text, /"done"/, 'the owner goes on');
     const other = (await call(t.port, '/api/keys', { body: { scopes: ['wish'] }, token: ann })).json;
     assert.equal(other.dayLimit, '2');
     assert.match((await wish(a, other.key)).text, /"done"/, 'and so does another key');
     assert.deepEqual((await call(t.port, '/api/keys', { token: ann })).json.map((k: any) => k.usedToday).sort(), ['0.4', '0.8']);
     const lines = (await call(t.port, `/api/games/${b}/budget`, { token: ann })).text;
-    assert.match(lines, /wish: hi \(The key \\"bot\\"\)/);
+    assert.match(lines, /wish: hi \(the key \\"bot\\"\)/);
     for (const dayLimit of ['0', '-1', '1001', 'x']) assert.equal((await call(t.port, '/api/keys', { body: { scopes: ['wish'], dayLimit }, token: ann })).status, 400, dayLimit);
   } finally { await t.close(); }
 });
@@ -143,7 +143,7 @@ test('work at the same moment cannot pass the limit together, and unused money c
   const by = { id: 'key:1', name: 'It', day: 1_500_000 };
   const one = l.hold('a', 'wish', 'x', undefined, by)!, two = l.hold('b', 'wish', 'x', undefined, by)!;
   assert.equal(l.usedBy('key:1'), '1.5');
-  assert.throws(() => l.hold('a', 'wish', 'x', undefined, by), /It has used its limit/);
+  assert.throws(() => l.hold('a', 'wish', 'x', undefined, by), /Today.s limit for It is used up/);
   one.spend(0.2); one.end(); two.spend(9); assert.ok(two.empty()); two.end();
   assert.equal(l.usedBy('key:1'), '0.7', 'the second one held only what was left');
   l.close();
