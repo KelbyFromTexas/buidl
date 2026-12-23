@@ -27,7 +27,7 @@ export function GameCards({ games, mine, list }: { games: Game[]; mine?: boolean
               <h3>{g.title}</h3>
               {g.blurb && <p className="muted">{g.blurb}</p>}
               <small>
-                {mine ? <b className={`tag ${state.toLowerCase()}`}>{state}</b> : g.remixOf ? 'Remix' : 'Original'}
+                {mine ? <b className={`tag is-${state.toLowerCase()}`}>{state}</b> : g.remixOf ? 'Remix' : 'Original'}
                 {g.live !== null && ` · ${count(g.likes, 'like')} · ${count(g.plays, 'play')}`}
               </small>
             </div>

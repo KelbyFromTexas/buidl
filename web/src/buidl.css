@@ -64,7 +64,7 @@ header.shell { position: sticky; top: 0; z-index: 8; display: flex; align-items:
 .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .heading a:not(.button) { text-decoration: none; font-weight: 500; }
 .find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.find input { width: min(320px, 100%); }
+.find input { width: 320px; max-width: 100%; }
 .find button[aria-pressed='true'] { border-color: var(--border-active); color: var(--brand-primary); }
 .page > .find { margin-bottom: 18px; }
 .empty { border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); padding: 48px 16px; text-align: center; color: var(--text-secondary); }
@@ -81,8 +81,8 @@ button.card:hover:not(:disabled) { background: none; border-color: transparent; 
 .go { position: absolute; right: 10px; bottom: 10px; background: var(--brand-primary); color: #03201c; font-weight: 600; font-size: .85rem; border-radius: 8px; padding: 5px 14px; opacity: 0; transform: translateY(4px); transition: .18s; }
 .card:hover .go, .card:focus-visible .go { opacity: 1; transform: none; }
 .tag { font-weight: 600; }
-.tag.published { color: var(--success); }
-.tag.draft { color: var(--warning); }
+.tag.is-published { color: var(--success); }
+.tag.is-draft { color: var(--warning); }
 .rows { display: flex; flex-direction: column; }
 .rows .card { flex-direction: row; gap: 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
 .rows .art { width: 168px; flex: none; }
