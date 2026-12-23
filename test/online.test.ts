@@ -148,3 +148,12 @@ test('work at the same moment cannot pass the limit together, and unused money c
   assert.equal(l.usedBy('key:1'), '0.7', 'the second one held only what was left');
   l.close();
 });
+
+test('the program that uses the developer\'s own account stays off in public, unless one person alone may wish', async () => {
+  const { genieMode } = await import('../genie/index.ts');
+  const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_PROFILE', 'GENIE_LOCAL_CLI', 'HOST', 'APP_ORIGIN', 'GENIE_WISHERS'], old = names.map((n) => process.env[n]);
+  const mode = (o: Record<string, string>) => { for (const n of names) delete process.env[n]; Object.assign(process.env, { GENIE_LOCAL_CLI: '1', APP_ORIGIN: 'https://app.example', ...o }); return genieMode(); };
+  try {
+    assert.deepEqual([mode({}), mode({ GENIE_WISHERS: ' , ' }), mode({ GENIE_WISHERS: 'a,b' }), mode({ GENIE_WISHERS: 'a', HOST: '0.0.0.0' }), mode({ GENIE_WISHERS: 'a' })], ['off', 'off', 'off', 'off', 'claude-cli']);
+  } finally { names.forEach((n, i) => { if (old[i] === undefined) delete process.env[n]; else process.env[n] = old[i]; }); }
+});
