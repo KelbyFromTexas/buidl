@@ -129,7 +129,7 @@ test('api: edits, tests, and reports the last words as the summary', async () =>
   const [first] = requests;
   assert.equal(first.model, 'claude-opus-5-6');
   assert.deepEqual(first.thinking, { type: 'adaptive' });
-  assert.equal(first.output_config.effort, 'high');
+  assert.equal(first.output_config.effort, 'low');
   const result = requests[2].messages.at(-1).content[0];
   assert.equal(result.content[1].type, 'image');
 });

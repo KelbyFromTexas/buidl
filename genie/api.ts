@@ -6,7 +6,7 @@ import type { Tester, WishInput, WishResult } from './types.ts';
 
 export const DEFAULT_MODEL = 'claude-opus-5-6';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-export const effort = () => EFFORTS.find((e) => e === process.env.GENIE_EFFORT) ?? 'high';
+export const effort = () => EFFORTS.find((e) => e === process.env.GENIE_EFFORT) ?? 'low';
 
 const MAX_TURNS = 24;
 const MAX_TESTS = 8;

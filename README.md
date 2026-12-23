@@ -34,7 +34,7 @@ The end-to-end test needs Chrome and a built web app, and skips itself without t
 | `GENIE_LOCAL_CLI` | unset | `1` uses the local `claude` CLI instead (developer machine only) |
 | `GENIE_CLI_PATH` | `claude` | The CLI executable (on Windows it must be an `.exe`, not a `.cmd` shim) |
 | `GENIE_MODEL` | `claude-opus-5-6` | Model |
-| `GENIE_EFFORT` | `high` | `low` to `max` |
+| `GENIE_EFFORT` | `low` | `low` to `max` |
 | `GENIE_DAILY_LIMIT` | `50` | Wishes per user per day |
 | `GENIE_GLOBAL_DAILY_LIMIT` | `200` | Wishes per day in total (guest accounts are free to make) |
 | `GENIE_CONCURRENCY` | `4` | Wishes running at once |
