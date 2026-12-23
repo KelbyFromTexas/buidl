@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { applyTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
+import { createWorld } from '../engine/runtime.js';
+import { runCliWish } from '../genie/cli.ts';
+import { applyBlocks } from '../genie/code.ts';
+import { planWish, ruleRoute } from '../genie/route.ts';
+
+const field = await readFile(new URL('../games-templates/field/game.js', import.meta.url), 'utf8');
+
+test('common wishes change a setting with no model, and repeat from where they are', () => {
+  const once = ruleRoute('Please make me jump much higher!', field)!;
+  assert.equal(once.route, 'instant');
+  assert.equal(once.tweaks!.jump, 15.3);
+  const again = ruleRoute('jump higher', writeTweaks(field, once.tweaks))!;
+  assert.ok((again.tweaks!.jump as number) > 15.3);
+  assert.deepEqual(ruleRoute('make it a sunset', field)!.tweaks, { sky: 'sunset' });
+  assert.deepEqual(ruleRoute('make it snow', field)!.tweaks, { weather: 'snow' });
+  assert.equal(ruleRoute('low gravity', field)!.tweaks!.gravity, 8.8);
+  for (const more of ['make me jump higher when I hit a crate', 'make it a sunset with fireworks', 'add a dragon']) {
+    assert.equal(ruleRoute(more, field), null, more);
+  }
+  const rewrites = field.replace('update(world) {', 'update(world) {\n    world.controller.jump = 3;');
+  assert.equal(ruleRoute('jump higher', rewrites), null, 'the game would overwrite it');
+});
+
+test('a model routes the rest, can only set known settings, and cannot break a wish', async () => {
+  const plan = (reply: string) => planWish('something vague', field, async () => reply);
+  assert.deepEqual((await plan('{"route":"instant","set":{"speed":999,"evil":1}}')).tweaks, { speed: 30 });
+  assert.equal((await plan('{"route":"instant","set":{"evil":1}}')).route, 'fast');
+  assert.equal((await plan('{"route":"fast"}')).route, 'fast');
+  assert.equal((await plan('no idea')).route, 'deep');
+  assert.equal((await planWish('x', field, async () => { throw new Error('down'); })).route, 'deep');
+});
+
+test('settings are one line of the game, and apply to a running world', () => {
+  const code = writeTweaks(writeTweaks(field, { speed: 9 }), { speed: 11, sky: 'night', junk: true });
+  assert.equal(code.match(/export const tweaks/g)!.length, 1);
+  assert.deepEqual(readTweaks(code), { speed: 11, sky: 'night' });
+  const world = createWorld({ THREE, headless: true });
+  world.me.pos.set(5, 0, 5);
+  applyTweaks(world, readTweaks(code));
+  assert.equal(world.controller.speed, 11);
+  assert.equal(world.me.pos.x, 5, 'nothing restarted');
+});
+
+test('edit blocks change only what they name', async () => {
+  const reply = 'Done.\n<<<<<<< SEARCH\nconst b = 2;\n=======\nconst b = 3; // $&\n>>>>>>> REPLACE\n';
+  assert.deepEqual(applyBlocks('const a = 1;\nconst b = 2;\n', reply), { code: 'const a = 1;\nconst b = 3; // $&\n', text: 'Done.' });
+  assert.throws(() => applyBlocks('nothing', reply), /not found/);
+  const replies = ['<<<<<<< SEARCH\nnot there\n=======\nx\n>>>>>>> REPLACE', reply];
+  const done = await runCliWish(
+    { gameId: 'g', code: 'export default {};\nconst b = 2;\n', wish: 'three', history: [], onEvent: () => {} },
+    { ask: async () => replies.shift()!, test: async () => ({ ok: true, errors: [] }) },
+  );
+  assert.match(done.code, /const b = 3/);
+});

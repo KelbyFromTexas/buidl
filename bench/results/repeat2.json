@@ -1,0 +1,31 @@
+[
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 21265,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1338,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    16414,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    21264,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: every kick now earns you a point, with a chime and a golden sparkle. Run into the ball and watch your score climb in the top-left corner, where friends' scores appear too."
+ }
+]

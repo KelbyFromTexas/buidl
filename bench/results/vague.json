@@ -1,0 +1,16 @@
+[
+ {
+  "kind": "property",
+  "wish": "everything feels so sluggish, speed me up",
+  "ok": true,
+  "ms": 1402,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ]
+  ],
+  "summary": "Done! speed is now 12."
+ }
+]

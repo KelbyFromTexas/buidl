@@ -1,7 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { runApiWish } from './api.ts';
-import { runCliWish } from './cli.ts';
-import { testGame } from './test-game.ts';
+import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
+import { meter } from './metrics.ts';
+import { planWish } from './route.ts';
+import type { Classify } from './route.ts';
+import { readTweaks, writeTweaks } from '../engine/tweaks.js';
+import { testGame, warmBrowser } from './test-game.ts';
 import { GenieError } from './types.ts';
 import type { WishInput, WishResult } from './types.ts';
 
@@ -41,14 +45,49 @@ export async function grantWish(o: WishInput): Promise<WishResult> {
   const deadline = AbortSignal.timeout(WISH_TIMEOUT_MS);
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
   const input = { ...o, signal };
+  const run = meter();
+  let ok = false;
   try {
-    return mode === 'api'
-      ? await runApiWish(input, { client: new Anthropic(), test: testGame })
-      : await runCliWish(input, { test: testGame });
+    o.onEvent({ type: 'status', text: 'The Genie is listening...' });
+    const client = mode === 'api' ? new Anthropic() : null;
+    const classify: Classify = client
+      ? async (system, text, sig) => {
+        const m = await client.messages.create({ model: SMALL_MODEL(), max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
+        run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 });
+        return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+      }
+      : (system, text, sig) => askCli(system, text, sig, { model: SMALL_MODEL(), usage: run.use });
+    const plan = await run.time('classify', () => planWish(o.wish, o.code, classify, signal));
+    run.m.route = plan.route;
+    if (plan.route === 'instant') {
+      ok = true;
+      return { code: writeTweaks(o.code, plan.tweaks), summary: plan.summary!, tweaks: plan.tweaks };
+    }
+    warmBrowser(); // ready by the time the code is written
+    const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
+    const build = (m?: string) => client
+      ? run.time('model', () => runApiWish(input, { client, test: testGame, model: m }))
+      : runCliWish(input, { test: testGame, meter: run, model: m });
+    let result;
+    try {
+      result = await build(model);
+    } catch (err) {
+      if (!model || signal.aborted || !(err instanceof GenieError)) throw err;
+      run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
+      o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
+      result = await build(undefined);
+    }
+    // settings made earlier survive a rewrite that dropped their line
+    const tweaks = readTweaks(o.code);
+    if (Object.keys(tweaks).length && !Object.keys(readTweaks(result.code)).length) result.code = writeTweaks(result.code, tweaks);
+    ok = true;
+    return result;
   } catch (err) {
     if (o.signal?.aborted) throw new GenieError('The wish was cancelled.');
     if (deadline.aborted) throw new GenieError('The Genie took too long. Please try again.');
     throw friendly(err);
+  } finally {
+    await run.save(ok).catch(() => {});
   }
 }
 

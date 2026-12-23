@@ -69,7 +69,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   }, [run.finished, refresh]);
   useEffect(() => {
     if (!game) return;
-    if (draft.current !== undefined && draft.current !== game.draft) restart();
+    // a settings-only version is applied to the running game instead (the `tweaks` prop below)
+    if (draft.current !== undefined && draft.current !== game.draft && run.live?.version !== game.draft) restart();
     draft.current = game.draft;
   }, [game]);
 
@@ -168,6 +169,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           onError={onError}
           onPlayers={setPlayers}
           genie={genie}
+          tweaks={run.live?.version === game.draft ? run.live.tweaks : undefined}
           onSummon={() => input.current?.focus()}
         />}
           {frameErrors.length > 0 && (

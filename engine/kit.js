@@ -596,8 +596,9 @@ export function createKit(world) {
     const rand = local();
     const count = o.clouds === false ? 0 : typeof o.clouds === 'number' ? Math.min(60, o.clouds) : 22;
 
-    const hemi = new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25);
-    const sun = new THREE.DirectionalLight(0xfff0d2, 2.15);
+    const light = o.light ?? 1;
+    const hemi = new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25 * light);
+    const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, 2.15 * light);
     sun.position.set(22, 34, 18);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);

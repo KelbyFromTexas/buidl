@@ -4,7 +4,11 @@ import type { GenieEvent } from './protocol.ts';
 import { createStore } from './store.ts';
 
 export type ChatItem = { key: number; kind: 'wish' | 'say' | 'done' | 'error' | 'test'; text: string; ok?: boolean };
-export type Run = { running: boolean; status: string; items: ChatItem[]; finished: number };
+/** `live` is a settings-only version: the running game takes it without restarting. */
+export type Run = {
+  running: boolean; status: string; items: ChatItem[]; finished: number;
+  live?: { version: number; tweaks: Record<string, unknown> };
+};
 
 export const idle: Run = { running: false, status: '', items: [], finished: 0 };
 export const runs = createStore<Record<string, Run>>({});
@@ -36,6 +40,7 @@ export async function runWish(gameId: string, text: string, wishId?: string): Pr
     } else if (e.type === 'done') {
       ended = true;
       add(gameId, 'done', String(e.summary || 'Your wish is granted.'));
+      if (e.tweaks && e.version) update(gameId, () => ({ live: { version: e.version!, tweaks: e.tweaks! } }));
     } else if (e.type === 'error') {
       ended = true;
       add(gameId, 'error', String(e.message));

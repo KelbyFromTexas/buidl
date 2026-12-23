@@ -7,7 +7,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_MODEL, effort } from './api.ts';
-import { extractCode, tidySummary } from './code.ts';
+import { applyBlocks, extractCode, tidySummary } from './code.ts';
+import type { Meter, Usage } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
 import { GenieError } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
@@ -17,9 +18,13 @@ const CALL_TIMEOUT_MS = 10 * 60_000;
 const MAX_OUTPUT = 5_000_000;
 
 /** One model call: system prompt and user input in, reply text out. */
-export type Ask = (system: string, input: string, signal?: AbortSignal) => Promise<string>;
+export type Ask = (system: string, input: string, signal?: AbortSignal, o?: AskOptions) => Promise<string>;
+export type AskOptions = { model?: string; usage?: (u: Usage) => void };
 
-export function cliArgs(systemFile: string): string[] {
+export const SMALL_MODEL = () => process.env.GENIE_ROUTER_MODEL || 'claude-haiku-5-5';
+export const FAST_MODEL = () => process.env.GENIE_FAST_MODEL || 'claude-sonnet-5-6';
+
+export function cliArgs(systemFile: string, model = process.env.GENIE_MODEL || DEFAULT_MODEL): string[] {
   return [
     '-p',
     '--tools', '',
@@ -30,7 +35,7 @@ export function cliArgs(systemFile: string): string[] {
     '--no-session-persistence',
     '--system-prompt-file', systemFile,
     '--output-format', 'json',
-    '--model', process.env.GENIE_MODEL || DEFAULT_MODEL,
+    '--model', model,
     '--effort', effort(),
   ];
 }
@@ -50,7 +55,7 @@ function cliEnv(): NodeJS.ProcessEnv {
 /** Second layer: with a zero-width space after it, no "@" starts a path mention. Undone on the reply. */
 const AT = '@\u200b';
 
-export const askCli: Ask = async (system, input, signal) => {
+export const askCli: Ask = async (system, input, signal, o = {}) => {
   // An empty directory: no project instructions or files to pick up.
   const dir = await mkdtemp(path.join(tmpdir(), 'genie-cli-'));
   try {
@@ -58,7 +63,7 @@ export const askCli: Ask = async (system, input, signal) => {
     await writeFile(systemFile, system);
     signal?.throwIfAborted();
     const out = await new Promise<string>((resolve, reject) => {
-      const child = spawn(process.env.GENIE_CLI_PATH || 'claude', cliArgs(systemFile), {
+      const child = spawn(process.env.GENIE_CLI_PATH || 'claude', cliArgs(systemFile, o.model), {
         cwd: dir, env: cliEnv(), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -84,11 +89,18 @@ export const askCli: Ask = async (system, input, signal) => {
       });
       child.stdin.end(input.replaceAll('@', AT));
     });
-    return parseCliOutput(out).replaceAll(AT, '@');
+    const reply = parseCliOutput(out);
+    o.usage?.(cliUsage(out));
+    return reply.replaceAll(AT, '@');
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 };
+
+function cliUsage(out: string): Usage {
+  const u = JSON.parse(out).usage ?? {};
+  return { input: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0 };
+}
 
 export function parseCliOutput(out: string): string {
   let data: { result?: unknown; is_error?: boolean; subtype?: string; stop_reason?: string | null };
@@ -106,22 +118,34 @@ export function parseCliOutput(out: string): string {
   return data.result;
 }
 
-export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester }): Promise<WishResult> {
+export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester; meter?: Meter; model?: string }): Promise<WishResult> {
   const ask = deps.ask ?? askCli;
-  const system = await systemPrompt('claude-cli');
+  const meter = deps.meter;
+  const timed = <T>(key: 'context' | 'model' | 'test', work: () => Promise<T>) => (meter ? meter.time(key, work) : work());
+  const system = await timed('context', () => systemPrompt('claude-cli'));
   const base = wishPrompt(o);
   let input = base;
+  let file = o.code; // what edit blocks apply to
 
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     o.signal?.throwIfAborted();
     o.onEvent({ type: 'status', text: attempt === 1 ? 'The Genie is writing...' : 'The Genie is fixing its spell...' });
-    const reply = await ask(system, input, o.signal);
+    const reply = await timed('model', () => ask(system, input, o.signal, { model: deps.model, usage: meter?.use }));
     o.signal?.throwIfAborted();
-    const { code, text } = extractCode(reply);
+    let { code, text } = extractCode(reply);
+    if (code === null && reply.includes('<<<<<<< SEARCH')) {
+      try {
+        ({ code, text } = applyBlocks(file, reply));
+      } catch (err) {
+        input = `${base}\n\nYour edit blocks did not apply: ${(err as Error).message}. Send the whole file instead.`;
+        file = o.code;
+        continue;
+      }
+    }
 
     if (code === null) {
       // No file and no attempt at one: the Genie is explaining why not.
-      if (!reply.includes('```')) throw new GenieError(tidySummary(text));
+      if (!reply.includes('```') && !reply.includes('<<<<<<<')) throw new GenieError(tidySummary(text));
       input = `${base}\n\nYour last reply did not contain a complete game.js in one closed \`\`\`js block with an export default. Send the whole file.`;
       continue;
     }
@@ -132,13 +156,15 @@ export async function runCliWish(o: WishInput, deps: { ask?: Ask; test: Tester }
       errors = [`game.js is ${code.length} characters; the limit is ${MAX_CODE_CHARS}.`];
     } else {
       o.onEvent({ type: 'status', text: 'Trying the game out...' });
-      const result = await deps.test(code, { signal: o.signal });
+      const tested = code;
+      const result = await timed('test', () => deps.test(tested, { signal: o.signal }));
       o.signal?.throwIfAborted();
       o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
       if (result.ok) return { code, summary: tidySummary(text) };
       errors = result.errors;
     }
-    input = `${base}\n\n<your_previous_attempt>\n${code.slice(0, MAX_CODE_CHARS)}\n</your_previous_attempt>\n\nIt failed testing with:\n${errors.join('\n')}\n\nSend the whole corrected game.js.`;
+    file = code.slice(0, MAX_CODE_CHARS);
+    input = `${base}\n\n<your_previous_attempt>\n${code.slice(0, MAX_CODE_CHARS)}\n</your_previous_attempt>\n\nIt failed testing with:\n${errors.join('\n')}\n\nFix it with edit blocks against your previous attempt, or send the whole corrected game.js.`;
   }
   throw new GenieError('The Genie could not get that wish working. Try asking for something smaller.');
 }

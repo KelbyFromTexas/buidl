@@ -23,6 +23,19 @@ export function extractCode(reply: string): { code: string | null; text: string 
   return { code: best[1]! + '\n', text };
 }
 
+/** Applies `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks in order; the words around them are the reply. */
+export function applyBlocks(code: string, reply: string): { code: string; text: string } {
+  const block = /^<<<<<<< SEARCH\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n?^>>>>>>> REPLACE[ \t]*$/gm;
+  let out = code.replace(/\r\n/g, '\n');
+  let count = 0;
+  for (const m of reply.matchAll(block)) {
+    out = applyEdit(out, m[1]!.replace(/\r\n/g, '\n'), m[2]!.replace(/\r\n/g, '\n'));
+    count++;
+  }
+  if (!count) throw new Error('no complete edit block was found');
+  return { code: out, text: reply.replace(block, '').replace(/^```\w*[ \t]*$/gm, '').trim() };
+}
+
 export function tidySummary(text: string): string {
   const s = text.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').trim();
   if (!s) return 'Your wish is granted.';

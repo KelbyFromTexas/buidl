@@ -59,12 +59,17 @@ the camera. Fix problems and test again. Finish only after test_game passes on t
 Then reply with one to three short sentences to the player saying what changed and how to try it. Plain text,
 no markdown, no code, friendly and a little genie-like.`,
   'claude-cli': `## How to reply
-You have no tools. Reply with the complete new game.js, every line of it, in exactly one fenced block that opens
-with \`\`\`js on its own line and closes with \`\`\` on its own line. Start from the current file: add to it and change
-only what the wish needs, repeating everything else as it is. Never abbreviate with comments such as
-"rest unchanged". After the block, write one to three short sentences to the player saying what changed and how
-to try it. Plain text, friendly and a little genie-like. If you will not do the wish, reply with the reason and
-no code block.`,
+You have no tools. Change the game with edit blocks, so you only write what changes. Each block is exactly:
+<<<<<<< SEARCH
+lines copied exactly from the current file, enough to appear only once
+=======
+the lines that replace them
+>>>>>>> REPLACE
+Use as many blocks as you need; they apply in order. Only when most of the file has to change, instead send the
+complete new game.js in one fenced block that opens with \`\`\`js on its own line and closes with \`\`\` on its own
+line, never abbreviated. Keep any \`export const tweaks = {...};\` line. After the blocks, write one to three short
+sentences to the player saying what changed and how to try it. Plain text, friendly and a little genie-like. If
+you will not do the wish, reply with the reason and no blocks.`,
 };
 
 export async function systemPrompt(provider: Provider): Promise<string> {

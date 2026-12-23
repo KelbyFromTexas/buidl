@@ -9,14 +9,14 @@ import type { Game } from './store.ts';
 export type GenieEvent =
   | { type: 'status'; text: string } | { type: 'say'; text: string }
   | { type: 'test'; ok: boolean; errors: string[] }
-  | { type: 'done'; version?: number; summary: string } | { type: 'error'; message: string };
+  | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> } | { type: 'error'; message: string };
 
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
-  }): Promise<{ code: string; summary: string }>;
+  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown> }>;
 };
 export type GenieLoader = () => Promise<GenieModule | null>;
 
@@ -100,7 +100,7 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
           const summary = cleanText(result.summary, 2000);
           const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary });
           await onSaved?.(version);
-          emit({ type: 'done', version, summary });
+          emit({ type: 'done', version, summary, tweaks: result.tweaks });
         } catch (err) {
           emit({ type: 'error', message: cleanText((err as Error)?.message, 500) || 'The wish failed' });
         }

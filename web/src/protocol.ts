@@ -81,7 +81,7 @@ export type GenieEvent =
   | { type: 'status'; text: string }
   | { type: 'say'; text: string }
   | { type: 'test'; ok: boolean; errors: string[] }
-  | { type: 'done'; version?: number; summary: string }
+  | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> }
   | { type: 'error'; message: string };
 
 /** Incremental server-sent-events reader: feed it text chunks, get each event's JSON data. */

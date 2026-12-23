@@ -1,6 +1,7 @@
 // Browser half of the engine: renderer, keyboard/mouse/touch, HUD, sound and the
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
+import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
@@ -41,6 +42,7 @@ export async function boot({ appOrigin, gameUrl }) {
   const inited = new Promise((resolve) => { onInit = resolve; });
   const backlog = [];
   let genie = null;
+  let applied = {}; // live settings in force
   let words = null; // what the app last asked him to say
 
   window.addEventListener('message', (ev) => {
@@ -59,6 +61,11 @@ export async function boot({ appOrigin, gameUrl }) {
     } else if (m.type === 'genie') {
       words = [String(m.text ?? '').slice(0, 240), ['work', 'happy', 'sad'].includes(m.mood) ? m.mood : 'idle'];
       genie?.say(...words);
+    } else if (m.type === 'tweaks') {
+      // live: nothing restarts, so positions, scores and the room stay as they are
+      if (started) {
+        try { applied = applyTweaks(world, m.tweaks, applied); } catch (e) { report(e); }
+      }
     } else if (m.type === 'pause') {
       paused = !!m.paused;
       if (paused) world?.input.releaseAll();
@@ -126,7 +133,8 @@ export async function boot({ appOrigin, gameUrl }) {
   // ---- game ----
   let game;
   try {
-    game = (await import(gameUrl)).default;
+    const mod = await import(gameUrl);
+    game = mod.default;
     if (!game || typeof game !== 'object') throw new Error('game.js must `export default { title, setup(world), update(world, dt) }`');
     if (game.physics) {
       const [{ default: RAPIER }, { createPhysics }] = await Promise.all([import('/vendor/rapier/rapier.mjs'), import('./physics.js')]);
@@ -134,6 +142,7 @@ export async function boot({ appOrigin, gameUrl }) {
       world.physics = createPhysics(world, RAPIER, report);
     }
     await game.setup?.(world);
+    applied = applyTweaks(world, mod.tweaks);
   } catch (e) {
     report(e);
     return;

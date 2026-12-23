@@ -106,7 +106,7 @@ test('prompts include the engine reference, the code and the history', async () 
   const system = await systemPrompt('api');
   assert.match(system, /# Engine reference/);
   assert.match(system, /addSolid/);
-  assert.match(await systemPrompt('claude-cli'), /exactly one fenced block/);
+  assert.match(await systemPrompt('claude-cli'), /edit blocks/);
   const p = wishPrompt({ code: BASE, wish: 'w'.repeat(5000), history: [{ wish: 'trees', summary: 'planted' }] });
   assert.ok(p.includes(BASE) && p.includes('planted') && p.length < 3000);
 });

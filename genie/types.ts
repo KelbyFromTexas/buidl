@@ -4,7 +4,7 @@ export type GenieEvent =
   | { type: 'status'; text: string }
   | { type: 'say'; text: string }
   | { type: 'test'; ok: boolean; errors: string[] }
-  | { type: 'done'; version?: number; summary: string }
+  | { type: 'done'; version?: number; summary: string; tweaks?: Record<string, unknown> }
   | { type: 'error'; message: string };
 
 export type WishInput = {
@@ -16,7 +16,8 @@ export type WishInput = {
   signal?: AbortSignal;
 };
 
-export type WishResult = { code: string; summary: string };
+/** `tweaks` is set when only settings changed: a running game can apply them without restarting. */
+export type WishResult = { code: string; summary: string; tweaks?: Record<string, unknown> };
 
 /** The game tester. Providers take it as a dependency so they can be tested without Chrome. */
 export type Tester = typeof testGame;

@@ -163,7 +163,15 @@ export async function testGame(code: string, opts: { signal?: AbortSignal; timeo
   let browser: Browser | undefined;
   try {
     opts.signal?.throwIfAborted();
-    browser = await chromium.launch({
+    browser = await takeBrowser();
+    return await run(browser, code, frameHtml, opts);
+  } finally {
+    if (browser) await bounded(browser.close(), 10_000).catch(() => {});
+    release();
+  }
+}
+
+const launch = () => chromium.launch({
       channel: 'chrome',
       headless: true,
       chromiumSandbox: true,
@@ -179,11 +187,30 @@ export async function testGame(code: string, opts: { signal?: AbortSignal; timeo
         '--mute-audio',
       ],
     });
-    return await run(browser, code, frameHtml, opts);
-  } finally {
-    if (browser) await bounded(browser.close(), 10_000).catch(() => {});
-    release();
+
+// One browser is launched ahead of time. Each is still used for a single test, so tests stay isolated.
+let spare: Promise<Browser> | null = null;
+let idle: NodeJS.Timeout | undefined;
+export function warmBrowser(): void {
+  if (!spare) {
+    spare = launch();
+    spare.catch(() => { spare = null; });
   }
+  clearTimeout(idle);
+  idle = setTimeout(() => void coolBrowser(), 5 * 60_000);
+  idle.unref();
+}
+export async function coolBrowser(): Promise<void> {
+  clearTimeout(idle);
+  const old = spare;
+  spare = null;
+  await old?.then((b) => b.close()).catch(() => {});
+}
+async function takeBrowser(): Promise<Browser> {
+  const ready = spare;
+  spare = null;
+  const browser = await ready?.catch(() => null);
+  return browser?.isConnected() ? browser : launch();
 }
 
 async function run(browser: Browser, code: string, frameHtml: string, opts: { signal?: AbortSignal; timeoutMs?: number }): Promise<TestResult> {

@@ -1,0 +1,98 @@
+[
+ {
+  "kind": "property",
+  "wish": "make me jump much higher",
+  "ok": true,
+  "ms": 15145,
+  "marks": [
+   [
+    1,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    10238,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    15145,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: your legs now hold the spring of a thousand grasshoppers, and you jump about six times higher than before! Press Space (or tap the jump button) to soar, and look for the puff of dust when you take off and land. Everyone who joins your field gets the same mighty leap."
+ },
+ {
+  "kind": "property",
+  "wish": "make it a sunset",
+  "ok": true,
+  "ms": 34246,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    29355,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    34246,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: a big golden sun now hangs low over the field, with a purple and orange sky, drifting pink clouds and long warm shadows. Look straight ahead when you start to see it, then kick the ball off into the sunset!"
+ },
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 35420,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    30367,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    35419,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted! Run into the ball and each kick earns you a point, with a golden sparkle, a coin chime and your score at the top of the screen. Friends keep their own scores, and the best of them appears under yours; throwing the ball doesn't count, only proper kicks do."
+ },
+ {
+  "kind": "system",
+  "wish": "a race through ten glowing hoops with a countdown and a best time",
+  "ok": true,
+  "ms": 79840,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    74862,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    79840,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: ten glowing hoops now loop over the hills! Walk to the HOOP RACE sign just ahead and press E (or tap the prompt), wait for 3-2-1-GO, then follow the golden arrow and beam of light from hoop to hoop. Friends near the start line join the race too, and the best time and your own best stay in the corner, waiting to be beaten."
+ }
+]

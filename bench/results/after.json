@@ -1,0 +1,88 @@
+[
+ {
+  "kind": "property",
+  "wish": "make me jump much higher",
+  "ok": true,
+  "ms": 3,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ]
+  ],
+  "summary": "Done! jump is now 15.3."
+ },
+ {
+  "kind": "property",
+  "wish": "make it a sunset",
+  "ok": true,
+  "ms": 4,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ]
+  ],
+  "summary": "Done! sky is now sunset."
+ },
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 22550,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1415,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    17839,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    22549,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: every kick of the ball now earns you a point, with a happy coin chime. Run into the ball and watch your score climb in the top-left corner, where your friends' scores show too."
+ },
+ {
+  "kind": "system",
+  "wish": "a race through ten glowing hoops with a countdown and a best time",
+  "ok": true,
+  "ms": 69928,
+  "marks": [
+   [
+    0,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1490,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    65037,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    69927,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted: ten glowing hoops now circle the field! Walk to the checkered gate straight ahead and choose \"Start hoop race\" (E or tap), wait for 3-2-1-GO, then follow the arrow and the pillar of light from hoop to hoop. Your best time and the field record shine in the top corner, and friends standing by the gate join the same countdown."
+ }
+]

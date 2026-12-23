@@ -1,0 +1,31 @@
+[
+ {
+  "kind": "small",
+  "wish": "give me a point every time I kick the ball, and show the score",
+  "ok": true,
+  "ms": 18639,
+  "marks": [
+   [
+    1,
+    "status",
+    "The Genie is listening..."
+   ],
+   [
+    1396,
+    "status",
+    "The Genie is writing..."
+   ],
+   [
+    13837,
+    "status",
+    "Trying the game out..."
+   ],
+   [
+    18638,
+    "test",
+    true
+   ]
+  ],
+  "summary": "Your wish is granted! Walk or run into the ball to kick it and you'll get a point with a happy coin chime, and your score sits in the top-left corner. Friends each earn their own points, and throwing the ball doesn't count, only real kicks."
+ }
+]

@@ -5,6 +5,8 @@ import { parseFrameMessage } from './protocol.ts';
 
 export type FrameError = { message: string; stack: string };
 type Props = {
+  /** Settings to apply to the running game. */
+  tweaks?: Record<string, unknown>;
   /** A private room code, and whether to only watch. */
   room?: string;
   watch?: boolean;
@@ -153,6 +155,10 @@ export function GameFrame(props: Props) {
       socket?.close();
     };
   }, [src, extra, attempt]);
+
+  useEffect(() => {
+    if (props.tweaks) post({ type: 'tweaks', tweaks: props.tweaks });
+  }, [props.tweaks]);
 
   useEffect(() => {
     post({ type: 'pause', paused: !!props.paused });

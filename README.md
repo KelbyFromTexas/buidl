@@ -89,3 +89,12 @@ This has only been run on one Windows machine. At least these need attention:
 
 A real Privy login, the `api` Genie provider against the real API, a physical phone, iOS Safari,
 pointer-lock mouse look, and sound output.
+
+## How a wish is routed
+- **instant**: a setting (speed, jump, gravity, camera, sky, weather). Validated, applied to the running game,
+  no code written. Common phrasings need no model; others use `GENIE_ROUTER_MODEL` (Haiku).
+- **fast**: a small code change by `GENIE_FAST_MODEL` (Sonnet), falling back to deep if it fails.
+- **deep**: `GENIE_MODEL` (Opus).
+
+Timings and tokens go to `data/genie-metrics.jsonl` (no wish text). `node bench/report.mjs` prints P50/P95/P99;
+`node bench/wishes.mjs <label>` reruns the benchmark wishes and spends your model account.
