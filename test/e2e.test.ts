@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import type { Browser, Frame, Page } from 'playwright-core';
+import { NO_POINTER_LOCK } from '../genie/test-game.ts';
 import { startServers } from '../server/app.ts';
 import * as store from '../server/store.ts';
 import type { GenieModule } from '../server/wish.ts';
@@ -49,11 +50,18 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   after(async () => {
     await browser?.close();
     await s?.close();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // Windows lets go of files late
   });
 
+  /** Every context comes from here, so no test can grab the real mouse. */
+  async function newContext(options?: Parameters<Browser['newContext']>[0]) {
+    const context = await browser!.newContext(options);
+    await context.addInitScript(NO_POINTER_LOCK);
+    return context;
+  }
+
   async function open(width = 1100, height = 700): Promise<Page> {
-    const context = await browser!.newContext({ viewport: { width, height } });
+    const context = await newContext({ viewport: { width, height } });
     await context.route('**/*', (route) => {
       const { hostname } = new URL(route.request().url());
       if (hostname === 'localhost' || hostname === '127.0.0.1') return route.continue();
@@ -290,14 +298,14 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
       ]) {
         await store.saveVersion(id, code, 'escape');
         await store.publish(id);
-        const page = await (await browser!.newContext()).newPage(); // no request interception
+        const page = await (await newContext()).newPage(); // no request interception
         await page.goto(link);
         await page.waitForTimeout(4000);
         assert.deepEqual([packets, hits], [0, []], code.slice(0, 120));
         await page.context().close();
       }
       // and the same frame as a whole tab is refused
-      const tab = await (await browser!.newContext()).newPage();
+      const tab = await (await newContext()).newPage();
       const res = await tab.goto(`${s.gameOrigin}/frame?g=${id}&v=live`);
       assert.equal(res!.status(), 403);
       await tab.context().close();
