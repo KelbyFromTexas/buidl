@@ -9,7 +9,15 @@ export type Game = {
   createdAt: number;
   draft: number;
   live: number | null;
+  slug?: string;
+  blurb?: string;
+  unlisted?: boolean;
+  cover?: number;
+  likes?: number;
+  plays?: number;
 };
+/** Where friends play it. */
+export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
 export type Template = { name: string; title: string; blurb: string };
 export type Version = { n: number; note: string; at: number };
 export type Wish = {
@@ -89,7 +97,14 @@ export const api = {
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
-  publish: (id: string) => post<Game>(`${g(id)}/publish`),
+  publish: (id: string, version?: number) => post<Game>(`${g(id)}/publish`, { version }),
+  unpublish: (id: string) => post<Game>(`${g(id)}/unpublish`),
+  details: async (id: string, d: Partial<Game>) => (await send(g(id), d, 'PATCH')).json() as Promise<Game>,
+  discover: (q: string, sort: string) => get<Game[]>(`/api/games?${new URLSearchParams({ q, sort })}`),
+  bySlug: (slug: string) => get<Game>(`/api/play/${encodeURIComponent(slug)}`),
+  liked: (id: string) => get<{ liked: boolean }>(`${g(id)}/like`),
+  like: (id: string, on: boolean) => post<{ liked: boolean; likes: number }>(`${g(id)}/like`, { on }),
+  played: (id: string) => post(`${g(id)}/played`),
   playtest: (id: string) => post<Playtest>(`${g(id)}/playtest`, {}),
   plan: (id: string, text: string) => post<{ steps: string[] }>(`${g(id)}/plan`, { text }),
   wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),

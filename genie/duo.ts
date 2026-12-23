@@ -8,8 +8,8 @@ export type DuoResult = { ok: boolean; errors: string[]; players: number; messag
 
 const PARENT = `<!doctype html><meta charset="utf-8"><body style="margin:0;display:flex">
 <script>
-const frames = [], room = { shared: {}, players: new Map() }, seen = { errors: [], messages: {} };
-window.__duo = () => JSON.stringify({ players: room.players.size, errors: seen.errors, messages: seen.messages });
+const frames = [], room = { shared: {}, players: new Map() }, seen = { errors: [], messages: {}, turns: [0, 0] };
+window.__duo = () => JSON.stringify({ players: room.players.size, errors: seen.errors, messages: seen.messages, turns: seen.turns });
 const post = (i, m) => frames[i].contentWindow.postMessage({ genie: 1, ...m }, '*');
 const net = (i, msg) => post(i, { type: 'net', msg });
 const others = (i, msg) => room.players.forEach((_, j) => j !== i && net(j, msg));
@@ -28,7 +28,7 @@ addEventListener('message', (ev) => {
     net(i, { t: 'welcome', id: 'p' + i, hostId: host(), players: list, shared: room.shared });
     others(i, { t: 'join', player: room.players.get(i) });
   } else if (!me) return;
-  else if (t === 'state') { me.state = m.msg.s; others(i, { t: 'state', id: me.id, s: m.msg.s }); }
+  else if (t === 'state') { seen.turns[i]++; me.state = m.msg.s; others(i, { t: 'state', id: me.id, s: m.msg.s }); }
   else if (t === 'shared' && me.id === host()) { room.shared = m.msg.s; others(i, { t: 'shared', s: m.msg.s }); }
   else if (t === 'event') {
     const out = { t: 'event', name: m.msg.name, data: m.msg.data, from: me.id };
@@ -64,10 +64,16 @@ export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): 
     await context.routeWebSocket(/.*/, (ws) => void ws.close());
     const page = await context.newPage();
     await page.goto(`${APP}/duo`, { waitUntil: 'commit' });
-    const read = async () => JSON.parse(String(await page.evaluate('window.__duo ? window.__duo() : "{}"'))) as Partial<DuoResult>;
+    const read = async () => JSON.parse(String(await page.evaluate('window.__duo ? window.__duo() : "{}"'))) as Partial<DuoResult> & { turns?: number[] };
     for (let i = 0; i < 100 && ((await read()).players ?? 0) < 2; i++) await sleep(150);
-    const until = Date.now() + seconds * 1000;
-    for (let turn = 0; Date.now() < until; turn++) {
+    // On a busy machine the clock runs out before the second player has really played: wait for both, up to a limit.
+    // A player who stands still reports only once a second, so that is the rate to count on.
+    const start = Date.now();
+    const played = async () => {
+      const now = await read();
+      return !!now.errors?.length || (now.turns ?? []).every((n) => n >= seconds / 2);
+    };
+    for (let turn = 0; Date.now() - start < seconds * 1000 || (Date.now() - start < seconds * 5000 && !(await played())); turn++) {
       await page.mouse.click(200 + (turn % 2) * 400, 150);
       const key = ['KeyW', 'KeyD', 'KeyA', 'KeyS'][turn % 4]!;
       await page.keyboard.down(key);
@@ -78,6 +84,7 @@ export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): 
     const end = await read();
     errors.push(...(end.errors ?? []));
     if ((end.players ?? 0) < 2) errors.push('A second player could not join the game.');
+    else if (!errors.length && !(await played())) errors.push('The two-player test was too slow to tell: try it again.');
     return { ok: !errors.length, errors: [...new Set(errors)].slice(0, 10), players: end.players ?? 0, messages: end.messages ?? {} };
   } finally {
     signal?.removeEventListener('abort', stop);

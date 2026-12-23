@@ -835,3 +835,73 @@ test('a game holding what looks like a key is not published', async () => {
   await store.saveVersion(g.id, "export default {}; const colour = 0xff8800; const mint = '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';", 'fine');
   await store.publish(g.id);
 });
+
+test('published games get readable links, search, likes and a way back', async () => {
+  const mk = async (title: string) => {
+    const g = await store.createGame({ ownerId: 'pub', title, template: 'blank' });
+    await store.publish(g.id);
+    return (await store.getGame(g.id))!;
+  };
+  const a = await mk('Café Zorbtown!'), b = await mk('Café Zorbtown!'), odd = await mk('??');
+  assert.deepEqual([a.slug, b.slug, odd.slug], ['cafe-zorbtown', 'cafe-zorbtown-2', `game-${odd.id}`]);
+  assert.equal((await store.findSlug('cafe-zorbtown'))!.id, a.id);
+  await assert.rejects(store.setDetails(b.id, { slug: 'cafe-zorbtown' }), /taken/);
+  await assert.rejects(store.setDetails(b.id, { slug: '../x' }), /link name/);
+  await store.setDetails(b.id, { blurb: 'Bouncy <b>', slug: 'zorb-two' });
+  assert.equal(await store.like(b.id, 'x', true), 1);
+  assert.equal(await store.like(b.id, 'x', true), 1, 'one like each');
+  const ids = async (q: string, sort?: string) => (await store.discover(q, sort)).map((g) => g.id);
+  assert.deepEqual(await ids('zorbtown', 'top'), [b.id, a.id]);
+  assert.deepEqual(await ids('bouncy zorbtown'), [b.id]);
+  await store.setDetails(b.id, { unlisted: true });
+  assert.deepEqual(await ids('zorbtown'), [a.id]);
+
+  const n = await store.saveVersion(a.id, 'export default { bad: 1 }', 'bad');
+  await store.publish(a.id);
+  await store.publish(a.id, 1);
+  let now = (await store.getGame(a.id))!;
+  assert.deepEqual([now.live, now.draft, now.slug], [1, n, 'cafe-zorbtown']);
+  await assert.rejects(store.publish(a.id, 99), /No such version/);
+  await store.setCover(a.id, n, Buffer.from('late'));
+  assert.equal((await store.getGame(a.id))!.cover, undefined, 'a picture of an old release is dropped');
+  await store.unpublish(a.id);
+  assert.deepEqual(await ids('zorbtown'), []);
+});
+
+describe('publishing over the API', () => {
+  test('only the owner edits, rolls back or takes a game offline', async () => {
+    const owner = await guest('o');
+    const { token } = await guest('x');
+    const { id } = await newGame(owner.token, 'Gatekept');
+    const url = `/api/games/${id}`;
+    assert.equal((await api(`${url}/like`, { token, body: {} })).status, 404, 'a draft stays hidden');
+    await api(`${url}/publish`, { token: owner.token, body: {} });
+    for (const [method, p, body] of [['PATCH', url, { title: 'stolen' }], ['POST', `${url}/unpublish`, {}], ['POST', `${url}/publish`, { version: 1 }]] as const) {
+      assert.equal((await api(p, { method, body, token })).status, 403, p);
+      assert.equal((await api(p, { method, body })).status, 401, p);
+    }
+    const patched = (await api(url, { method: 'PATCH', token: owner.token, body: { blurb: 'hi', live: 99, ownerId: 'x', likes: 500 } })).json;
+    assert.deepEqual([patched.blurb, patched.live, patched.ownerId, patched.likes], ['hi', 1, owner.user.id, undefined]);
+    assert.equal((await api(`${url}/publish`, { token: owner.token, body: { version: '1' } })).status, 400);
+  });
+
+  test('likes, plays, covers and links', async () => {
+    const owner = await guest('o');
+    const fan = await guest('f');
+    const { id } = await newGame(owner.token, 'Linked World');
+    const url = `/api/games/${id}`;
+    await api(`${url}/publish`, { token: owner.token, body: {} });
+    assert.equal((await api('/api/play/linked-world')).json.id, id);
+    assert.equal((await api(`${url}/like`, { body: {} })).status, 401);
+    assert.deepEqual((await api(`${url}/like`, { token: fan.token, body: {} })).json, { liked: true, likes: 1 });
+    assert.deepEqual((await api(`${url}/like`, { token: fan.token, body: { on: false } })).json, { liked: false, likes: 0 });
+    for (let i = 0; i < 3; i++) await api(`${url}/played`, { body: {} });
+    assert.equal((await api(url)).json.plays, 1, 'reloading does not add plays');
+    assert.equal((await api(`${url}/cover`)).status, 404);
+    await store.setCover(id, 1, Buffer.from('png'));
+    const cover = await api(`${url}/cover`);
+    assert.deepEqual([cover.status, cover.headers.get('content-type'), cover.text], [200, 'image/png', 'png']);
+    await api(`${url}/unpublish`, { token: owner.token, body: {} });
+    assert.deepEqual([(await api(`${url}/cover`)).status, (await api('/api/play/linked-world')).status], [404, 404]);
+  });
+});

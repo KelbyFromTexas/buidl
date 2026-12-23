@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { takeGenieRun } from './limits.ts';
-import { cleanText, projectMemory, readCode, saveVersion, wishHistory } from './store.ts';
+import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory } from './store.ts';
 import type { Game } from './store.ts';
 
 export type GenieEvent =
@@ -16,6 +16,7 @@ export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: numbe
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
   plan?(goal: string, signal?: AbortSignal): Promise<string[]>;
+  cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal): Promise<Playtest & { screenshot?: Buffer }>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; owner?: string;
@@ -53,6 +54,16 @@ export function createWisher(load: GenieLoader, o: WishOptions) {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId),
     abortAll(): void { for (const c of running.values()) c.abort(); },
+
+    /** Taken after the answer is sent: publishing does not wait for a browser. */
+    async cover(gameId: string, version: number): Promise<void> {
+      try {
+        const png = await (await load())?.cover?.(await readCode(gameId, version));
+        if (png) await setCover(gameId, version, png);
+      } catch (err) {
+        console.error('cover:', (err as Error).message);
+      }
+    },
 
     /** Free of model calls, so it works with the genie asleep; one bot per owner at a time. */
     async playtest(user: User, gameId: string): Promise<Playtest & { screenshot?: string }> {

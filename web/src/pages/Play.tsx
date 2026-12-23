@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type Game } from '../api.ts';
+import { api, playPath, type Game } from '../api.ts';
 import { auth, Cancelled, playerFor, requireUser, type Config } from '../auth.ts';
 import { GameFrame } from '../GameFrame.tsx';
 import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
+
+/** /play/<name>: looks the game up, then plays it. */
+export function PlayNamed({ config, slug }: { config: Config; slug: string }) {
+  const { restoring } = auth.use();
+  const [found, setFound] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!restoring) api.bySlug(slug).then((g) => setFound(g.id), (e) => setError(e.message));
+  }, [slug, restoring]);
+  if (found) return <Play config={config} id={found} />;
+  return <main className="center">{error ? <Notice bad>{error}</Notice> : <p className="muted">Opening…</p>}</main>;
+}
 
 export function Play({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -13,6 +25,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [players, setPlayers] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [broken, setBroken] = useState(false);
+  const [liked, setLiked] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const [{ room, watch }] = useState(() => {
     const q = new URLSearchParams(location.search);
@@ -33,6 +46,23 @@ export function Play({ config, id }: { config: Config; id: string }) {
       (e) => setError(e.message),
     );
   }, [id, restoring]);
+  const live = game ? game.live !== null : false;
+  useEffect(() => {
+    if (live) api.played(id).catch(() => {});
+  }, [id, live]);
+  useEffect(() => {
+    if (user && live) api.liked(id).then((r) => setLiked(r.liked), () => {});
+  }, [id, live, user?.id]);
+  const like = async () => {
+    try {
+      await requireUser();
+      const r = await api.like(id, !liked);
+      setLiked(r.liked);
+      setGame((g) => g && { ...g, likes: r.likes });
+    } catch (e) {
+      if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const remix = async () => {
     try {
@@ -60,6 +90,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
         )}
         <button onClick={() => go({ ...(room ? { room } : {}), ...(watch ? {} : { watch: '1' }) })}>{watch ? 'Join in' : 'Watch'}</button>
         {owner && <Link className="button" href={`/g/${id}`}>Edit</Link>}
+        {live && <button aria-pressed={liked} onClick={like}>{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
         <button onClick={remix}>Remix</button>
         <button aria-expanded={drawer} onClick={() => setDrawer((d) => !d)}>
           Wishes
@@ -93,7 +124,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
         )}
         {drawer && (
           <aside className="drawer">
-            <ShareLink path={`/p/${id}`} />
+            <ShareLink path={playPath(game)} />
             <WishBoard gameId={id} />
           </aside>
         )}

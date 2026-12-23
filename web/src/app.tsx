@@ -3,7 +3,7 @@ import { api } from './api.ts';
 import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { Dev } from './pages/Dev.tsx';
 import { Home } from './pages/Home.tsx';
-import { Play } from './pages/Play.tsx';
+import { Play, PlayNamed } from './pages/Play.tsx';
 import { Profile } from './pages/Profile.tsx';
 import { Studio } from './pages/Studio.tsx';
 import { Link, usePath } from './router.tsx';
@@ -55,6 +55,7 @@ export function App() {
     });
   }, []);
 
+  const named = /^\/play\/([a-z0-9-]{3,40})\/?$/.exec(path);
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   return (
     <>
@@ -92,6 +93,8 @@ export function App() {
         <Dev />
       ) : path === '/me' ? (
         <Profile />
+      ) : named ? (
+        <PlayNamed key={named[1]} config={config} slug={named[1]!} />
       ) : game?.[1] === 'g' ? (
         <Studio key={game[2]} config={config} id={game[2]} />
       ) : game ? (

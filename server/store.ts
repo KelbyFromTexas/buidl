@@ -9,6 +9,11 @@ import { dataDir, isId, newId, readJson, ROOT, withLock, writeAtomic } from './f
 export type Game = {
   id: string; title: string; ownerId: string; remixOf?: string;
   createdAt: number; draft: number; live: number | null;
+  slug?: string; // the readable link, /play/<slug>
+  blurb?: string;
+  unlisted?: boolean; // published, but only for people with the link
+  cover?: number; // the version its cover picture shows
+  likes?: number; plays?: number;
 };
 export type Version = { n: number; note: string; at: number };
 export type Template = { name: string; title: string; blurb: string };
@@ -219,12 +224,100 @@ export function setDraft(id: string, n: number): Promise<void> {
   });
 }
 
-export function publish(id: string): Promise<void> {
+const SLUG = /^(?=.{3,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const slugFrom = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').slice(0, 32).replace(/^-+|-+$/g, '');
+
+export async function findSlug(slug: string): Promise<Game | null> {
+  for (const g of (await gameIndex()).values()) if (g.slug === slug) return { ...g };
+  return null;
+}
+
+/** Makes a version the one everybody plays: the draft, or an older one to take a bad release back. */
+export function publish(id: string, version?: number): Promise<void> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
-    const secret = findSecret(await readCode(id, 'draft'));
+    const n = version ?? game.draft;
+    const secret = findSecret(await readCode(id, n));
     if (secret) throw new HttpError(400, `Not published: the game contains what looks like ${secret}. Anyone could read it. Ask the genie to remove it.`);
-    game.live = game.draft;
+    game.live = n;
+    if (game.slug) return saveGame(game);
+    // one at a time, so two games cannot take the same link
+    await withLock('slugs', async () => {
+      const base = slugFrom(game.title);
+      const stem = SLUG.test(base) ? base : `game-${id}`;
+      let slug = stem;
+      for (let i = 2; await findSlug(slug); i++) slug = `${stem}-${i}`;
+      game.slug = slug;
+      await saveGame(game);
+    });
+  });
+}
+
+export function unpublish(id: string): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    game.live = null;
+    await saveGame(game);
+  });
+}
+
+export function setDetails(id: string, d: Record<string, unknown>): Promise<void> {
+  return withLock(`game:${id}`, () => withLock('slugs', async () => {
+    const game = await mustGet(id);
+    if (d.title !== undefined) game.title = cleanText(d.title, 80) || game.title;
+    if (d.blurb !== undefined) game.blurb = cleanText(d.blurb, 200);
+    if (d.unlisted !== undefined) game.unlisted = d.unlisted === true;
+    if (d.slug !== undefined && d.slug !== game.slug) {
+      if (typeof d.slug !== 'string' || !SLUG.test(d.slug)) throw new HttpError(400, 'A link name is 3 to 40 small letters, digits and single dashes');
+      if (await findSlug(d.slug)) throw new HttpError(409, 'That link name is taken');
+      game.slug = d.slug;
+    }
+    await saveGame(game);
+  }));
+}
+
+/** Published and listed games. `top` is by likes, then plays. */
+export async function discover(q = '', sort = 'new'): Promise<Game[]> {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+  const hits = (await listGames({ published: true })).filter((g) => {
+    const text = `${g.title} ${g.blurb ?? ''}`.toLowerCase();
+    return !g.unlisted && words.every((w) => text.includes(w));
+  });
+  if (sort === 'top') hits.sort((x, y) => (y.likes ?? 0) - (x.likes ?? 0) || (y.plays ?? 0) - (x.plays ?? 0));
+  return hits.slice(0, 100);
+}
+
+const likersFile = (id: string) => path.join(gameDir(id), 'likers.json');
+export const hasLiked = async (id: string, userId: string) => (await readJson<string[]>(likersFile(id), [])).includes(userId);
+export function like(id: string, userId: string, on: boolean): Promise<number> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    const likers = new Set(await readJson<string[]>(likersFile(id), []));
+    if (on) likers.add(userId);
+    else likers.delete(userId);
+    await writeAtomic(likersFile(id), JSON.stringify([...likers]));
+    game.likes = likers.size;
+    await saveGame(game);
+    return likers.size;
+  });
+}
+export function countPlay(id: string): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    game.plays = (game.plays ?? 0) + 1;
+    await saveGame(game);
+  });
+}
+
+export const coverFile = (id: string) => path.join(gameDir(id), 'cover.png');
+/** Kept only if that version is still the live one: a slow picture must not cover a newer release. */
+export function setCover(id: string, n: number, png: Buffer): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    if (game.live !== n) return;
+    await writeAtomic(coverFile(id), png);
+    game.cover = n;
     await saveGame(game);
   });
 }

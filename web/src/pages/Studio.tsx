@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Game, type Playtest, type Version } from '../api.ts';
+import { api, playPath, type Game, type Playtest, type Version } from '../api.ts';
 import { auth, playerFor, type Config } from '../auth.ts';
 import { forgetPlace, GameFrame, type FrameError } from '../GameFrame.tsx';
 import { errorWish } from '../protocol.ts';
@@ -16,7 +16,7 @@ const IDEAS = [
   'Collect fireflies before the sun comes up',
 ];
 const MAX_WISH = 2000;
-type Drawer = 'history' | 'board' | 'test' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | null;
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
@@ -168,6 +168,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         <strong>{game.title}</strong>
         {players > 0 && <span className="muted">{players} here</span>}
         <span className="spacer" />
+        <button aria-pressed={drawer === 'details'} onClick={() => toggle('details')}>Details</button>
         <button aria-pressed={drawer === 'history'} onClick={() => toggle('history')}>History</button>
         <button aria-pressed={drawer === 'board'} onClick={() => toggle('board')}>Wish board</button>
         <button disabled={report === 'playing' || run.running} onClick={testIt}>{report === 'playing' ? 'Bot playing…' : 'Test it'}</button>
@@ -180,8 +181,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
       {error && <Notice bad>{error}</Notice>}
       {game.live !== null && (
         <div className="published">
-          <Link href={`/p/${id}`}>Play the published version</Link>
-          <ShareLink path={`/p/${id}`} />
+          <Link href={playPath(game)}>Play the published version</Link>
+          <ShareLink path={playPath(game)} />
         </div>
       )}
       <div className="stage">
@@ -212,7 +213,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           )}
         {drawer && (
           <aside className="drawer">
-            {drawer === 'test' ? (
+            {drawer === 'details' ? (
+              <Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => change(() => api.unpublish(id))} />
+            ) : drawer === 'test' ? (
               <TestReport report={report} onFix={(errors) => { setText(errorWish(errors.map((message) => ({ message, stack: '' })))); setDrawer(null); input.current?.focus(); }} />
             ) : drawer === 'history' ? (
             <ul className="history">
@@ -229,6 +232,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
                   {v.n !== game.draft && (
                     <button disabled={busy || run.running} onClick={() => change(() => api.undo(id, v.n))}>
                       Restore
+                    </button>
+                  )}
+                  {game.live !== null && v.n !== game.live && (
+                    <button disabled={busy || run.running} onClick={() => change(() => api.publish(id, v.n))}>
+                      Make live
                     </button>
                   )}
                 </li>
@@ -303,5 +311,23 @@ function TestReport({ report, onFix }: { report: Playtest | 'playing' | null; on
       )}
       {report.screenshot && <img src={`data:image/png;base64,${report.screenshot}`} alt="Where the bot ended up" />}
     </div>
+  );
+}
+
+function Details({ game, busy, onSave, onUnpublish }: { game: Game; busy: boolean; onSave(d: Partial<Game>): void; onUnpublish(): void }) {
+  const [title, setTitle] = useState(game.title);
+  const [blurb, setBlurb] = useState(game.blurb ?? '');
+  const [slug, setSlug] = useState(game.slug ?? '');
+  const [unlisted, setUnlisted] = useState(!!game.unlisted);
+  return (
+    <form className="details" onSubmit={(e) => { e.preventDefault(); onSave({ title, blurb, unlisted, ...(slug && { slug }) }); }}>
+      <label>Name<input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label>What is it?<textarea value={blurb} maxLength={200} rows={3} onChange={(e) => setBlurb(e.target.value)} /></label>
+      <label>Link: {location.host}/play/<input value={slug} maxLength={40} placeholder="chosen when you publish" onChange={(e) => setSlug(e.target.value.toLowerCase())} /></label>
+      {game.slug && slug !== game.slug && <small>The old link stops working when you save.</small>}
+      <label className="check"><input type="checkbox" checked={unlisted} onChange={(e) => setUnlisted(e.target.checked)} /> Unlisted: only people with the link find it</label>
+      <button className="primary" disabled={busy}>Save</button>
+      {game.live !== null && <button type="button" disabled={busy} onClick={onUnpublish}>Take it offline</button>}
+    </form>
   );
 }

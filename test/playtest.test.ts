@@ -21,6 +21,8 @@ test('two players join, and a bug only the second one hits is found', { timeout:
   assert.deepEqual(good.errors, []);
   assert.equal(good.players, 2);
   assert.ok(good.messages.shared! > 0 && good.messages.state! > 0);
+  const still = await testDuo(`export default { title: 't', setup() {}, update(world) { world.me.pos.set(0, 0, 0); } };`, 3);
+  assert.deepEqual(still.errors, [], 'players who never move are not called too slow');
   const bad = await testDuo(game(`if (!world.isHost && world.players.size) throw new Error('guest bug');`), 3);
   assert.match(bad.errors.join(), /Player 2: .*guest bug/);
 });

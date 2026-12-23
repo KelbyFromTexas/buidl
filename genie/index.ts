@@ -150,6 +150,9 @@ export async function plan(goal: string, signal?: AbortSignal): Promise<string[]
   }
 }
 
+/** A picture of the game being played, for its card. */
+export const cover = async (code: string) => (await testGame(code, { quick: true })).screenshot;
+
 /** A bot plays the game for a while. No model is used. */
 export async function playtest(code: string, signal?: AbortSignal) {
   const solo = await testGame(code, { bot: 20, seed: Date.now() % 100000 + 1, signal });

@@ -65,6 +65,7 @@ export function createApi(o: ApiOptions) {
   const writes = rateLimiter(o.writesPerMinute, 60_000);
   const guests = rateLimiter(o.guestsPerMinute, 60_000);
   const reads = rateLimiter(o.readsPerMinute, 60_000);
+  const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
 
   function viewer(req: IncomingMessage): User | null {
     const header = req.headers.authorization;
@@ -169,12 +170,18 @@ export function createApi(o: ApiOptions) {
       }
     }
 
+    if (is('GET', 'play/:')) {
+      const found = await store.findSlug(arg ?? '');
+      if (!found) throw new HttpError(404, 'No such game');
+      return sendJson(res, 200, await visible(found.id, viewer(req)));
+    }
+
     if (head === 'games') {
       if (is('GET', 'games')) {
         if (url.searchParams.get('mine') === '1') {
           return sendJson(res, 200, await store.listGames({ ownerId: signedIn(req).id }));
         }
-        return sendJson(res, 200, (await store.listGames({ published: true })).slice(0, 100));
+        return sendJson(res, 200, await store.discover((url.searchParams.get('q') ?? '').slice(0, 100), url.searchParams.get('sort') ?? 'new'));
       }
       if (is('POST', 'games')) {
         const user = signedIn(req);
@@ -186,6 +193,37 @@ export function createApi(o: ApiOptions) {
       }
       const gid = arg ?? '';
       if (is('GET', 'games/:')) return sendJson(res, 200, await visible(gid, viewer(req)));
+      if (is('PATCH', 'games/:')) {
+        const { game } = await owned(req, gid);
+        await store.setDetails(game.id, await readBody(req));
+        return sendJson(res, 200, await store.getGame(game.id));
+      }
+      if (is('GET', 'games/:/cover')) {
+        const game = await visible(gid, null); // an <img> sends no token, so published games only
+        if (game.cover && await sendFile(res, store.coverFile(game.id), { ...APP_HEADERS, 'Cache-Control': 'public, max-age=3600' })) return;
+        throw new HttpError(404, 'No cover yet');
+      }
+      if (is('GET', 'games/:/like')) {
+        const user = signedIn(req);
+        return sendJson(res, 200, { liked: await store.hasLiked((await visible(gid, user)).id, user.id) });
+      }
+      if (is('POST', 'games/:/like')) {
+        const user = signedIn(req);
+        const game = await visible(gid, user);
+        if (game.live === null) throw new HttpError(400, 'That game is not published');
+        const on = (await readBody(req)).on !== false;
+        return sendJson(res, 200, { liked: on, likes: await store.like(game.id, user.id, on) });
+      }
+      if (is('POST', 'games/:/played')) {
+        const game = await visible(gid, viewer(req));
+        if (game.live !== null && plays(`${ip} ${game.id}`)) await store.countPlay(game.id);
+        return sendJson(res, 200, {});
+      }
+      if (is('POST', 'games/:/unpublish')) {
+        const { game } = await owned(req, gid);
+        await store.unpublish(game.id);
+        return sendJson(res, 200, await store.getGame(game.id));
+      }
       if (is('POST', 'games/:/remix')) {
         const user = signedIn(req);
         const source = await visible(gid, user);
@@ -212,8 +250,12 @@ export function createApi(o: ApiOptions) {
       }
       if (is('POST', 'games/:/publish')) {
         const { game } = await owned(req, gid);
-        await store.publish(game.id);
-        return sendJson(res, 200, await store.getGame(game.id));
+        const { version } = await readBody(req);
+        if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new HttpError(400, 'version must be a positive integer');
+        await store.publish(game.id, version as number | undefined);
+        const now = (await store.getGame(game.id))!;
+        if (now.live !== null && now.cover !== now.live) void o.wisher.cover(now.id, now.live);
+        return sendJson(res, 200, now);
       }
       if (is('POST', 'games/:/wish')) {
         const { user, game } = await owned(req, gid);

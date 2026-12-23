@@ -142,3 +142,13 @@ ul { list-style: none; margin: 0; padding: 0; }
 .steps ol { font-size: 14px; }
 
 .report img { width: 100%; border-radius: 8px; }
+
+.art { overflow: hidden; }
+.art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.find { margin-bottom: 14px; }
+.find input { max-width: 340px; }
+.find button { white-space: nowrap; }
+.find button[aria-pressed='true'] { border-color: var(--brass); color: var(--brass); }
+.details { display: flex; flex-direction: column; gap: 12px; }
+.details .check { display: flex; gap: 8px; align-items: center; }
+.details .check input { width: auto; }

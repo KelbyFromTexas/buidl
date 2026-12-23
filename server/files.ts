@@ -11,7 +11,7 @@ export const newId = () => Array.from({ length: 10 }, () => ALPHABET[randomInt(3
 export const isId = (s: unknown): s is string => typeof s === 'string' && /^[a-z0-9]{10}$/.test(s);
 
 /** Write through a temp file so a crash never leaves half a file behind. */
-export async function writeAtomic(file: string, data: string): Promise<void> {
+export async function writeAtomic(file: string, data: string | Buffer): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   await writeFile(tmp, data);

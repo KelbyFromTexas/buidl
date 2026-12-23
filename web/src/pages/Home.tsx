@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Game, type Template } from '../api.ts';
+import { api, playPath, type Game, type Template } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { Link, navigate } from '../router.tsx';
 import { Lamp, Notice } from '../ui.tsx';
@@ -11,15 +11,21 @@ function art(id: string) {
   return { background: `radial-gradient(circle at 30% 80%, hsl(${h} 70% 48%), transparent 60%), radial-gradient(circle at 80% 20%, hsl(${(h + 90) % 360} 60% 38%), #17122a 70%)` };
 }
 
+const count = (n = 0, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 function Games({ games, mine }: { games: Game[]; mine?: boolean }) {
   return (
     <div className="grid">
       {games.map((g) => (
-        <Link key={g.id} className="card" href={mine ? `/g/${g.id}` : `/p/${g.id}`}>
-          <div className="art" style={art(g.id)} />
+        <Link key={g.id} className="card" href={mine ? `/g/${g.id}` : playPath(g)}>
+          <div className="art" style={art(g.id)}>
+            {g.live !== null && g.cover && <img src={`/api/games/${g.id}/cover?v=${g.cover}`} alt="" loading="lazy" />}
+          </div>
           <h3>{g.title}</h3>
+          {g.blurb && <p className="muted">{g.blurb}</p>}
           <small>
-            {mine ? (g.live === null ? 'Draft only' : 'Published') : g.remixOf ? 'Remix' : 'Original'}
+            {mine ? (g.live === null ? 'Draft only' : g.unlisted ? 'Unlisted' : 'Published') : g.remixOf ? 'Remix' : 'Original'}
+            {g.live !== null && ` · ${count(g.likes, 'like')} · ${count(g.plays, 'play')}`}
           </small>
         </Link>
       ))}
@@ -34,6 +40,8 @@ export function Home() {
   const [published, setPublished] = useState<Game[] | null>(null);
   const [mine, setMine] = useState<Game[]>([]);
   const [title, setTitle] = useState('');
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState('new');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -43,8 +51,13 @@ export function Home() {
   useEffect(() => {
     document.title = 'Genie: wish your game into being';
     api.templates().then(setTemplates, fail);
-    api.games().then(setPublished, fail);
   }, []);
+  // a short wait, so typing does not ask for every letter; a late answer to an old question is dropped
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(() => api.discover(q, sort).then((l) => { if (!stale) setPublished(l); }, fail), q ? 250 : 0);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [q, sort]);
   useEffect(() => {
     if (restoring) return;
     if (userId) api.games(true).then(setMine, fail);
@@ -93,7 +106,13 @@ export function Home() {
       )}
       <section>
         <h2>Published worlds</h2>
-        {published?.length === 0 && <p className="muted">Nothing is published yet. Yours could be first.</p>}
+        <div className="row find">
+          <input type="search" value={q} maxLength={100} placeholder="Search worlds" aria-label="Search worlds" onChange={(e) => setQ(e.target.value)} />
+          {[['new', 'Newest'], ['top', 'Most liked']].map(([key, label]) => (
+            <button key={key} aria-pressed={sort === key} onClick={() => setSort(key!)}>{label}</button>
+          ))}
+        </div>
+        {published?.length === 0 && <p className="muted">{q ? 'No world matches that.' : 'Nothing is published yet. Yours could be first.'}</p>}
         {published && <Games games={published} />}
       </section>
     </main>
