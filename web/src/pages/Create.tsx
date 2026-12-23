@@ -100,7 +100,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
       // The initial game is already playable even if the model fails or takes a while.
       // A manual starter carries the unsent concept to Studio; an AI run stores its submitted prompt in the run journal.
       if(wish && mode!=='prompt') try { sessionStorage.setItem(`buidl.wish-draft:${creator.id}:${game.id}`,JSON.stringify({text:wish,constraints:''})); } catch {}
-      if (wishId && wish && !off) void runWish(game.id, wish, undefined, {runId:wishId,base:game.draft,review:false,context:[],constraints:''});
+      if (wishId && wish && !off) void runWish(game.id, wish, undefined, {runId:wishId,base:game.draft,review:false,context:[],constraints:'',intent:'new-game'});
       navigate(`/g/${game.id}`);
     } catch (err) {
       fail(err);
