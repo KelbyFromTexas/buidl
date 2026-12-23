@@ -1,13 +1,17 @@
 // Discover: the front door. Featured world, ways to start, and everything published.
 import { useEffect, useState } from 'react';
-import { api, playPath, type Game, type Template } from '../api.ts';
+import { api, type Game, type Template } from '../api.ts';
 import { auth, Cancelled } from '../auth.ts';
 import { Building } from '../Builders.tsx';
-import { art, count, coverUrl, GameCards } from '../GameCards.tsx';
+import { coverUrl, GameCards } from '../GameCards.tsx';
 import { Link, navigate, useSearch } from '../router.tsx';
 import { Notice } from '../ui.tsx';
-import { discoverFrom, discoverPath, publicWorlds, readRecent, justDeleted, TEMPLATE_ART, type DiscoverFilter } from '../creator-state.ts';
+import { discoverFrom, discoverPath, publicWorlds, readRecent, justDeleted, type DiscoverFilter } from '../creator-state.ts';
 import { genres, modes, styles } from '../../../sdk/discovery.ts';
+import { LandingHero } from '../LandingHero.tsx';
+import { LandingShowcase, LandingStarters } from '../LandingShowcase.tsx';
+import { LandingStory, LandingFooter } from '../LandingStory.tsx';
+import '../landing-discovery.css';
 export { justDeleted, TEMPLATE_ART } from '../creator-state.ts'; // backward-compatible while route consumers migrate
 
 export function Home() {
@@ -22,12 +26,15 @@ export function Home() {
   const {q,sort} = filter;
   const updateFilters = (v: Partial<DiscoverFilter>, replace = false) => navigate(discoverPath({...filter,...v}),replace,false);
   const [error, setError] = useState('');
+  const [searchError, setSearchError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const resetFilters = () => navigate('/',false,false);
 
   const fail = (e: unknown) => {
     if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e));
   };
   useEffect(() => {
-    document.title = 'BUIDL: imagination is the only requirement';
+    document.title = 'BUIDL · Build the game you wish existed';
     let stale = false;
     api.templates().then(l=>{if(!stale)setTemplates(l);}, e=>{if(!stale)fail(e);});
     api.discover('', 'top').then(l=>{if(!stale)setTop(publicWorlds(l,{origin:'all',capacity:'all'}));}, e=>{if(!stale)fail(e);});
@@ -37,9 +44,10 @@ export function Home() {
   useEffect(() => {
     let stale = false;
     setPublished(null);
-    const timer = setTimeout(() => api.discover(q, sort, filter).then((l) => { if (!stale) setPublished(l); }, e=>{if(!stale){setPublished([]);fail(e);}}), q ? 250 : 0);
+    setSearchError('');
+    const timer = setTimeout(() => api.discover(q, sort, filter).then((l) => { if (!stale) setPublished(l); }, e=>{if(!stale){setSearchError(e instanceof Error ? e.message : String(e));setPublished([]);}}), q ? 250 : 0);
     return () => { stale = true; clearTimeout(timer); };
-  }, [q, sort,filter.origin,filter.capacity,filter.genre,filter.mode,filter.style]);
+  }, [q, sort,filter.origin,filter.capacity,filter.genre,filter.mode,filter.style,retry]);
   useEffect(() => {
     if (restoring) return;
     let stale = false;
@@ -48,40 +56,15 @@ export function Home() {
     return ()=>{stale=true;};
   }, [userId, restoring]);
 
-  // Only a game with real art is featured; until there is one, the hero is the brand's own.
+  // Feature real public art below the permanent product introduction.
   const featured = top.find((g) => coverUrl(g));
   const worlds = published === null ? null : publicWorlds(published,filter);
   const recent = userId ? readRecent(userId) : {};
   return (
-    <main className="discover">
-      <section className={`hero${featured ? ' featured' : ''}`}>
-        <img src={featured ? coverUrl(featured)! : '/art/hero.webp'} alt={featured ? '' : 'BUIDL: floating islands and a maker holding a glowing cube'} fetchPriority="high" />
-        <div className="hero-copy">
-          {featured ? (
-            <>
-              <p className="eyebrow">Featured world</p>
-              <h1>{featured.title}</h1>
-              {featured.blurb && <p>{featured.blurb}</p>}
-              <p className="muted">{count(featured.likes, 'like')} · {count(featured.plays, 'play')}</p>
-              <div className="actions">
-                <Link className="button primary large" href={playPath(featured)}>Play now</Link>
-                <Link className="button large" href="/create">Start building</Link>
-              </div>
-            </>
-          ) : (
-            <>
-              <h1>Imagination is the only requirement.</h1>
-              <p>Make 3D multiplayer games by saying what you want. Genie builds them, friends join by link.</p>
-              <div className="actions">
-                <Link className="button primary large" href="/create">Start building</Link>
-                <a className="button large" href="#worlds">Explore games</a>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
+    <main className="discover landing">
+      <LandingHero />
 
-      <div className="page">
+      <div className="landing-content">
         {error && <Notice bad>{error}</Notice>}
         {deleted && (
           <Notice>
@@ -95,19 +78,32 @@ export function Home() {
         )}
 
         {mine.length > 0 && (
-          <section>
-            <div className="heading"><h2>Continue building</h2><Link href="/games">All your games</Link></div>
+          <section className="landing-continue" aria-label="Continue building">
+            <div className="landing-section-heading"><div><p className="landing-section-label">Your workspace</p><h2>Continue building</h2><p>Pick up where you left off.</p></div><Link className="button" href="/games">All your games →</Link></div>
             <GameCards games={[...mine].sort((a,b)=>(recent[b.id]??0)-(recent[a.id]??0)||b.createdAt-a.createdAt).slice(0, 4)} mine />
           </section>
         )}
 
         <Building />
+        <LandingShowcase game={featured} />
+        <LandingStarters templates={templates} />
 
-        <section id="worlds">
-          <div className="heading">
-            <h2>Published worlds</h2>
-            <div className="find">
+        <section id="worlds" className="landing-worlds" aria-labelledby="worlds-heading">
+          <div className="landing-section-heading">
+            <div>
+              <p className="landing-section-label">Explore the community</p>
+              <h2 id="worlds-heading">Published worlds</h2>
+              <p>Discover playable games from other creators. Find your next adventure, then imagine your own.</p>
+            </div>
+            <Link className="button" href="/create">Make your own world →</Link>
+          </div>
+          <div className="landing-discovery-controls">
+          <div className="landing-search-row">
+            <div className="landing-search">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5" strokeLinecap="round"/></svg>
               <input type="search" value={q} maxLength={100} placeholder="Search worlds" aria-label="Search worlds" onChange={(e) => updateFilters({q:e.target.value},true)} />
+            </div>
+            <div className="landing-sort" role="group" aria-label="Sort worlds">
               {[['new', 'Newest'], ['top', 'Most liked']].map(([key, label]) => (
                 <button key={key} aria-pressed={sort === key} onClick={() => updateFilters({sort:key==='top'?'top':'new'})}>{label}</button>
               ))}
@@ -119,26 +115,20 @@ export function Home() {
             <select aria-label="Genre" value={filter.genre} onChange={e=>updateFilters({genre:e.target.value as DiscoverFilter['genre']})}><option value="all">All genres</option>{Object.entries(genres).map(([v,label])=><option value={v} key={v}>{label}</option>)}<option value="unknown">Not specified</option></select>
             <select aria-label="Game mode" value={filter.mode} onChange={e=>updateFilters({mode:e.target.value as DiscoverFilter['mode']})}><option value="all">All modes</option>{Object.entries(modes).map(([v,label])=><option value={v} key={v}>{label}</option>)}<option value="unknown">Not specified</option></select>
             <select aria-label="Presentation style" value={filter.style} onChange={e=>updateFilters({style:e.target.value as DiscoverFilter['style']})}><option value="all">All styles</option>{Object.entries(styles).map(([v,label])=><option value={v} key={v}>{label}</option>)}<option value="unknown">Not specified</option></select>
-            <button className="quiet" onClick={()=>navigate('/',false,false)}>Reset filters</button>
+            <button className="quiet" onClick={resetFilters}>Reset filters</button>
           </div>
-          <p className="muted" role="status">{worlds===null?'Loading published worlds…':`${worlds.length} ${worlds.length===1?'world':'worlds'} in these results`} · Categories are creator-declared.</p>
-          {worlds?.length === 0 && <p className="empty">{q || Object.entries(filter).some(([k,v])=>!['q','sort'].includes(k)&&v!=='all') ? 'No worlds match these filters.' : 'No published worlds found. Yours could be the first.'}</p>}
-          {worlds && <GameCards games={worlds} />}
+          </div>
+          <p className="landing-results-status" role="status">{searchError ? 'Published worlds unavailable.' : worlds===null?'Loading published worlds…':`${worlds.length} ${worlds.length===1?'world':'worlds'} in these results`} · Categories are creator-declared.</p>
+          {searchError ? <div className="landing-empty"><h3>Could not load worlds</h3><p>{searchError}</p><button onClick={()=>setRetry(n=>n+1)}>Try again</button></div>
+            : worlds===null ? <div className="landing-skeletons" aria-hidden="true">{[0,1,2].map(i=><div key={i} className="landing-skeleton"/>)}</div>
+            : worlds.length===0 ? <div className="landing-empty">
+              {q || Object.entries(filter).some(([k,v])=>!['q','sort'].includes(k)&&v!=='all') ? <><h3>No worlds match these filters.</h3><p>Try another genre, search term, or clear the filters.</p><button onClick={resetFilters}>Clear filters</button></> : <><h3>No published worlds found.</h3><p>Yours could be the first.</p><Link href="/create" className="button primary">Create a world</Link></>}
+            </div> : <GameCards games={worlds}/>}
         </section>
 
-        <section>
-          <div className="heading"><h2>Start from a world</h2><Link href="/create">Describe your own</Link></div>
-          <div className="templates">
-            {templates.map((t) => (
-              <Link key={t.name} className="card template" href={`/create?template=${encodeURIComponent(t.name)}`}>
-                <div className="art" style={art(t.name)}>{TEMPLATE_ART[t.name] && <img src={TEMPLATE_ART[t.name]} alt="" loading="lazy" />}</div>
-                <h3>{t.title}</h3>
-                <small>{t.blurb}</small>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <LandingStory />
       </div>
+      <LandingFooter />
     </main>
   );
 }
