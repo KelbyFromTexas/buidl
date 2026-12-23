@@ -62,6 +62,7 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     return { id: c.sub, name: `player-${c.sub.slice(-4)}` };
   }
 
+  const moved = new Set<string>(); // links that were used
   const KEY_TTL = 7 * 24 * 3600;
   // Lets the owner's sandboxed frame and socket reach unpublished versions; a frame cannot send headers.
   const gameMac = (gameId: string, exp: number) => sign(`draft:${gameId}:${exp}`).toString('base64url');
@@ -88,6 +89,21 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
       if (!exp?.startsWith('p') || !mac || extra !== undefined || !(Number(exp.slice(1)) > Date.now() / 1000)) return false;
       const given = Buffer.from(mac), want = Buffer.from(sign(`play:${gameId}:${Number(exp.slice(1))}`).toString('base64url'));
       return given.length === want.length && timingSafeEqual(given, want);
+    },
+    /** A link that signs one browser in to an account that is already here, made by whoever runs the server. Fifteen minutes, once. */
+    moveCode(user: User): string {
+      const body = Buffer.from(JSON.stringify({ id: user.id, name: user.name, exp: Math.floor(Date.now() / 1000) + 900 })).toString('base64url');
+      return `${body}.${sign(`move:${body}`).toString('base64url')}`;
+    },
+    useMoveCode(code: unknown): User | null {
+      const [body, mac, extra] = typeof code === 'string' && code.length < 1000 ? code.split('.') : [];
+      if (!body || !mac || extra !== undefined || moved.has(body)) return null;
+      const given = Buffer.from(mac, 'base64url'), want = sign(`move:${body}`);
+      if (given.length !== want.length || !timingSafeEqual(given, want)) return null;
+      const { id, name, exp } = decode(body);
+      if (!(exp > Date.now() / 1000)) return null;
+      moved.add(body);
+      return { id, name };
     },
     privyAppId: privy?.appId ?? null,
     issueGuest(name: unknown): { token: string; user: User } {

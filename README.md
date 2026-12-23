@@ -40,6 +40,8 @@ The end-to-end test needs Chrome and a built web app, and skips itself without t
 | `GENIE_CONCURRENCY` | `4` | Wishes running at once |
 | `GENIE_IP_DAILY_LIMIT` / `GENIE_IP_CONCURRENCY` | `50` / `1` | Wishes per day and at once, per network address |
 | `GENIE_REQUIRE_LOGIN` | unset | `1` stops guests from wishing (needs Privy); recommended on a public server |
+| `GENIE_WISHERS` | unset | User ids, with commas. Only they can use the genie; everybody else can build by hand |
+| `PROXY_SECRET` | unset | Lets in only the program in `cloudflare/`; see "Online through Cloudflare" |
 | `TRUST_PROXY` | unset | `1` behind a reverse proxy, so limits use `X-Forwarded-For` |
 | `SOCKETS_PER_IP` / `SOCKETS_PER_IP_PER_ROOM` | `16` / `6` | Multiplayer connections per network address |
 | `PORT` / `GAME_PORT` | `8787` / `8788` | Listening ports |
@@ -84,6 +86,13 @@ This has only been run on one Windows machine. At least these need attention:
   limit (including one wish at a time). Set `GENIE_REQUIRE_LOGIN=1`, since guest accounts are free.
 - A wish has no per-wish token or cost cap, only the daily run limits.
 - Give the two origins separate hostnames (ideally separate domains) with HTTPS.
+
+## Online through Cloudflare
+
+`scripts/online.ts` puts a server on this machine online: two tunnels, and the small program in `cloudflare/` in front of
+each, so the addresses stay the same. It must keep running, and so must the server. Both read one file, kept out of git:
+`PROXY_SECRET` (32 letters or more), `CLOUDFLARE_ACCOUNT_ID`, `APP_WORKER`, `GAME_WORKER`, `APP_ORIGIN`, `GAME_ORIGIN`, `GENIE_WISHERS`.
+`scripts/my-link.ts <user id>` prints a link that signs a browser at the new address in to an account that is already here.
 
 ## Never tried
 
@@ -141,6 +150,11 @@ which packs the version really uses; the game then credits them, also when remix
 `/tools` makes keys (`gk_…`, stored as hashes, one year). `server/keys.ts` lists what each permission may call; a route that is
 not listed there is closed to keys. `sdk/genie.mjs` is one file without dependencies: a library, a command line and an MCP server.
 The site hands it out at `/api/sdk`.
+
+A key also has a daily limit in dollars ($2 unless its owner says otherwise), over all the owner's games together and on top
+of each game's own budget. A game without a budget costs its owner daily wishes instead.
+
+`plugin-genie/` lets [elizaOS](https://elizaos.ai) agents use the site; see its README.
 
 ## Wallets
 

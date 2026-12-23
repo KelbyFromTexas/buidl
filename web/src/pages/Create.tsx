@@ -96,7 +96,7 @@ export function Create({ config }: { config: Config }) {
           </button>
         </div>
       </form>
-      {off && <p className="muted">Genie has no model configured on this server, so your description will not be built yet. You can still create the world and edit it by hand.</p>}
+      {off && <p className="muted">Wishes are closed here for now, so your description will not be built. You can still create the world and edit it by hand.</p>}
       {error && <Notice bad>{error}</Notice>}
       <div className="examples" aria-label="Example ideas">
         {EXAMPLES.map((x) => <button type="button" key={x} onClick={() => setText(x)}>{x}</button>)}

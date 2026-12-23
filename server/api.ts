@@ -35,7 +35,7 @@ const MAX_TEXT = 2000;
 export type ApiOptions = {
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
-  trustProxy: boolean; requireLoginToWish: boolean;
+  trustProxy: boolean; requireLoginToWish: boolean; wishers: Set<string> | null;
 };
 
 const APP_HEADERS = {
@@ -91,10 +91,10 @@ export function createApi(o: ApiOptions) {
   const chainCalls = rateLimiter(120, 60_000); // each one asks a node that has limits of its own
   const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
 
-  const byKey = new WeakMap<IncomingMessage, User>(); // requests made with a key, already checked
+  const byKey = new WeakMap<IncomingMessage, Awaited<ReturnType<typeof keys.useKey>>>(); // requests made with a key, already checked
   function viewer(req: IncomingMessage): User | null {
     const agent = byKey.get(req);
-    if (agent) return agent;
+    if (agent) return agent.user;
     const header = req.headers.authorization;
     if (header === undefined) return null;
     const user = header.startsWith('Bearer ') ? o.auth.verifyToken(header.slice(7)) : null;
@@ -128,6 +128,7 @@ export function createApi(o: ApiOptions) {
     });
   }
   function mayWish(user: User): void {
+    if (o.wishers && !o.wishers.has(user.id)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
     if (o.requireLoginToWish && user.id.startsWith('g_')) {
       throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
     }
@@ -154,19 +155,27 @@ export function createApi(o: ApiOptions) {
     };
 
     if (is('GET', 'config')) {
-      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await o.wisher.mode(), networks: o.chain.networks });
+      const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
+      const closed = !!o.wishers && !(user && o.wishers.has(user.id));
+      return sendJson(res, 200, { gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed ? 'off' : await o.wisher.mode(), networks: o.chain.networks });
     }
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
       return sendJson(res, 200, o.auth.issueGuest((await readBody(req)).name));
+    }
+    if (is('POST', 'move')) {
+      if (!guests(ip)) throw new HttpError(429, 'Slow down');
+      const user = o.auth.useMoveCode((await readBody(req)).code);
+      if (!user) throw new HttpError(403, 'This link was used already or is too old. Ask for a new one.');
+      return sendJson(res, 200, o.auth.issue(user));
     }
     for (const [name, file, type] of [['docs', 'engine/API.md', 'text/markdown'], ['sdk', 'sdk/genie.mjs', 'text/javascript']] as const) {
       if (is('GET', name) && await sendFile(res, path.join(ROOT, file), { ...APP_HEADERS, 'Cache-Control': 'no-cache', 'Content-Type': `${type}; charset=utf-8` })) return;
     }
     if (head === 'keys') {
       const user = signedIn(req);
-      if (is('GET', 'keys')) return sendJson(res, 200, await keys.listKeys(user.id));
-      if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes)); }
+      if (is('GET', 'keys')) return sendJson(res, 200, (await keys.listKeys(user.id)).map((k) => ({ ...k, usedToday: o.ledger.usedBy(`key:${k.id}`) })));
+      if (is('POST', 'keys')) { const body = await readBody(req); return sendJson(res, 201, await keys.makeKey(user, body.name, body.scopes, body.dayLimit)); }
       if (is('DELETE', 'keys/:')) { await keys.removeKey(user.id, arg!); return sendJson(res, 200, {}); }
     }
     if (head === 'wallets') {
@@ -484,7 +493,7 @@ export function createApi(o: ApiOptions) {
         const { user, game } = await owned(req, gid);
         mayWish(user);
         const text = wishText((await readBody(req)).text);
-        return o.wisher.run(req, res, ip, user, game, text);
+        return o.wisher.run(req, res, ip, user, game, text, undefined, byKey.get(req)?.spender);
       }
       if (is('POST', 'games/:/playtest')) {
         const { user, game } = await owned(req, gid);
@@ -494,7 +503,7 @@ export function createApi(o: ApiOptions) {
         const { user, game } = await owned(req, gid);
         mayWish(user);
         const text = wishText((await readBody(req)).text);
-        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text) });
+        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text, byKey.get(req)?.spender) });
       }
       if (is('GET', 'games/:/wishes')) {
         const user = viewer(req);

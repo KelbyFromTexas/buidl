@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.ts';
-import { auth, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
+import { auth, become, initAuth, privyFailed, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { Cubes } from './Cubes.tsx';
 import { Create } from './pages/Create.tsx';
@@ -43,9 +43,19 @@ function restrictFrames(config: Config) {
   document.head.append(meta);
 }
 
+/** A link from whoever runs the site, that signs this browser in to an account that is already here. */
+async function move(): Promise<void> {
+  const code = /^#move=([\w.-]+)$/.exec(location.hash)?.[1];
+  if (!code) return;
+  history.replaceState(null, '', location.pathname); // it works once, and has no business in the history
+  if (!confirm('Use the account from this link in this browser? Only say yes if you asked for the link.')) return;
+  const { token, user } = await api.move(code);
+  become(token, user);
+}
+
 let boot: Promise<Config> | null = null;
 const start = () =>
-  (boot ??= api.config().then((config) => {
+  (boot ??= move().then(api.config).then((config) => {
     restrictFrames(config);
     initAuth(config);
     startWallets(config.networks);

@@ -212,7 +212,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     ? { mood: 'work' as const, text: last?.kind === 'test' && !last.ok ? 'Hmm, that one broke. Trying again…' : last?.kind === 'say' ? last.text : run.status }
     : last
       ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
-      : { mood: 'idle' as const, text: off ? 'Zzz… no model is configured.' : 'What do you wish for?' };
+      : { mood: 'idle' as const, text: off ? 'Zzz… wishes are closed here for now.' : 'What do you wish for?' };
   // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => setDrawer((open) => (open === d ? null : d));

@@ -4,7 +4,7 @@ import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
-import type { Ledger, Purse } from './ledger.ts';
+import type { Ledger, Purse, Spender } from './ledger.ts';
 import { takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory } from './store.ts';
@@ -112,10 +112,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     },
 
     /** A plan costs a model call, so it counts as a wish. */
-    async plan(ip: string, user: User, game: Game, text: string): Promise<string[]> {
+    async plan(ip: string, user: User, game: Game, text: string, by?: Spender): Promise<string[]> {
       const module = await genie();
       if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
-      const purse = ledger.hold(game.id, 'plan', text) ?? undefined;
+      const purse = ledger.hold(game.id, 'plan', text, undefined, by) ?? undefined;
       try {
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
         return await module.plan(text, AbortSignal.timeout(60_000), purse);
@@ -128,7 +128,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     },
 
     async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
-      onSaved?: (version: number) => Promise<unknown>): Promise<void> {
+      onSaved?: (version: number) => Promise<unknown>, by?: Spender): Promise<void> {
       const module = await genie();
       if (!module) throw new HttpError(503, 'The genie is not available on this server');
       if (running.has(game.id)) throw new HttpError(409, 'The genie is already working on this game');
@@ -141,7 +141,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       let beat: NodeJS.Timeout | undefined;
       let purse: Purse | undefined;
       try {
-        purse = ledger.hold(game.id, 'wish', text) ?? undefined;
+        purse = ledger.hold(game.id, 'wish', text, undefined, by) ?? undefined;
         await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',

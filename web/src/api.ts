@@ -88,7 +88,8 @@ export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
   assets: Asset[]; addons: { name: string; title: string }[];
 };
-export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number };
+/** dayLimit and usedToday are dollars of game budgets. */
+export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number; dayLimit: string; usedToday: string };
 export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
 export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
@@ -129,6 +130,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
   metrics: () => get<Metrics>('/api/metrics'),
   setAvatar: async (avatar: Avatar) => (await send('/api/me', { avatar }, 'PUT')).json() as Promise<Me>,
@@ -194,7 +196,7 @@ export const api = {
   claim: (game: string, reward: string, to: string) => post<{ order: string; amount: string }>(`${g(game)}/token/claim`, { reward, to }),
   useItem: (game: string, item: string) => post(`${g(game)}/token/use`, { item }),
   keys: () => get<Key[]>('/api/keys'),
-  makeKey: (name: string, scopes: string[]) => post<Key & { key: string }>('/api/keys', { name, scopes }),
+  makeKey: (name: string, scopes: string[], dayLimit?: string) => post<Key & { key: string }>('/api/keys', { name, scopes, dayLimit }),
   removeKey: (id: string) => send(`/api/keys/${id}`, undefined, 'DELETE'),
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),

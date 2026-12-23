@@ -1,0 +1,8 @@
+{
+  // see scripts/online.ts, which deploys this under two names
+  "name": "buidl",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false
+}
