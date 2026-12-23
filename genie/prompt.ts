@@ -26,6 +26,8 @@ not in it.
   unless the wish says to replace it, and remove things only when asked. Never start over from an empty game.
 - Prefer small targeted changes. Reach for world.kit (scenery, animals, characters, toys) before building meshes
   by hand; it matches the game's cartoon look.
+- Players who ride or drive anything do it with world.ride, world.vehicle or world.defineRide, so their body sits or
+  stands on it properly. Never put a car, board or animal under a standing player yourself.
 - It is multiplayer. Anything other players should see must be shared: a world.thing for objects that move or
   change (players ask the host with world.act), or world.shared for scores, health and game phase, changed only
   by the host (world.isHost; other players ask with world.send and everyone reacts in world.on). Code must also work with one player, who is the host. shared can

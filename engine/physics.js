@@ -149,6 +149,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   /** A four wheeled car. Call drive({ throttle: -1..1, steer: -1..1, brake: 0..1 }) from update. */
   function vehicle({ at = [0, 2, 0], size = [1.6, 0.6, 3], color = 0xe4463c, id, power = 18, maxSteer = 0.5 } = {}) {
     const chassis = body({ at, size, color, id, mass: 6, damping: 0.1 });
+    chassis.object.userData.ride = { pose: 'drive', seat: [0, size[1] / 2 - 0.12, 0.2] }; // whoever follows it sits in it
     const control = sim.createVehicleController(chassis.rigid);
     const radius = 0.38;
     const wheels = [];
@@ -264,7 +265,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   }
 
   function mirrorPlayers() {
-    const here = [world.me, ...[...world.players.values()].filter((p) => p.seen !== false)];
+    const here = [world.me, ...[...world.players.values()].filter((p) => p.seen !== false)].filter((p) => !p.inside); // in a car they are part of it
     for (const p of here) {
       let entry = players.get(p.id);
       if (!entry) {

@@ -46,7 +46,7 @@ export function Profile() {
       <h1>{me.name}</h1>
 
       <h2>Your character</h2>
-      <p className="muted">Anything you have not picked is chosen for you. Changes show the next time you join a game.</p>
+      <p className="muted">Anything you have not picked stays as he was drawn. Changes show the next time you join a game.</p>
       {CHOICES.map(({ key, label, colors }) => (
         <div className="swatches" key={key}>
           <span>{label}</span>
@@ -62,6 +62,14 @@ export function Profile() {
           <button key={hat} className="word" aria-pressed={me.avatar.hat === hat} onClick={() => wear({ hat })}>{hat}</button>
         ))}
       </div>
+
+      <p className="muted">
+        <small>
+          Character: <a href="https://sketchfab.com/3d-models/anime-male-character-psx-style-2481e2e3fb094b4183bdd87fd00a9cba" target="_blank" rel="noreferrer">Anime male character - PSX style</a> by xym-biomech.{' '}
+          The genie: <a href="https://sketchfab.com/3d-models/dancing-genie-4a782e717e924f1eaf5be4fba1c0ab7a" target="_blank" rel="noreferrer">Dancing Genie</a> by pierson3972.{' '}
+          Both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, adapted for this engine.
+        </small>
+      </p>
 
       <h2>Friends</h2>
       <p>

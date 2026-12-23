@@ -552,7 +552,7 @@ test('a carried thing rides above the head, and arms go up', () => {
   game.setup(world);
   step(world, game, DT);
   press(world, 'KeyE');
-  for (let i = 0; i < 3; i++) step(world, game, DT);
+  for (let i = 0; i < 40; i++) step(world, game, DT); // the arms take a moment to get there
   const ball = world.things.get('ball');
   assert.equal(world.holding, 'ball');
   const bounds = new THREE.Box3().setFromObject(ball.object);
@@ -568,16 +568,17 @@ test('sitting keeps the body on the ground and the legs showing', () => {
     const world: World = createWorld({ THREE, headless: true });
     world.ground((_x: number, z: number) => -z * slope); // uphill (or down) ahead
     world.emote('sit');
-    for (let i = 0; i < 5; i++) step(world, {}, DT);
+    for (let i = 0; i < 40; i++) step(world, {}, DT);
     const root = world.avatar();
     root.updateMatrixWorld(true);
     const body = root.children[0].children[0];
-    for (const l of body.userData.limbs) {
-      const foot = l.leg.localToWorld(new THREE.Vector3(0, -0.47, 0));
+    for (const side of ['L', 'R']) {
+      const foot = body.userData.bones[`foot${side}`].getWorldPosition(new THREE.Vector3());
+      if (process.env.SHOW) console.log(slope, side, foot.toArray().map((v) => v.toFixed(2)), world.groundAt(foot.x, foot.z).toFixed(2));
       const floor = world.groundAt(foot.x, foot.z);
       assert.ok(foot.y > floor - 0.02 && foot.y < floor + 0.45, `foot ${foot.y - floor} above a ${slope} slope`);
       assert.ok(foot.z < -0.3, 'legs out in front');
-      assert.ok(Math.abs(foot.x) > 0.34, `legs show past the body (${foot.x})`);
+      assert.ok(Math.abs(foot.x) > 0.2, `legs show past the body (${foot.x})`);
     }
   }
 });

@@ -1,0 +1,74 @@
+// The player's body: a rigged model in the colours they picked, moved by rig.js.
+import data from './bodies/player.js';
+import { createRig, readBody } from './rig.js';
+
+const HEAD = 0.15; // the middle of the head above its joint
+const hex = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+
+/** Repaints the texture: it is a sheet of 4 x 2 tiles, one per piece of clothing. */
+function paint(px, width, look) {
+  const skin = look.skin !== undefined && hex(look.skin), shirt = look.color !== undefined && hex(look.color);
+  const hair = look.hair !== undefined && hex(look.hair), pants = look.pants !== undefined && hex(look.pants);
+  for (let i = 0; i < px.length; i += 4) {
+    const x = (i / 4) % width, y = Math.floor(i / 4 / width), tile = Math.floor(x / 256) + 4 * Math.floor(y / 256);
+    const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+    const light = (r * 2 + g * 5 + b) / 8;
+    let to = null, k = 1;
+    if (tile === 3) { to = hair; k = 0.72 + (light - 10) / 110; }
+    else if (tile === 4 && light < 110 && !(x > 128 && x < 188 && y > 328 && y < 370)) { to = hair; k = 0.72 + (light - 34) / 110; }
+    else if (r > 120 && r - b > 32) { to = skin; k = light / 208; }
+    else if (tile === 1 || tile === 5) { to = shirt; k = light / 252; }
+    else if ((tile === 2 || tile > 5) && b > r + 8 && light < 90) { to = pants; k = 0.35 + light / 52; }
+    if (to) for (let c = 0; c < 3; c++) px[i + c] = Math.min(255, to[c] * k);
+  }
+}
+
+export function createPeople(world, style, hatOn) {
+  const { THREE } = world;
+  let body = null, sheet = null;
+  const materials = new Map(); // colours -> material
+
+  function material(look) {
+    const key = ['color', 'skin', 'hair', 'pants'].map((k) => look[k] ?? '').join();
+    let m = materials.get(key);
+    if (m) return m;
+    m = style.toon(0xffffff, { side: THREE.DoubleSide });
+    materials.set(key, m);
+    if (typeof document === 'undefined') return m;
+    sheet ??= new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = fail; i.src = data.picture; });
+    sheet.then((image) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const pen = canvas.getContext('2d', { willReadFrequently: true });
+      pen.drawImage(image, 0, 0);
+      if (key !== ',,,') {
+        const all = pen.getImageData(0, 0, image.width, image.height);
+        paint(all.data, image.width, look);
+        pen.putImageData(all, 0, 0);
+      }
+      m.map = new THREE.CanvasTexture(canvas);
+      m.map.colorSpace = THREE.SRGBColorSpace;
+      m.map.flipY = false;
+      m.map.anisotropy = 4;
+      m.needsUpdate = true;
+    }).catch((e) => console.warn(`the player's texture: ${e?.message ?? e}`));
+    return m;
+  }
+
+  /** look: { color, skin, hair, pants, hat } */
+  return function person(look = {}) {
+    body ??= readBody(THREE, data, style.hull);
+    const rig = createRig(THREE, style, body, { material: material(look), outline: 0.009 });
+    const g = new THREE.Group();
+    g.add(rig.root);
+    const hat = look.hat && look.hat !== 'none' ? hatOn(look.hat, look.color ?? 0xf2505f) : null;
+    if (hat) {
+      hat.position.set(0, HEAD, 0.005);
+      hat.scale.setScalar(0.42);
+      rig.bones.head.add(hat);
+    }
+    Object.assign(g.userData, { rig, limbs: rig.limbs, head: rig.bones.head, bones: rig.bones });
+    return g;
+  };
+}

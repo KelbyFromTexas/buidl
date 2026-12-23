@@ -1,6 +1,8 @@
 // Genie engine core. No DOM access: THREE is passed in, so this file runs the same in the game frame
 // and in Node tests. See API.md.
 import { createKit } from './kit.js';
+import { gaitOf } from './rig.js';
+import { installRides } from './ride.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
 import { installWorldAi } from './world-ai.js';
@@ -26,6 +28,8 @@ const CHUNK = 6000; // bytes of thing states in one message
 const MAX_THING = 2000; // bytes of one thing's state
 const MAX_PENDING = 600;
 const REFRESH = 16; // unchanged things re-sent each second, to repair anything dropped
+const ACTIONS = new Set(['throw', 'swing', 'punch', 'shoot', 'use', 'hit', 'land']);
+const POSTURES = new Set(['swim', 'climb', 'fly']);
 const EMOTES = { wave: 2.5, dance: 6, cheer: 2.5, sit: Infinity };
 const EMOTE_KEYS = ['wave', 'dance', 'cheer', 'sit'];
 const PARTICLES = 500;
@@ -380,6 +384,13 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (!player) return null;
       return ensureAvatar(player).root;
     },
+    /** One move of the arms, seen by everyone: 'swing' | 'punch' | 'shoot' | 'throw' | 'use' | 'hit'. */
+    action(name) {
+      if (!ACTIONS.has(name)) return;
+      me.action = [name, ((me.action?.[1] ?? 0) + 1) % 1000];
+    },
+    /** A joint of a player's body to hang things on: 'handR', 'head', 'chest'... Null for a body the game made. */
+    bone(name, id = me.id) { return world.avatar(id)?.userData.bones?.[name] ?? null; },
 
     /** Runs fn(dt, world) every frame on every player, after things have moved. For looks only. */
     onFrame(fn) { frameHooks.push(fn); },
@@ -417,6 +428,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     carry(id) { world.act(id, '#pickup'); },
     throw(power) {
       if (world.holding === null) return;
+      world.action('throw');
       const d = world.aimDir(new THREE.Vector3());
       world.act(world.holding, '#throw', { d: [d.x, d.y, d.z], p: power ?? null });
     },
@@ -609,6 +621,10 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       const r = (v) => Math.round(v * 100) / 100;
       const s = { p: [r(me.pos.x), r(me.pos.y), r(me.pos.z)], y: r(me.yaw), d: me.data };
       if (me.emote) s.e = me.emote;
+      if (me.action) s.a = me.action;
+      if (me.posture) s.m = me.posture;
+      if (me.ride) s.r = me.ride;
+      if (me.inside) s.i = me.inside;
       const json = JSON.stringify(s);
       if (json !== net.stateSent || t - net.stateBeat >= 1) {
         net.stateAt = net.stateBeat = t;
@@ -649,6 +665,10 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
     if (s.d && typeof s.d === 'object') p.data = s.d;
     // only a string: hasOwn would turn anything else into a key, or throw trying
+    if (Array.isArray(s.a) && ACTIONS.has(s.a[0]) && num(s.a[1])) p.action = [s.a[0], s.a[1]];
+    p.posture = POSTURES.has(s.m) ? s.m : null;
+    p.ride = rides.read(s.r);
+    p.inside = typeof s.i === 'string' ? s.i.slice(0, 80) : null;
     setEmote(p, typeof s.e === 'string' && Object.hasOwn(EMOTES, s.e) ? s.e : null);
   }
   function addPlayer(info) {
@@ -1019,16 +1039,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   function prompts() {
     let best = null;
     let near = Infinity;
-    if (world.holding === null) {
+    if (world.holding === null && !me.from) {
       for (const entry of uses.values()) {
         const d = reach(entry);
         if (d <= entry.range && d < near) { near = d; best = entry; }
       }
     }
-    const label = world.holding !== null ? 'Throw' : best?.label;
+    const label = me.from ? 'Get off' : world.holding !== null ? 'Throw' : best?.label;
     if (label === undefined) world.prompt = null;
     else if (world.prompt?.label !== label) world.prompt = { label, code: 'KeyE' };
     if (!input.pressed('KeyE')) return;
+    if (me.from) return rides.getOff();
     if (world.holding !== null) return world.throw();
     if (!best) return;
     const target = typeof best.target === 'string' ? world.things.get(best.target) : best.target;
@@ -1067,15 +1088,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       root.userData.label = label;
       label.userData.y = label.position.y;
     }
+    const { rig = null, limbs, bones } = body.userData;
+    Object.assign(root.userData, { limbs, bones });
     root.position.copy(player.pos);
     scene.add(root);
-    a = { root, pose, body, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
+    a = { root, pose, body, rig, did: player.action?.[1], air: 0, wait: 0, frame: avatars.size, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
     avatars.set(player.id, a);
     return a;
   }
   function dropAvatar(id) {
     const a = avatars.get(id);
-    if (a) a.root.removeFromParent();
+    if (a) { a.root.removeFromParent(); a.rig?.dispose(); }
     avatars.delete(id);
   }
   function removePlayer(id) {
@@ -1100,7 +1123,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
     const moved = Math.hypot(player.pos.x - a.last.x, player.pos.z - a.last.z) / Math.max(dt, 1e-4);
     const vy = (player.pos.y - a.last.y) / Math.max(dt, 1e-4);
-    if (a.vy < -5 && vy > -1) a.squash = 1; // landed
+    const landed = a.vy < -5 && vy > -1;
+    if (landed) a.squash = 1;
+    const alongX = player.pos.x - a.last.x, alongZ = player.pos.z - a.last.z;
     a.vy = vy;
     a.last.copy(player.pos);
     a.speed += (Math.min(moved, 12) - a.speed) * Math.min(1, dt * 10);
@@ -1108,6 +1133,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     if (a.emote !== player.emote) { a.emote = player.emote; a.t = 0; }
     a.t += dt;
+    if (aboard(player, a, dt) || mount(player, a, dt, { alongX, alongZ })) return;
+    if (a.rig) return moveBody(player, a, dt, { vy, landed, alongX, alongZ, held });
     a.squash = Math.max(0, a.squash - dt * 5);
     const t = a.t;
     const run = Math.min(1, a.speed / 6);
@@ -1143,6 +1170,117 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       l.arm.rotation.x = armX;
       l.arm.rotation.z = l.side * armZ;
     }
+  }
+
+  /** The driver of a physics car sits in it, tumbling with it. */
+  function aboard(player, a, dt) {
+    const car = player.inside === '#' ? world.controller.target : player.inside && world.things.get(player.inside)?.object;
+    const seat = car?.userData?.ride;
+    if (!seat) {
+      if (a.inCar) { a.inCar = false; a.root.rotation.set(0, player.yaw, 0); }
+      return false;
+    }
+    a.inCar = true;
+    car.getWorldPosition(a.root.position);
+    car.getWorldQuaternion(a.root.quaternion);
+    a.rig?.update(dt, {}, { ride: { pose: seat.pose, seat: seat.seat }, steer: seat.steer ?? 0 });
+    return true;
+  }
+  /** Puts the player on what they ride, body and all. */
+  function mount(player, a, dt, { alongX, alongZ }) {
+    // driving with nothing to drive: they get a car
+    const own = a.factory === null && a.root.children.length === (a.root.userData.label ? 2 : 1);
+    const auto = player === me && world.controller.mode === 'vehicle' && !player.ride && own;
+    if (auto) world.ride('car');
+    const key = player.ride?.join() ?? '';
+    if (key !== (a.rideKey ?? '')) {
+      a.rideKey = key;
+      if (a.on) a.pose.remove(a.on.group);
+      a.on = null;
+      a.pose.rotation.set(0, 0, 0);
+      a.pose.position.set(0, 0, 0);
+      a.body.position.y = 0;
+      if (player.ride) {
+        try { a.on = rides.build(...player.ride); a.pose.add(a.on.group); } catch (e) { report(e); }
+      }
+      a.lastYaw = player.yaw;
+      a.steer = 0;
+      if (a.root.userData.label) a.root.userData.label.userData.y = 2.25 + (a.on ? Math.max(0, a.on.def.seat[1] - 0.5) : 0);
+    }
+    if (!a.on || !a.root.visible) return !!a.on;
+    const { def } = a.on, sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+    const forward = -(alongX * sin + alongZ * cos) >= 0 ? a.speedOn ?? 0 : -(a.speedOn ?? 0);
+    const real = Math.min(60, Math.hypot(alongX, alongZ) / Math.max(dt, 1e-4));
+    a.speedOn = (a.speedOn ?? 0) + (real - (a.speedOn ?? 0)) * Math.min(1, dt * 10);
+    const turned = Math.atan2(Math.sin(player.yaw - a.lastYaw), Math.cos(player.yaw - a.lastYaw)) / Math.max(dt, 1e-4);
+    a.lastYaw = player.yaw;
+    const goal = clamp(-turned / 1.6, -1, 1);
+    a.steer += (goal - a.steer) * Math.min(1, dt * 8);
+    // it lies along the land, or level on water and in the air
+    const g = (f, s) => world.groundAt(player.pos.x - sin * f + cos * s, player.pos.z - cos * f - sin * s);
+    let pitch = 0, roll = 0;
+    if (Math.abs(player.pos.y - g(0, 0)) < 0.15) {
+      const p = Math.atan((g(0.6, 0) - g(-0.6, 0)) / 1.2), r = Math.atan((g(0, 0.4) - g(0, -0.4)) / 0.8);
+      if (num(p)) pitch = clamp(p, -0.7, 0.7);
+      if (num(r)) roll = clamp(r, -0.6, 0.6);
+    } else if (def.fly || a.vy < 0) pitch = clamp(a.vy * (def.fly ? 0.05 : 0.02), -0.5, 0.5);
+    const lean = -a.steer * (def.lean ?? 0) * Math.min(1, a.speedOn / 5);
+    const k = 1 - Math.exp(-dt * 10);
+    a.pose.rotation.x += (pitch - a.pose.rotation.x) * k;
+    a.pose.rotation.z += (roll + lean - a.pose.rotation.z) * k;
+    a.pose.position.y = (def.float ?? 0) * Math.sin(world.time * 3);
+    rides.animate(a.on, dt, forward, a.steer);
+    if (a.rig) {
+      if (player.action && player.action[1] !== a.did) { a.did = player.action[1]; if (player.action[0] !== 'land') a.rig.play(player.action[0]); }
+      a.rig.update(dt, {}, { ride: { pose: def.pose, seat: def.seat, pace: def.pose === 'bike' ? clamp(forward / 5, -1.6, 1.6) : 1 }, steer: a.steer, over: a.emote === 'wave' ? 'wave' : null });
+    } else a.body.position.y = def.seat[1];
+    return true;
+  }
+  /** Picks the animation from what the player is doing. */
+  function moveBody(player, a, dt, { vy, landed, alongX, alongZ, held }) {
+    const { rig } = a;
+    if (player.action && player.action[1] !== a.did) {
+      a.did = player.action[1];
+      rig.play(player.action[0]);
+    }
+    // far away bodies move in fewer, bigger steps
+    a.wait += dt;
+    const far = a.root.position.distanceToSquared(camera.position);
+    const every = far > 6400 ? 6 : far > 1600 ? 3 : 1;
+    if (landed && a.speed < 2) rig.play('land');
+    // only the owner knows for sure whether they stand on something; for others it shows in their height
+    const off = player === me ? !me.onGround : Math.abs(vy) > 1.5 && player.pos.y > world.groundAt(player.pos.x, player.pos.z) + 0.25;
+    a.air = off ? a.air + dt : 0;
+    if ((a.frame = (a.frame + 1) % every) || !a.root.visible) return;
+    const o = { speed: a.speed, over: held ? 'carry' : null };
+    let wanted;
+    if (a.emote === 'wave') { wanted = gaitOf(0); o.over = 'wave'; }
+    else if (a.emote === 'sit') {
+      wanted = { sit: 1 };
+      // the legs lie along the land in front
+      const ahead = world.groundAt(player.pos.x - Math.sin(player.yaw) * 0.55, player.pos.z - Math.cos(player.yaw) * 0.55);
+      const rise = ahead - world.groundAt(player.pos.x, player.pos.z);
+      if (num(rise)) o.slope = clamp(Math.atan(rise / 0.55), -0.5, 0.6);
+    } else if (a.emote) wanted = { [a.emote]: 1 };
+    else if (player.posture) {
+      wanted = { [player.posture]: 1 };
+      o.pace = player.posture === 'climb' ? clamp(vy / 2.4, -1.5, 1.5) : player.posture === 'swim' ? 0.45 + Math.min(1, a.speed / 5) * 0.75 : 1;
+    } else if (a.air > 0.09) wanted = { [vy > 0.5 ? 'rise' : 'fall']: 1 };
+    else {
+      wanted = gaitOf(a.speed);
+      if (a.speed > 0.4 && alongX ** 2 + alongZ ** 2 > 1e-9) {
+        // sideways and backwards: the hips turn to the feet, no further than a body can
+        let turn = Math.atan2(-alongX, -alongZ) - player.yaw;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        o.backward = Math.abs(turn) > 1.75;
+        if (o.backward) turn -= Math.sign(turn) * Math.PI;
+        a.turn = (a.turn ?? 0) + (clamp(turn, -1.2, 1.2) - (a.turn ?? 0)) * Math.min(1, a.wait * 10);
+      }
+      else a.turn = (a.turn ?? 0) * Math.exp(-a.wait * 10);
+      if (Math.abs(a.turn) > 0.02) o.dir = a.turn;
+    }
+    rig.update(a.wait, wanted, o);
+    a.wait = 0;
   }
 
   // ---- movement ----
@@ -1183,6 +1321,10 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function move(dt) {
     const c = world.controller;
+    // a camera that follows a physics car means its driver is inside it
+    const car = c.mode === 'follow' && c.target?.userData?.ride ? c.target : null;
+    me.inside = car ? [...world.things.values()].find((t) => t.object === car)?.id ?? '#' : null;
+    if (car) { car.getWorldPosition(me.pos); me.yaw = car.rotation.y; me.vel.set(0, 0, 0); return; }
     if (c.mode === 'none' || controls.move(dt)) return;
     const { x, z } = input.move;
     let dx = x, dz = z;
@@ -1394,6 +1536,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         shake *= Math.exp(-dt * 7);
       }
       mark();
+      me.posture = controls.posture();
       if (world.skyMesh) world.skyMesh.position.copy(camera.position);
       const showAll = c.avatars !== false;
       animateAvatar(me, dt, showAll && !world.spectating && c.mode !== 'first' && c.mode !== 'none');
@@ -1455,7 +1598,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const stepAi = installWorldAi(world);
   const stepAnim = installAnim(world);
   installAssets(world);
-  const controls = installControls(world, { walk, pushOut, clamp });
+  const rides = installRides(world);
+  const controls = installControls(world, { walk, pushOut, clamp, handling: rides.handling });
   return world;
 }
 

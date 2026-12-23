@@ -1,7 +1,9 @@
 // The cartoon kit behind `world.kit`: toon materials and ready-made cartoon things, all built from code.
-// No imports, no DOM, no canvas: THREE is passed in, so this runs headless in tests too.
+// No DOM needed: THREE is passed in, so this runs headless in tests too.
 // Every factory takes exactly one number from world.rand() to seed its own details, so each player
 // builds the same world. Visual motion runs in onBeforeRender and never touches game state.
+
+import { createPeople } from './person.js';
 
 const TAU = Math.PI * 2;
 const OUTLINE = 0x3a2a4a;
@@ -153,6 +155,10 @@ export function toonStyle(THREE) {
 
   const painted = toon(0xffffff, { vertexColors: true });
   const lines = new Map();
+  const line = (width) => {
+    if (!lines.has(width)) lines.set(width, outline(width));
+    return lines.get(width);
+  };
   /** A merged, outlined, shadowed mesh from a built geometry. */
   const mesh = (geo, o = {}) => {
     const m = new THREE.Mesh(geo, o.material ?? painted);
@@ -160,9 +166,7 @@ export function toonStyle(THREE) {
     m.receiveShadow = o.receive !== false;
     const width = o.outline ?? 0.03;
     if (width) {
-      let line = o.line ?? lines.get(width);
-      if (!line) lines.set(width, (line = outline(width)));
-      const shell = new THREE.Mesh(geo, line);
+      const shell = new THREE.Mesh(geo, o.line ?? line(width));
       shell.name = 'outline';
       shell.raycast = () => {};
       m.add(shell);
@@ -170,7 +174,7 @@ export function toonStyle(THREE) {
     return m;
   };
 
-  style = { ramp, toon, outline, builder, mesh, painted };
+  style = { ramp, toon, outline, line, builder, mesh, painted, hull: hullNormals };
   STYLES.set(THREE, style);
   return style;
 }
@@ -1364,6 +1368,20 @@ export function createKit(world) {
 
   // ---------------- people ----------------
   const SHIRTS = [0x3fa9f5, 0xff5d8f, 0xffb62e, 0x54c95a, 0xa77bff, 0xff7a45, 0x22c1b6, 0xf2505f];
+  function hatShape(b, hat, shirt) {
+    if (hat === 'straw') {
+      b.cyl(0.56, 0.58, 0.05, 0xffd76a, { p: [0, 0.27, 0.03], r: [0.12, 0, 0], seg: 22 });
+      b.add(new THREE.SphereGeometry(0.31, 18, 10, 0, TAU, 0, Math.PI / 2), 0xffd76a, { p: [0, 0.28, 0.03], r: [0.12, 0, 0], s: [1, 0.85, 1] });
+      b.torus(0.308, 0.035, 0xf2505f, { p: [0, 0.32, 0.035], r: [Math.PI / 2 + 0.12, 0, 0], seg: 24, line: false });
+    } else if (hat === 'cap') {
+      b.add(new THREE.SphereGeometry(0.4, 20, 10, 0, TAU, 0, Math.PI * 0.4), shirt, { p: [0, 0.07, 0], r: [0.1, 0, 0] });
+      b.cyl(0.2, 0.2, 0.04, shirt, { p: [0, 0.23, -0.36], s: [1.1, 1, 1], r: [0.1, 0, 0] });
+      b.ball(0.06, 0xffffff, { p: [0, 0.47, 0.02], seg: 8, rings: 6 });
+    } else if (hat === 'bow') {
+      for (const s of [-1, 1]) b.cone(0.13, 0.24, 0xff5d8f, { p: [s * 0.13, 0.4, 0], r: [0, 0, s * Math.PI / 2], seg: 8 });
+      b.ball(0.07, 0xff5d8f, { p: [0, 0.4, 0] });
+    }
+  }
   function character(o = {}) {
     const rand = o.seed === undefined ? local() : seeded(((o.seed >>> 0) % 100003) / 100003);
     const shirt = o.color ?? SHIRTS[Math.floor(rand() * SHIRTS.length)];
@@ -1398,18 +1416,7 @@ export function createKit(world) {
       // hair covers the top and back, leaving the face clear
       b.add(new THREE.SphereGeometry(0.39, 20, 12, 0, TAU, 0, Math.PI * 0.42), hair, { p: [0, 0.02, 0.02], r: [0.35, 0, 0] });
       b.ball(0.33, hair, { p: [0, 0.02, 0.1], s: [1.08, 1, 0.95] });
-      if (hat === 'straw') {
-        b.cyl(0.56, 0.58, 0.05, 0xffd76a, { p: [0, 0.27, 0.03], r: [0.12, 0, 0], seg: 22 });
-        b.add(new THREE.SphereGeometry(0.31, 18, 10, 0, TAU, 0, Math.PI / 2), 0xffd76a, { p: [0, 0.28, 0.03], r: [0.12, 0, 0], s: [1, 0.85, 1] });
-        b.torus(0.308, 0.035, 0xf2505f, { p: [0, 0.32, 0.035], r: [Math.PI / 2 + 0.12, 0, 0], seg: 24, line: false });
-      } else if (hat === 'cap') {
-        b.add(new THREE.SphereGeometry(0.4, 20, 10, 0, TAU, 0, Math.PI * 0.4), shirt, { p: [0, 0.07, 0], r: [0.1, 0, 0] });
-        b.cyl(0.2, 0.2, 0.04, shirt, { p: [0, 0.23, -0.36], s: [1.1, 1, 1], r: [0.1, 0, 0] });
-        b.ball(0.06, 0xffffff, { p: [0, 0.47, 0.02], seg: 8, rings: 6 });
-      } else if (hat === 'bow') {
-        for (const s of [-1, 1]) b.cone(0.13, 0.24, 0xff5d8f, { p: [s * 0.13, 0.4, 0], r: [0, 0, s * Math.PI / 2], seg: 8 });
-        b.ball(0.07, 0xff5d8f, { p: [0, 0.4, 0] });
-      }
+      hatShape(b, hat, shirt);
     });
     head.position.y = 1.42;
     g.add(torso, head);
@@ -1439,11 +1446,14 @@ export function createKit(world) {
     };
     return place(g, o, { rand, kind: 'character', radius: 0.5, rot: faceMiddle, solids: o.solid === true ? [[0, 0, 0.6, 0.6, 1.8]] : null });
   }
-  /** A character for `world.avatarFactory`: the same player always looks the same. */
+  const person = createPeople(world, style, (hat, shirt) => mesh(cached(`hat:${hat}:${shirt}`, () => {
+    const b = builder();
+    hatShape(b, hat, shirt);
+    return b.build();
+  }), { outline: 0.02, receive: false }));
+  /** The body a player has unless the game gives them another: skinned, with `userData.rig` to move it. */
   function avatar(player = {}) {
-    let h = 2166136261;
-    for (const c of String(player.id ?? '')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-    return character({ ...player.avatar, seed: h >>> 0, add: false });
+    return person(player.avatar);
   }
 
   function ball(o = {}) {

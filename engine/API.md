@@ -86,7 +86,7 @@ More values of `mode`:
 | `'climb'` | third person; walk into a solid with `mesh.userData.climbable = true` and push forward to climb |
 | `'grid'` | one tile per step, tile size `controller.cell` (2) |
 | `'rts'` | WASD pans the camera, the avatar stands still; `world.cursor()` with `input.mouse.clicked` gives orders |
-| `'vehicle'` | arcade driving: W/S throttle, A/D steer, Space brake; give players a car with `avatarFactory` |
+| `'vehicle'` | arcade driving: W/S throttle, A/D steer, Space brake. Players get a car by themselves; pick another with `world.ride` (see Riding) |
 | `'follow'` | camera chases `controller.target` (an Object3D, e.g. a physics car's `chassis.object`) |
 | `'orbit'` | mouse circles you, or `controller.target` |
 | `'spectator'` | free camera |
@@ -128,7 +128,30 @@ The engine draws every player as `kit.avatar(player)`, with a name tag (you are 
 - `avatarFactory = (player) => object3d`: replace the look. Model it standing on y = 0, facing -z, about 1.8 tall.
   Set it in setup. `player` has `id`, `name`, `data`. It runs when players arrive, so do not use
   `world.rand()` in it (with `kit.character` pass `seed` and `add: false`). Put limbs in
-  `userData.limbs = [{leg, arm, side: -1 | 1}]` to have them animated.
+  `userData.limbs = [{leg, arm, side: -1 | 1}]` to have them animated. Never use it for vehicles: see Riding.
+- The normal body is a rigged person who idles, walks, runs, jumps, lands, swims, climbs, flies, sits and carries
+  by himself. Do not animate him by hand.
+- `action('swing' | 'punch' | 'shoot' | 'throw' | 'use' | 'hit')`: one move of your arms, seen by everyone. Call it when a
+  weapon or tool is used.
+- `bone(name, id = me.id)`: a joint to hang things on, so they move with the body: `bone('handR')?.add(sword)`. Names:
+  hips spine chest neck head armL foreL handL thighL shinL footL, and R. At rest a hand points down (-y) and faces -z.
+  Null when the game made its own body.
+
+## Riding
+Anything a player rides goes through this: the body then sits at the wheel, straddles the saddle, pedals, or stands
+sideways on the board, and everyone sees it. Never draw a vehicle around a standing player.
+- `ride(kind, { color })`: get on now; `ride(null)` gets off; `world.riding` is the kind or null. Kinds: `car kart bicycle
+  motorbike scooter skateboard snowboard surfboard hoverboard skis sled boat jetski horse plane`. Driving, camera, wheels,
+  leaning and slopes are done. `controller.speed` still sets the pace. Space hops on boards, bikes and horses, and brakes cars.
+  The plane flies. Boats, surfboards and jetskis stay on the water at `controller.waterLevel`.
+- `vehicle(id, { kind, at: [x, z], rot, color, label })`: one parked in the world, shared; E gets on and off. Call in setup.
+- `defineRide(name, { make: ({ color }) => object3d, pose, seat: [x, y, z], speed, turn, lean, hop, water, fly })` in setup, for
+  your own (a dragon, a shopping trolley): model it on y = 0 facing -z; `seat` is where the bottom rests, or the soles
+  when standing. Poses: `drive` (wheel 0.4 above and 0.42 ahead of the seat), `sit`, `sled`, `bike`, `moto`, `saddle`, `board`
+  (sideways), `surf`, `ski`, `scooter`, `stand`. `speed` multiplies the walking speed (car 2.4).
+```js
+world.vehicle('board1', { kind: 'skateboard', at: [3, -2], color: 0xff5db1 });
+```
 
 ## Emotes
 `emote('wave' | 'dance' | 'cheer' | 'sit' | null)`; players use keys 1-4 or the touch button. Everyone sees it;
@@ -244,7 +267,8 @@ Add `physics: true` to the exported game object; without it `world.physics` does
 - `const ph = world.physics;` `ph.body({ shape: 'box'|'ball'|'capsule', size, radius, at, type: 'dynamic'|'fixed'|'kinematic', id, color, mass, bounce, friction, layer, collides })`
   returns `{ object, position, velocity, push(v), setVelocity(v), moveTo(v), remove() }`. Players push bodies.
 - `ph.joint(a, b, { type: 'ball'|'hinge'|'fixed'|'rope', anchorA, anchorB, axis, length })`, `ph.ragdoll({ at, id })`.
-- `ph.vehicle({ at, id })` then `car.drive({ throttle, steer, brake })` in update; `car.chassis.position`, `car.speed`.
+- `ph.vehicle({ at, id })` then `car.drive({ throttle, steer, brake })` in update; `car.chassis.position`, `car.speed`. With
+  `controller.mode = 'follow'` and `controller.target = car.chassis.object` the player sits in it.
 - `ph.shoot({ from, dir, speed, onHit({ body, player, point }) })`: projectiles.
 - `ph.trigger({ at, size or radius, onEnter({ body, player }), onExit })`, `ph.raycast(from, dir, max)`, `ph.water({ at, size, level })`.
 - Vectors are arrays or THREE.Vector3. `world.addSolid` meshes and the ground collide already; call
@@ -341,7 +365,7 @@ on the host or only after a local input).
 - `kit.herd(kind, {count=5, area=10, at, follow, flee, followFor=12, scale, id})`: shared, host-driven
   animals with a "Pet" prompt; a petted one follows that player for `followFor` seconds. Returns thing ids.
 - `kit.character({color, skin, hair, hat:'straw'|'cap'|'bow'|'none', pants, seed})`: a chunky little person.
-  `kit.avatar(player)` is the same figure chosen from the player id (the default player avatar).
+  `kit.avatar(player)` is the players' own animated body in the colours they picked.
 - `kit.ball({radius=0.55})`: beach ball. To kick it around together:
   ```js
   world.thing('ball', { make: () => kit.ball({ add: false }), state: { x: 3, z: -3 }, carry: {} });

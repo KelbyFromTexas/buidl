@@ -1,0 +1,5 @@
+{ "height": 1.82, "head": [0, 0, 0],
+  "names": { "hips": "_Hip_", "spine": "_Waist_", "chest": "_Spine02_", "neck": "_NeckTwist01_", "head": "_Head_",
+    "armL": "L_Upperarm_", "foreL": "L_Forearm_", "handL": "L_Hand_", "fingerL": "L_Mid2_", "armR": "R_Upperarm_", "foreR": "R_Forearm_", "handR": "R_Hand_", "fingerR": "R_Mid2_",
+    "thighL": "L_Thigh_", "shinL": "L_Calf_", "footL": "L_Foot_", "toeL": "L_ToeBase_", "thighR": "R_Thigh_", "shinR": "R_Calf_", "footR": "R_Foot_", "toeR": "R_ToeBase_" },
+  "clips": { "dance": { "from": ".", "start": 0.6, "end": 15.2, "blend": 0.6, "fps": 20 } } }

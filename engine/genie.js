@@ -1,8 +1,10 @@
-// The Genie: a character who roams the world on his own, comes over when there is magic to do, and talks in a
-// speech bubble.
-// He lives in his own scene, drawn over the game's, so a game can neither lose nor collide with him.
+// The Genie: a character who roams the world on her own, comes over when there is magic to do, dances while she
+// writes the code, and talks in a speech bubble.
+// She lives in her own scene, drawn over the game's, so a game can neither lose nor collide with her.
+// Her body is half a megabyte: until it has arrived (and in tests, which have no pictures) a small stand-in plays her.
 import * as THREE from 'three';
 import { toonStyle } from './kit.js';
+import { createRig, gaitOf, readBody } from './rig.js';
 
 const TAU = Math.PI * 2;
 const SKIN = 0x45d9cb, PALE = 0x7eeadd, HAIR = 0x2e2150, VIOLET = 0x8b55d9, PLUM = 0x6b3fb5;
@@ -139,6 +141,19 @@ export function roam(state, dt, me, forward, busy, rand = Math.random) {
   return state;
 }
 
+/** Her real body, dancing included. */
+async function arrive() {
+  const { default: data } = await import('./bodies/genie.js');
+  const map = await new THREE.TextureLoader().loadAsync(data.picture);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.flipY = false;
+  map.anisotropy = 4;
+  const style = toonStyle(THREE);
+  const rig = createRig(THREE, style, readBody(THREE, data, style.hull), { material: style.toon(0xffffff, { map, side: THREE.DoubleSide }), outline: 0.007, cast: false });
+  rig.root.rotation.y = Math.PI; // bodies face -z, this file thinks in +z
+  return rig;
+}
+
 export function createGenie(world, bubble) {
   const scene = new THREE.Scene();
   const figure = build();
@@ -148,6 +163,14 @@ export function createGenie(world, bubble) {
 
   const wander = { x: 0, z: 0, goal: null, rest: 0 };
   let height = 0;
+  let rig = null;
+  if (typeof document !== 'undefined') {
+    arrive().then((r) => {
+      rig = r;
+      figure.body.visible = false;
+      figure.root.add(rig.root);
+    }).catch((e) => console.warn(`the genie's body: ${e?.message ?? e}`));
+  }
   const target = new THREE.Vector3();
   const last = new THREE.Vector3();
   const forward = new THREE.Vector3();
@@ -215,7 +238,13 @@ export function createGenie(world, bubble) {
 
     const flying = speed > 11;
     const gliding = speed > 0.6 && !flying;
-    figure.root.rotation.y = heading + (mood === 'happy' ? time * 9 : 0);
+    figure.root.rotation.y = heading + (mood === 'happy' && !rig ? time * 9 : 0);
+    if (rig) {
+      const still = speed < 0.6;
+      const wanted = flying ? { fly: 1 } : !still ? gaitOf(speed) : mood === 'work' ? { dance: 1 } : mood === 'happy' ? { cheer: 1 } : mood === 'sad' ? { sad: 1 } : { idle: 1 };
+      rig.update(dt, wanted, { speed, rate: 8, over: still && mood === 'idle' && !bubble.hidden ? 'talk' : null });
+      rig.root.position.y = flying ? 0.35 : 0;
+    }
     figure.body.rotation.x = flying ? 0.45 : gliding ? 0.18 : 0;
     figure.body.position.y = 0.2 + Math.sin(time * (flying ? 5 : 2.2)) * 0.07;
     figure.tail.rotation.x = flying || gliding ? 0.5 : Math.sin(time * 1.7) * 0.12;
@@ -259,7 +288,7 @@ export function createGenie(world, bubble) {
     renderer.autoClear = clear;
     if (bubble.hidden) return;
     point.copy(figure.root.position);
-    point.y += 2.45;
+    point.y += rig ? 2.1 : 2.45;
     point.project(world.camera);
     const w = window.innerWidth, h = window.innerHeight;
     const behind = point.z > 1;

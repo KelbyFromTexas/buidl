@@ -4,7 +4,7 @@
 export const LOOKING = new Set(['first', 'third', 'fly', 'swim', 'climb', 'orbit', 'spectator']);
 const STEP_TIME = 0.16; // one grid step
 
-export function installControls(world, { walk, pushOut, clamp }) {
+export function installControls(world, { walk, pushOut, clamp, handling = () => null }) {
   const { THREE, me, input } = world;
   const at = new THREE.Vector3();
   const want = new THREE.Vector3();
@@ -101,12 +101,13 @@ export function installControls(world, { walk, pushOut, clamp }) {
   // arcade driving: forward/back is the throttle, left/right steers. Works for every player.
   function drive(dt) {
     const c = world.controller;
-    const top = c.speed * 2.2;
+    const h = handling();
+    const top = c.speed * (h?.speed ?? 2.2);
     const throttle = -input.move.z, turn = input.move.x;
     let v = me.data.drive ?? 0;
     v += (throttle * top - v) * Math.min(1, dt * (throttle ? 1.6 : 0.9));
-    if (down('Space')) v *= Math.max(0, 1 - dt * 4);
-    me.yaw -= turn * dt * 2.2 * clamp(v / 6, -1, 1);
+    if (down('Space') && !h?.hop) v *= Math.max(0, 1 - dt * 4);
+    me.yaw -= turn * dt * (h?.turn ?? 2.2) * clamp(v / 6, -1, 1);
     me.vel.x = -Math.sin(me.yaw) * v;
     me.vel.z = -Math.cos(me.yaw) * v;
     const before = Math.hypot(me.vel.x, me.vel.z);
@@ -114,11 +115,29 @@ export function installControls(world, { walk, pushOut, clamp }) {
     walk('z', dt); pushOut('z');
     if (before > 1 && Math.hypot(me.vel.x, me.vel.z) < before * 0.5) v *= 0.3; // hit a wall
     me.data.drive = Math.round(v * 10) / 10;
-    me.pos.y = world.groundAt(me.pos.x, me.pos.z);
-    me.onGround = true;
+    let floor = world.groundAt(me.pos.x, me.pos.z);
+    for (const box of world.solids.values()) {
+      if (me.pos.x > box.min.x && me.pos.x < box.max.x && me.pos.z > box.min.z && me.pos.z < box.max.z && box.max.y > floor && box.max.y <= me.pos.y + 0.45) floor = box.max.y;
+    }
+    if (h?.water && Number.isFinite(c.waterLevel)) floor = Math.max(floor, c.waterLevel);
+    if (me.onGround && h?.hop && down('Space')) { me.vel.y = h.hop; me.onGround = false; world.sound('jump'); }
+    // over a crest it leaves the ground, and small bumps are followed
+    if (me.onGround && me.pos.y - floor < 0.35) { me.pos.y = floor; me.vel.y = 0; return; }
+    me.vel.y = Math.max(-60, me.vel.y - c.gravity * dt);
+    me.pos.y += me.vel.y * dt;
+    me.onGround = me.pos.y <= floor;
+    if (me.onGround) { me.pos.y = floor; me.vel.y = 0; }
   }
 
   return {
+    /** How the body is held, when it is not walking: 'swim' | 'climb' | 'fly' | null. */
+    posture() {
+      const c = world.controller;
+      if (me.onGround || me.ride) return null;
+      if (c.mode === 'fly') return 'fly';
+      if (c.mode === 'swim') return me.pos.y < (c.waterLevel ?? 0) + 0.05 ? 'swim' : null;
+      return c.mode === 'climb' && climbing() ? 'climb' : null;
+    },
     /** Replaces the normal movement; false means walk as usual. */
     move(dt) {
       const c = world.controller;
