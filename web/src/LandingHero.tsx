@@ -31,9 +31,9 @@ export function LandingHero() {
           </div>
           <figure className="landing-hero-visual">
             <div className="landing-hero-image-wrap">
-              <img src="/art/hero.webp" alt="Illustrated BUIDL world with floating islands, a flying ship and a maker holding a luminous cube" width={2172} height={724} fetchPriority="high" decoding="async" />
+              <img src="/art/hero-pump-engine.webp" alt="Pump Engine: an illustrated world with floating islands, a flying ship and a maker holding a luminous cube" width={2172} height={724} fetchPriority="high" decoding="async" />
             </div>
-            <figcaption><span className="landing-hero-caption-dot" aria-hidden="true" /> BUIDL concept art <span className="landing-hero-caption-right">IMAGINATION INTO PLAY</span></figcaption>
+            <figcaption><span className="landing-hero-caption-dot" aria-hidden="true" /> Pump Engine concept art <span className="landing-hero-caption-right">IMAGINATION INTO PLAY</span></figcaption>
           </figure>
         </div>
         <ul className="landing-hero-capabilities" aria-label="BUIDL capabilities">
