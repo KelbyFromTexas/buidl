@@ -3,6 +3,7 @@
 import { createKit } from './kit.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
 import { installControls, LOOKING } from './controls.js';
 
@@ -1329,6 +1330,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.fx = createFx(world);
+  world.play = createPlay(world);
   const stepAnim = installAnim(world);
   const controls = installControls(world, { walk, pushOut, clamp });
   return world;

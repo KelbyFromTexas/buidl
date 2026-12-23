@@ -250,6 +250,25 @@ Add `physics: true` to the exported game object; without it `world.physics` does
   `ph.refreshGround()` if you change the ground after the first frame. Bodies are local unless given an id:
   create shared ones in `setup` so every player makes the same ids.
 
+## `world.play`: ready-made rules
+Plain local data. For multiplayer, the host owns it and copies `x.save()` into `world.shared`; others `x.load(...)`.
+- `play.fighter({ hp, armor, team, onDeath, onHurt })`: `damage(n, attacker)`, `heal`, `revive`, `alive`.
+- `play.weapon({ damage, rate, range, ammo, reload })`: `if (w.fire()) ...`.
+- `play.abilities({ dash: { cooldown, cost, run } }, { energy, regen })`: `use('dash')`, `cooldown(name)`, `energy`.
+- `play.inventory({ size, stack })`: `add, remove, count, has, craft({ needs, gives }), slots`.
+- `play.loot([{ id, weight, min, max }], rolls)` returns `[{ id, count }]`.
+- `play.quests({ id: { title, goals: { wolf: 3 }, after, reward } }, { onDone })`: `start(id)`, `progress('wolf')`, `text()`.
+- `play.dialogue({ start: { who, text, choices: [{ text, next, do, when }] } })`: `start()`, call `update()` each frame;
+  it shows the text and choices (keys Z X C and touch buttons).
+- `play.progress({ base, growth, onLevel })`: `gain(xp)`, `level`, `next`. `play.needs({ food: { max, drain } })`:
+  `update(dt)`, `refill`, `ratio`, `empty()`.
+- `play.builder({ wall: { color, size, solid } }, { cell })`: `cellOf(pos)`, `place(cell, 'wall')`, `remove(cell)`.
+- `play.race([[x, z], ...], { laps, radius })`: `start(ids)`, `update(id, pos)`, `standings()`.
+- `play.cards(list)`: shuffled; `draw(id, n)`, `play(id, index)`, `hands`.
+- `play.match3({ cols, rows, kinds })`: `grid`, `swap(x1, y1, x2, y2)`, `score` (draw it yourself).
+- `play.match({ min, countdown, seconds, rest, onPhase })`: host calls `update(dt, playerCount)`; `phase`, `left`,
+  `score(id)`, `winner()`.
+
 ## `world.fx`: rendering extras
 - `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle', { at, rate, color, size })` returns `{ at, stop() }`.

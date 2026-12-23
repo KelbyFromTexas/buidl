@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createWorld, step } from '../engine/runtime.js';
+import { testGame } from '../genie/test-game.ts';
+
+const make = () => createWorld({ THREE, headless: true, player: { id: 'a', name: 'A' }, seed: 7 }) as any;
+const run = (world: any, seconds: number) => {
+  for (let i = 0; i < Math.round(seconds * 20); i++) step(world, {}, 0.05);
+};
+
+test('combat, weapons and abilities keep their limits', () => {
+  const world = make();
+  let died = 0;
+  const f = world.play.fighter({ hp: 20, armor: 2, onDeath: () => died++ });
+  assert.equal(f.damage(12), 10);
+  assert.equal(f.damage(12), 0, 'safe for a moment');
+  run(world, 0.5);
+  f.damage(50);
+  assert.equal(died, 1);
+  assert.ok(!f.alive);
+  const w = world.play.weapon({ rate: 10, ammo: 2, reload: 1 });
+  assert.deepEqual([w.fire(), w.fire()], [true, false]);
+  run(world, 0.2);
+  assert.ok(w.fire());
+  assert.ok(w.reloading);
+  run(world, 1.1);
+  assert.ok(w.fire());
+  const a = world.play.abilities({ dash: { cooldown: 1, cost: 60 } }, { energy: 100, regen: 10 });
+  assert.ok(a.use('dash'));
+  run(world, 1.2);
+  assert.ok(!a.use('dash'), 'not enough energy yet');
+  run(world, 1);
+  assert.ok(a.use('dash'));
+  assert.ok(!a.use('constructor'));
+});
+
+test('inventory, crafting, loot, quests and progression', () => {
+  const world = make();
+  const inv = world.play.inventory({ size: 2, stack: 10 });
+  assert.equal(inv.add('wood', 25), 5);
+  assert.ok(!inv.craft({ needs: { wood: 2 }, gives: { plank: 4 } }), 'no room');
+  assert.equal(inv.count('wood'), 20);
+  inv.remove('wood', 10);
+  assert.ok(inv.craft({ needs: { wood: 2 }, gives: { plank: 4 } }));
+  assert.equal(inv.count('plank'), 4);
+  assert.deepEqual(world.play.inventory().load(inv.save()).count('plank'), 4);
+  const drops = world.play.loot([{ id: 'gem', weight: 1, min: 2, max: 3 }, { id: 'rock', weight: 3 }], 20);
+  assert.equal(drops.length, 20);
+  assert.ok(drops.some((d: any) => d.id === 'gem') && drops.some((d: any) => d.id === 'rock'));
+  const done: string[] = [];
+  const q = world.play.quests({ hunt: { goals: { wolf: 2 } }, boss: { goals: { king: 1 }, after: 'hunt' } }, { onDone: (id: string) => done.push(id) });
+  assert.ok(!q.start('boss'));
+  q.start('hunt');
+  q.progress('wolf');
+  q.progress('wolf');
+  assert.deepEqual(done, ['hunt']);
+  assert.ok(q.start('boss'));
+  const p = world.play.progress({ base: 100, growth: 2 });
+  p.gain(350);
+  assert.equal(p.level, 3);
+  assert.equal(p.xp, 50);
+});
+
+test('dialogue, survival, building, racing, cards, puzzles and matches', () => {
+  const world = make();
+  let took = false;
+  const d = world.play.dialogue({ start: { who: 'Ann', text: 'Hi', choices: [{ text: 'Take it', next: 'bye', do: () => { took = true; } }] }, bye: { text: 'Bye' } });
+  d.start();
+  world.input.keyDown('KeyZ');
+  d.update();
+  assert.ok(took);
+  assert.equal(d.current.text, 'Bye');
+  const n = world.play.needs({ food: { max: 10, drain: 5 } });
+  n.update(3);
+  assert.deepEqual(n.empty(), ['food']);
+  const b = world.play.builder({ wall: {} });
+  assert.ok(b.place([1, 0, 1], 'wall'));
+  assert.ok(!b.place([1, 0, 1], 'wall'));
+  assert.equal(world.solids.size, 1);
+  b.load({});
+  assert.equal(world.solids.size, 0);
+  const r = world.play.race([[0, 0], [10, 0]], { laps: 1, radius: 1 });
+  r.start(['a', 'b']);
+  r.update('a', { x: 10, z: 0 });
+  assert.equal(r.racers.a.next, 0, 'checkpoints count in order');
+  r.update('a', { x: 0, z: 0 });
+  r.update('a', { x: 10, z: 0 });
+  assert.ok(r.racers.a.time !== null);
+  assert.equal(r.standings()[0], 'a');
+  const c = world.play.cards([1, 2, 3]);
+  assert.equal(c.draw('a', 5).length, 3);
+  c.play('a', 0);
+  assert.equal(c.draw('a', 1).length, 3);
+  const m3 = world.play.match3({ cols: 6, rows: 6 });
+  let cleared = 0;
+  for (let y = 0; y < 6 && !cleared; y++) for (let x = 0; x < 5 && !cleared; x++) cleared = m3.swap(x, y, x + 1, y);
+  assert.ok(cleared >= 3);
+  const m = world.play.match({ min: 2, countdown: 1, seconds: 2, rest: 1 });
+  m.update(0.1, 1);
+  assert.equal(m.phase, 'lobby');
+  m.update(0.1, 2);
+  m.update(1.1, 2);
+  assert.equal(m.phase, 'playing');
+  m.score('a', 3);
+  m.update(2.1, 2);
+  assert.equal(m.phase, 'over');
+  assert.equal(m.winner(), 'a');
+});
+
+test('rules run in a real browser with dialogue on screen', { timeout: 90000 }, async () => {
+  const result = await testGame(`export default { title: 'rules', setup(world) {
+    world.kit.sky(); world.kit.terrain({ hills: 0 });
+    this.talk = world.play.dialogue({ start: { who: 'Old Ben', text: 'Will you find my three lost sheep?', choices: [{ text: 'Of course' }, { text: 'Not today' }] } });
+    this.talk.start();
+    const b = world.play.builder({ wall: { color: 0xc8a064 } });
+    for (let x = -2; x <= 2; x++) b.place([x, 0, -5], 'wall');
+  }, update(world) { this.talk.update(); } };`);
+  assert.deepEqual(result.errors, []);
+  const { writeFile } = await import('node:fs/promises');
+  if (result.screenshot) await writeFile('data/scratch/play.png', result.screenshot);
+});
