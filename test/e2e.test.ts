@@ -126,7 +126,7 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   test('guest creates a colossus game and sees it in the sandboxed frame', async () => {
     owner = await open();
     await owner.goto(s.appOrigin);
-    await owner.locator('.card', { hasText: 'Colossus' }).first().click();
+    await owner.getByRole('link', { name: /Colossus/ }).first().click();
     await owner.getByRole('button', { name: 'Create world', exact: true }).click();
     await guestSignIn(owner, 'Owner');
     await owner.waitForURL(/\/g\/[a-z0-9]{10}$/);
