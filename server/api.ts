@@ -4,7 +4,7 @@ import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
 import type { Funding } from './funding.ts';
-import type { Launcher } from './launch.ts';
+import { coinPicture, type Launcher } from './launch.ts';
 import type { Ledger } from './ledger.ts';
 import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
@@ -360,6 +360,18 @@ export function createApi(o: ApiOptions) {
         await players.award(user, gid, String(body.id ?? ''), store.cleanText(body.title, 60));
         return sendJson(res, 200, {});
       }
+    }
+
+    // before anything about who may see the game: these addresses are written into the token
+    if (is('GET', 'games/:/coin.json') || is('GET', 'games/:/coin.png')) {
+      const open = { ...APP_HEADERS, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' };
+      if (sub === 'coin.json') {
+        const card = await o.launcher.card(arg ?? '');
+        res.writeHead(200, { ...open, 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(card));
+        return;
+      }
+      if (await sendFile(res, coinPicture(arg ?? ''), open) || await sendFile(res, store.coverFile(arg ?? ''), open)) return;
+      throw new HttpError(404, 'No picture yet');
     }
 
     if (head === 'games' && sub === 'launch') {
