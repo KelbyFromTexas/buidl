@@ -302,7 +302,7 @@ export function ownTransaction(id: string, asked: OwnAsk, network: Network, from
         const done = await approve(game, ask, link, async () => {
           // made again for a slow reader, it still keeps what was promised the first time
           const t = await api.trade(id, { from: link.address, side: ask.side, amount: ask.amount, atLeast: ask.atLeast });
-          if (!ask.atLeast) Object.assign(ask, { out: t.out, atLeast: t.atLeast, fee: t.fee });
+          if (!ask.atLeast) Object.assign(ask, { amount: t.pays, out: t.out, atLeast: t.atLeast, fee: t.fee });
           return { prepared: t.prepared };
         });
         if (!done) return null;

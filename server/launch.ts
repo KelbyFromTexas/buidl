@@ -3,6 +3,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import * as k from '@solana/kit';
+import { getCreateAccountWithSeedInstruction } from '@solana-program/system';
 import * as t from '@solana-program/token';
 import type { User } from './auth.ts';
 import { savedKey, shown, units } from './chain.ts';
@@ -33,6 +34,7 @@ type Launch = {
   hash: string; lastValid: string; signature?: string; status: 'open' | 'sent' | 'done'; at: number;
 };
 
+const AMM = k.address('cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG'); // Meteora's open market
 const padsFile = () => path.join(dataDir(), 'launch.json');
 const file = (id: string) => { if (!isId(id)) throw new HttpError(404, 'No such game'); return path.join(dataDir(), 'launches', `${id}.json`); };
 const read = (id: string) => readJson<Launch | null>(file(id), null);
@@ -43,8 +45,8 @@ const ata = async (owner: string, mint: string) => (await t.findAssociatedTokenP
 // Meteora's kit is large and only some requests need it
 const load = async () => {
   // @ts-ignore bn.js comes without types; only its constructor is used
-  const [m, w, bn] = await Promise.all([import('@meteora-ag/dynamic-bonding-curve-sdk'), import('@solana/web3.js'), import('bn.js')]);
-  return { m, key: (s: string) => new w.PublicKey(s), n: (v: bigint | number) => new bn.default(String(v)), connect: (url: string) => new m.DynamicBondingCurveClient(new w.Connection(url, 'confirmed'), 'confirmed') };
+  const [m, open, w, bn] = await Promise.all([import('@meteora-ag/dynamic-bonding-curve-sdk'), import('@meteora-ag/cp-amm-sdk'), import('@solana/web3.js'), import('bn.js')]);
+  return { m, open, key: (s: string) => new w.PublicKey(s), n: (v: bigint | number) => new bn.default(String(v)), connect: (url: string) => { const c = new w.Connection(url, 'confirmed'); return { dbc: new m.DynamicBondingCurveClient(c, 'confirmed'), amm: new open.CpAmm(c) }; } };
 };
 type OldStep = { programId: { toBase58(): string }; keys: { pubkey: { toBase58(): string }; isSigner: boolean; isWritable: boolean }[]; data: Uint8Array };
 const steps = (tx: { instructions: OldStep[] }): k.Instruction[] => tx.instructions.map((i) => ({
@@ -54,6 +56,9 @@ const steps = (tx: { instructions: OldStep[] }): k.Instruction[] => tx.instructi
 }));
 /** The most work a transaction may do; launching needs more than the network's usual allowance. */
 const room = (limit: number): k.Instruction => { const d = Buffer.alloc(5); d[0] = 2; d.writeUInt32LE(limit, 1); return { programAddress: k.address('ComputeBudget111111111111111111111111111111'), data: new Uint8Array(d) }; };
+
+/** The parts of a price that both markets give. */
+type Quoted = { includedFeeInputAmount: object; outputAmount: object; minimumAmountOut: object; protocolFee: object; tradingFee?: object; claimingFee?: object; compoundingFee?: object };
 
 export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Network[]; least?: bigint }) {
   const least = o.least ?? 1_000_000n; // fees under a dollar wait: collecting them costs more than they are worth
@@ -69,7 +74,7 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   async function on(id: unknown) {
     const net = testNet(id), s = await load();
     if (!clients.has(net.id)) clients.set(net.id, s.connect(net.url));
-    return { ...s, net, dbc: clients.get(net.id)! };
+    return { ...s, net, ...clients.get(net.id)! };
   }
   /** Meteora's side of things, or a plain word that it did not answer. */
   async function ask<T>(what: Promise<T>): Promise<T> {
@@ -199,7 +204,26 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     const { dbc, net } = await on(l.network);
     const [p, c] = await ask(Promise.all([dbc.state.getPool(l.pool), dbc.state.getPoolConfig(l.config)]));
     if (!p || !c) throw new HttpError(502, 'Solana did not answer. Try again in a moment.');
-    return { dbc, net, p, c, state: p.poolState };
+    return { dbc, net, p, c, state: p.poolState, full: BigInt(p.poolState.quoteReserve.toString()) >= BigInt(c.migrationQuoteThreshold.toString()) };
+  }
+
+  /** The pool on the open market, once Meteora has moved the token there. The site's share of it is locked for good and earns the fees. */
+  async function openMarket(l: Launch) {
+    const { m, open, key, amm } = await on(l.network);
+    const pool = m.deriveDammV2PoolAddress(m.DAMM_V2_MIGRATION_FEE_ADDRESS[m.MigrationFeeOption.Customizable]!, key(l.mint), key(l.quote));
+    const me = key((await claimerKey()).address);
+    const [state, mine] = await ask(Promise.all([amm.fetchPoolState(pool), amm.getUserPositionByPool(pool, me)]));
+    if (state.tokenAMint.toBase58() !== l.mint || state.tokenBMint.toBase58() !== l.quote) throw new HttpError(502, 'The open market pool is not the one that was expected');
+    const position = mine.map((x) => ({ ...x, waiting: BigInt(open.getUnClaimLpFee(state, x.positionState).feeTokenB.toString()) })).reduce<null | { position: typeof me; positionNftAccount: typeof me; waiting: bigint }>((a, b) => (!a || b.waiting > a.waiting ? b : a), null);
+    const p = { payer: me, pool, tokenAMint: state.tokenAMint, tokenBMint: state.tokenBMint, tokenAVault: state.tokenAVault, tokenBVault: state.tokenBVault, tokenAProgram: key(t.TOKEN_PROGRAM_ADDRESS), tokenBProgram: key(t.TOKEN_PROGRAM_ADDRESS) };
+    return { amm, open, state, position, accounts: p };
+  }
+  /** Where a graduated token's fees land first. That market pays out everything at once, also what came in a moment ago: what was not counted stays in here for the next time. */
+  async function boxOf(l: Launch, gameId: string) {
+    const base = k.address((await claimerKey()).address), seed = `fees-${gameId}`;
+    const address = await k.createAddressWithSeed({ baseAddress: base, programAddress: t.TOKEN_PROGRAM_ADDRESS, seed });
+    const held = await o.chain.held(l.network, address);
+    return { address, seed, held };
   }
 
   /** What anybody may see: the token and how it is doing. Collected fees are for the owner. */
@@ -209,36 +233,43 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
     if (!l || l.status === 'open') return { networks, launch: null };
     const launch = { network: l.network, mint: l.mint, quote: l.quote, name: l.name, symbol: l.symbol, status: l.status };
     if (l.status === 'sent') return { networks, launch };
-    const { state, c } = await market(l);
-    const price = (Number(state.sqrtPrice.toString()) / 2 ** 64) ** 2; // both have six decimals
+    const { state, c, full } = await market(l);
+    const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
+    const price = (Number((moved?.state ?? state).sqrtPrice.toString()) / 2 ** 64) ** 2; // both have six decimals
     const raised = Number(state.quoteReserve.toString()), goal = Number(c.migrationQuoteThreshold.toString());
+    const waiting = BigInt(state.partnerQuoteFee.toString()) + (moved && owner ? (moved.position?.waiting ?? 0n) + ((await boxOf(l, gameId)).held ?? 0n) : 0n);
     return {
       networks, launch,
-      market: { price, value: price * SUPPLY, raised: raised / 1e6, goal: goal / 1e6, graduated: Number(state.isMigrated) === 1 || raised >= goal },
-      ...(owner ? { fees: { waiting: shown(BigInt(state.partnerQuoteFee.toString()), DECIMALS), ...o.ledger.claimed(gameId) } } : {}),
+      market: { price, value: price * SUPPLY, raised: moved ? goal / 1e6 : raised / 1e6, goal: goal / 1e6, stage: moved ? 'open' : full ? 'moving' : 'curve' },
+      ...(owner ? { fees: { waiting: shown(waiting, DECIMALS), ...o.ledger.claimed(gameId) } } : {}),
     };
   }
 
-  /** Buys with dollars or sells for them, on the curve. `atLeast` keeps the promise already shown when a transaction is made again. */
-  async function trade(gameId: string, raw: Record<string, unknown>): Promise<{ prepared: Prepared; out: string; atLeast: string; fee: string }> {
+  /** Buys with dollars or sells for them, on the curve or on the open market after it. `atLeast` keeps the promise already shown when a transaction is made again. */
+  async function trade(gameId: string, raw: Record<string, unknown>): Promise<{ prepared: Prepared; pays: string; out: string; atLeast: string; fee: string }> {
     const l = await launched(gameId);
     const wallet = String(raw.from), sell = raw.side === 'sell', amount = units(raw.amount, DECIMALS);
     if (!k.isAddress(wallet) || (raw.side !== 'buy' && !sell)) throw new HttpError(400, 'Buy or sell, and with which wallet?');
     const { m, key, n } = await on(l.network);
-    const { dbc, p, c, state } = await market(l);
-    if (Number(state.isMigrated) === 1 || BigInt(state.quoteReserve.toString()) >= BigInt(c.migrationQuoteThreshold.toString())) throw new HttpError(409, 'This token has left its launch curve. Trade it on Meteora.');
+    const { dbc, p, c, state, full } = await market(l);
+    const moved = Number(state.isMigrated) === 1 ? await openMarket(l) : null;
+    if (full && !moved) throw new HttpError(409, 'This token is moving to the open market. Try again in a few minutes.');
+    const now = n(Math.floor(Date.now() / 1000));
+    // whoever buys the last of the curve pays only for what is left of it
+    const mode = sell ? m.SwapMode.ExactIn : m.SwapMode.PartialFill;
     let q;
     try {
-      q = dbc.pool.swapQuote2({ virtualPool: p, config: c, swapBaseForQuote: sell, currentPoint: n(Math.floor(Date.now() / 1000)), slippageBps: SLIPPAGE_BPS, swapMode: m.SwapMode.ExactIn, amountIn: n(amount) } as never) as unknown as { outputAmount: object; tradingFee: object; protocolFee: object; minimumAmountOut: object };
-    } catch { throw new HttpError(400, 'That is more than the curve can take. Try a smaller amount.'); }
+      q = moved ? moved.amm.getQuote2({ inputTokenMint: key(sell ? l.mint : l.quote), slippage: SLIPPAGE_BPS / 100, currentPoint: now, poolState: moved.state, tokenADecimal: DECIMALS, tokenBDecimal: DECIMALS, hasReferral: false, swapMode: moved.open.SwapMode.ExactIn, amountIn: n(amount) } as never) as unknown as Quoted
+        : dbc.pool.swapQuote2({ virtualPool: p, config: c, swapBaseForQuote: sell, currentPoint: now, slippageBps: SLIPPAGE_BPS, swapMode: mode, amountIn: n(amount) } as never) as unknown as Quoted;
+    } catch { throw new HttpError(400, 'That is more than the market can take. Try a smaller amount.'); }
     const min = raw.atLeast === undefined ? BigInt(q.minimumAmountOut.toString()) : units(raw.atLeast, DECIMALS);
     if (min <= 0n) throw new HttpError(400, 'That is too little to trade');
-    const tx = await ask(dbc.pool.swap2({ owner: key(wallet), payer: key(wallet), pool: key(l.pool), swapBaseForQuote: sell, referralTokenAccount: null, swapMode: m.SwapMode.ExactIn, amountIn: n(amount), minimumAmountOut: n(min) } as never));
+    const tx = await ask(moved ? moved.amm.swap2({ ...moved.accounts, payer: key(wallet), inputTokenMint: key(sell ? l.mint : l.quote), outputTokenMint: key(sell ? l.quote : l.mint), referralTokenAccount: null, swapMode: moved.open.SwapMode.ExactIn, amountIn: n(amount), minimumAmountOut: n(min) } as never) as unknown as Promise<object> : dbc.pool.swap2({ owner: key(wallet), payer: key(wallet), pool: key(l.pool), swapBaseForQuote: sell, referralTokenAccount: null, swapMode: mode, amountIn: n(amount), minimumAmountOut: n(min) } as never));
     const made = await o.chain.steps(l.network, k.address(wallet), [room(300_000), ...steps(tx as never)]);
     return {
       prepared: { ...made, opensAccount: true, token: { mint: l.mint, symbol: l.symbol, decimals: DECIMALS } },
-      out: shown(BigInt(q.outputAmount.toString()), DECIMALS), atLeast: shown(min, DECIMALS),
-      fee: shown(BigInt(q.tradingFee.toString()) + BigInt(q.protocolFee.toString()), DECIMALS),
+      pays: shown(BigInt(q.includedFeeInputAmount.toString()), DECIMALS), out: shown(BigInt(q.outputAmount.toString()), DECIMALS), atLeast: shown(min, DECIMALS),
+      fee: shown([q.tradingFee, q.claimingFee, q.compoundingFee, q.protocolFee].reduce((sum: bigint, x) => sum + BigInt(x?.toString() ?? 0), 0n), DECIMALS),
     };
   }
 
@@ -255,27 +286,55 @@ export function createLauncher(o: { chain: Chain; ledger: Ledger; networks: Netw
   const collect = (gameId: string): Promise<{ collected: string | null }> => withLock(`collect:${gameId}`, async () => {
     if ((await closeClaim(gameId)) === 'waiting') return { collected: null };
     const l = await launched(gameId);
-    const { key, n } = await on(l.network);
     const { dbc, state } = await market(l);
-    const total = BigInt(state.partnerQuoteFee.toString());
-    if (total < least) return { collected: null };
-    const s = divide(total), claimer = await claimerKey(), quote = k.address(l.quote);
-    // exactly what was read: a trade in between only adds to the next collection
-    const tx = await ask(dbc.partner.claimPartnerTradingFee({ feeClaimer: key(claimer.address), payer: key(claimer.address), pool: key(l.pool), maxBaseAmount: n(0), maxQuoteAmount: n(total) }));
-    const mine = await ata(claimer.address, l.quote);
+    const { key, n } = await on(l.network);
+    const claimer = await claimerKey(), me = key(claimer.address), mine = await ata(claimer.address, l.quote);
+    const left = BigInt(state.partnerQuoteFee.toString()), moved = Number(state.isMigrated) === 1;
+    let got = 0n;
+    // what the curve still owes. After the move nothing is added to it, so then even a cent is worth fetching
+    if (left >= (moved && least > 10_000n ? 10_000n : least)) {
+      // exactly what was read: a trade in between only adds to the next collection
+      const tx = await ask(dbc.partner.claimPartnerTradingFee({ feeClaimer: me, payer: me, pool: key(l.pool), maxBaseAmount: n(0), maxQuoteAmount: n(left) }));
+      if (!(await share(gameId, l, claimer, steps(tx as never), mine, left))) return { collected: null };
+      got += left;
+    }
+    if (moved) {
+      const { amm, position, accounts } = await openMarket(l), box = await boxOf(l, gameId);
+      const total = (position?.waiting ?? 0n) + (box.held ?? 0n);
+      if (position && total >= least) {
+        const { payer: _, ...rest } = accounts;
+        const tx = await ask(amm.claimPositionFee({ ...rest, owner: me, feePayer: me, position: position.position, positionNftAccount: position.positionNftAccount }) as unknown as Promise<object>);
+        const ix: k.Instruction[] = box.held === null ? await openBox(l, claimer, box) : [];
+        // into the box, not among the site's other dollars
+        for (const i of steps(tx as never)) ix.push(i.programAddress === AMM ? { ...i, accounts: i.accounts!.map((a) => (a.address === mine ? { ...a, address: box.address } : a)) } : i);
+        if (await share(gameId, l, claimer, ix, box.address, total)) got += total;
+      }
+    }
+    return { collected: got ? shown(got, DECIMALS) : null };
+  });
+  async function openBox(l: Launch, claimer: k.KeyPairSigner, box: { address: k.Address; seed: string }): Promise<k.Instruction[]> {
+    const payer = k.createNoopSigner(claimer.address), space = 165n;
+    return [
+      getCreateAccountWithSeedInstruction({ payer, newAccount: box.address, base: claimer.address, seed: box.seed, amount: await o.chain.rent(l.network, space), space, programAddress: t.TOKEN_PROGRAM_ADDRESS }),
+      t.getInitializeAccount3Instruction({ account: box.address, mint: k.address(l.quote), owner: claimer.address }),
+    ];
+  }
+  /** Sends one claim together with everybody's part of it, and says whether it landed. */
+  async function share(gameId: string, l: Launch, claimer: k.KeyPairSigner, claim: k.Instruction[], source: k.Address, total: bigint): Promise<boolean> {
+    const s = divide(total), quote = k.address(l.quote), mine = await ata(claimer.address, l.quote);
     // these accounts were opened at launch. They are not opened again here, or closing one would be a way to drain the site
-    const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source: mine, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
-    const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards)]);
-    const made = await o.chain.steps(l.network, claimer.address, [room(300_000), ...steps(tx as never), ...parts], [claimer]);
+    const pay = async (to: string, amount: bigint) => t.getTransferCheckedInstruction({ source, mint: quote, destination: await ata(to, l.quote), authority: k.createNoopSigner(claimer.address), amount, decimals: DECIMALS });
+    const parts = await Promise.all([pay(l.wallet, s.creator), pay((await tokens.rewardKey(gameId)).address, s.rewards), ...(source === mine ? [] : [pay(claimer.address, s.inference + s.platform)])]);
+    const made = await o.chain.steps(l.network, claimer.address, [room(400_000), ...claim, ...parts], [claimer]);
     o.ledger.claimSent({ sig: o.chain.signatureOf(made.tx), game: gameId, network: l.network, valid: made.lastValid, ...s });
     await o.chain.send(l.network, made.tx).catch((err: Error) => console.error('fees:', err.message));
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 500));
       const became = await closeClaim(gameId).catch(() => 'waiting');
-      if (became !== 'waiting') return { collected: became === 'done' ? shown(total, DECIMALS) : null };
+      if (became !== 'waiting') return became === 'done';
     }
-    return { collected: null }; // still on its way: the next collection finds it
-  });
+    return false; // still on its way: the next collection finds it
+  }
   /** Collects for every game, one after another. One that cannot be collected does not hold up the rest. */
   async function collectAll(): Promise<void> {
     const names = await readdir(path.join(dataDir(), 'launches')).catch(() => [] as string[]);

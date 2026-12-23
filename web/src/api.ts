@@ -61,7 +61,7 @@ export type Prepared = { tx: string; lastValid: string; fee: string; sponsored: 
 export type Launched = {
   networks: { id: string; name: string }[];
   launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done' };
-  market?: { price: number; value: number; raised: number; goal: number; graduated: boolean };
+  market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
   fees?: { waiting: string; times: number; total: string; inference: string; rewards: string; creator: string; platform: string };
 };
 export type Item = { id: string; title: string; price: string; burn: boolean; once: boolean; needs: string[] };
@@ -175,7 +175,7 @@ export const api = {
   launched: (game: string) => get<Launched>(`${g(game)}/launch`),
   launch: (game: string, want: object) => post<Prepared>(`${g(game)}/launch`, want),
   sendLaunch: (game: string, tx: string) => post(`${g(game)}/launch/send`, { tx }),
-  trade: (game: string, want: object) => post<{ prepared: Prepared; out: string; atLeast: string; fee: string }>(`${g(game)}/launch/trade`, want),
+  trade: (game: string, want: object) => post<{ prepared: Prepared; pays: string; out: string; atLeast: string; fee: string }>(`${g(game)}/launch/trade`, want),
   collectFees: (game: string) => post<{ collected: string | null }>(`${g(game)}/launch/collect`, {}),
   shop: (game: string) => get<Shop | null>(`${g(game)}/token`),
   pass: (game: string) => get<{ key?: string | null; closed?: string }>(`${g(game)}/token/pass`),

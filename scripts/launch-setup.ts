@@ -9,7 +9,7 @@ import { openLedger } from '../server/ledger.ts';
 const id = process.argv[2] ?? '', send = process.argv.includes('--send');
 const networks = networksFromEnv(), ledger = openLedger({ file: ':memory:', testCredits: false });
 const pad = createLauncher({ chain: createChain({ networks }), ledger, networks });
-const start = Number(process.env.START_VALUE || 5000), graduate = Number(process.env.GRADUATE_VALUE || 69_000);
+const start = Number(process.env.START_VALUE || 3000), graduate = Number(process.env.GRADUATE_VALUE || 25_000);
 console.log(`Fees go to ${await pad.claimer()}. It pays for this too, so it needs about 0.02 SOL on ${id}.`);
 try {
   const r = await pad.setUp(id, { quote: process.env.LAUNCH_QUOTE_MINT || undefined, start, graduate, send });
