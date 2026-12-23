@@ -1,0 +1,484 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { GameFrameProps, HandoffState } from './GameFrame.tsx';
+import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
+import { keeper } from './keeper.ts';
+import { askWallet, leaveGame } from './wallet.ts';
+import { parseFrameMessage, type Place } from './protocol.ts';
+
+type Props = GameFrameProps & { draftRevision: number; places: Map<string, Place> };
+type Phase = 'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'save-error';
+type Want = { revision: number; retry: number };
+type Slot = Want & { id: number; src: string; loads: number; ready: boolean; initialized: boolean; prepared: boolean; tweaks?: Record<string, unknown> };
+type Pending = { slot: Slot; nonce: string; phase: 'loading' | 'capture' | 'resync' | 'restore' | 'activate'; inbox: HandoffBuffer; timer: number; frozen: boolean; captured?: unknown; sentPackets?: number; wasFocused?: boolean };
+type TweakFlight = { slot: Slot; id: string; value: Record<string, unknown>; timer: number };
+type Controller = {
+  request(want: Want): void;
+  load(id: number): void;
+  send(message: Record<string, unknown>): void;
+  applyTweaks(): void;
+};
+const LOAD_MS = 20_000, STEP_MS = 5_000, SILENCE_MS = 12_000;
+const RATE = 40;
+const bytes = new TextEncoder();
+const equal = (a: Want, b: Want) => a.revision === b.revision && a.retry === b.retry;
+const requested = (p: Props): Want => ({ revision: p.draftRevision, retry: p.handoffRetry ?? 0 });
+const newNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) => v.toString(16).padStart(2, '0')).join('');
+
+/** One owner of the save keeper, wallet links and draft WebSocket. A candidate
+ * is a second renderer only: it has no authority until the restored ack. */
+export function DraftHandoffFrame(props: Props) {
+  const { gameId, gameOrigin, player, places } = props;
+  const latest = useRef(props); latest.current = props;
+  const seq = useRef(0);
+  const nodes = useRef(new Map<number, HTMLIFrameElement>());
+  const owner = useRef<Controller | null>(null);
+  const focusAfter = useRef<number | null>(null);
+  const [render, setRender] = useState<{ active: number | null; slots: Slot[] }>({ active: null, slots: [] });
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [online, setOnline] = useState(true);
+  const [full, setFull] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [badge, setBadge] = useState('');
+  const [handoff, setHandoff] = useState<HandoffState | null>(null);
+  const extra = `${props.room ? '&room=' + encodeURIComponent(props.room) : ''}${props.watch ? '&watch=1' : ''}${props.seat ? '&seat=' + props.seat : ''}`;
+
+  useLayoutEffect(() => {
+    let closed = false, active: Slot | null = null, pending: Pending | null = null;
+    let desired = requested(latest.current), failed: Want | null = null;
+    let socket: WebSocket | null = null, joined = false, helloSent = false, fullSeat = false, resume = '';
+    let retryTimer = 0, retries = 0, resyncTimer = 0, lastResync = -Infinity;
+    let sendQueue: { wire: string; t: string }[] = [];
+    let sent = 0, windowStart = performance.now(), walletPending = 0;
+    let heard = 0, badgeTimer = 0, initialTimer = 0;
+    let tweakFlight: TweakFlight | null = null, failedTweak: Pick<TweakFlight, 'slot' | 'value'> | null = null;
+    const players = new Set<string>();
+    const kept = keeper(gameId, player.id);
+    const windowFor = (slot: Slot) => nodes.current.get(slot.id)?.contentWindow ?? null;
+    const post = (slot: Slot, message: object) => {
+      const target = windowFor(slot);
+      if (!target) return false;
+      // Each iframe is opaque and sandboxed. Never send the parent's room
+      // resume token, API token or draft access credentials in these messages.
+      try { target.postMessage({ genie: 1, ...message }, '*'); return true; } catch { return false; }
+    };
+    const createSlot = (want: Want): Slot => {
+      const key = latest.current.draftKey;
+      const query = `g=${encodeURIComponent(gameId)}&v=${want.revision}${key ? '&k=' + encodeURIComponent(key) : ''}`;
+      return { ...want, id: ++seq.current, src: `${gameOrigin}/frame?${query}`, loads: 0, ready: false, initialized: false, prepared: false };
+    };
+    const display = () => setRender({ active: active?.id ?? null, slots: [...(active ? [active] : []), ...(pending ? [pending.slot] : [])] });
+    const announce = (status: HandoffState['status'], wanted = desired.revision, error?: string) => {
+      const s: HandoffState = { status, revision: active?.prepared ? active.revision : 0, requested: wanted, ...(error ? { error } : {}) };
+      setHandoff(s);
+      latest.current.onHandoffState?.(s);
+    };
+    const frozen = () => !!pending?.frozen;
+    const sendActive = (message: Record<string, unknown>) => {
+      if (closed || !active || !active.initialized || frozen()) return;
+      post(active, message);
+    };
+    const failTweak = (flight: TweakFlight, reason: string) => {
+      if (tweakFlight !== flight) return;
+      clearTimeout(flight.timer); tweakFlight = null;
+      if (active === flight.slot && equal(active, desired) && latest.current.tweaks === flight.value) {
+        failedTweak = { slot: flight.slot, value: flight.value };
+        announce('failed', desired.revision, reason);
+      }
+      applyTweaks(); maybeCapture();
+    };
+    const applyTweaks = () => {
+      const tweaks = latest.current.tweaks;
+      if (closed || !active?.prepared || frozen() || !equal(active, desired) || !tweaks || active.tweaks === tweaks || tweakFlight || (failedTweak?.slot === active && failedTweak.value === tweaks)) return;
+      const flight: TweakFlight = { slot: active, value: tweaks, id: newNonce(), timer: 0 };
+      tweakFlight = flight;
+      flight.timer = window.setTimeout(() => failTweak(flight, 'The running draft did not acknowledge its settings update.'), STEP_MS);
+      if (!post(active, { type: 'tweaks', id: flight.id, tweaks })) failTweak(flight, 'The settings target frame was removed.');
+    };
+    const syncProps = () => {
+      sendActive({ type: 'pause', paused: !!latest.current.paused });
+      if (latest.current.genie) sendActive({ type: 'genie', ...latest.current.genie });
+      sendActive({ type: 'edit', do: latest.current.edit ? 'open' : 'close' });
+      sendActive({ type: 'inspect', on: !!latest.current.onInspect });
+      applyTweaks();
+    };
+    const initSlot = async (slot: Slot, staged: boolean, again = false) => {
+      try {
+        const loaded = await kept.load();
+        if (closed || (staged ? pending?.slot !== slot : active !== slot)) return;
+        slot.initialized = true;
+        if (!staged && !again) heard = performance.now();
+        const p = latest.current.player;
+        if (!post(slot, { type: 'init', player: { id: p.id, name: p.name, avatar: loaded.avatar }, save: loaded.save,
+          ...(staged ? { staged: true } : { at: places.get(gameId) }) })) throw new Error('Draft frame was removed');
+        if (!staged) syncProps();
+      } catch (e) {
+        if (closed) return;
+        if (staged && pending?.slot === slot) abort('Could not load the saved progress for this update.');
+        else if (!staged && active === slot) { setPhase('save-error'); announce('failed', desired.revision, 'Could not load saved progress.'); }
+      }
+    };
+    const resetTimer = (h: Pending, ms: number, message: string) => {
+      clearTimeout(h.timer);
+      h.timer = window.setTimeout(() => { if (!closed && pending === h) abort(message); }, ms);
+    };
+    function abort(reason: string, silent = false) {
+      const h = pending;
+      if (!h) return;
+      pending = null; // invalidate stale frame acknowledgements before resuming
+      clearTimeout(h.timer); clearTimeout(resyncTimer); resyncTimer = 0;
+      if (active && h.frozen) {
+        post(active, { type: 'handoff-resume', id: h.nonce, paused: !!latest.current.paused });
+        for (const msg of h.inbox.rollbackPackets()) post(active, { type: 'net', msg });
+        heard = performance.now();
+        syncProps();
+      }
+      display();
+      if (!silent) {
+        failed = { revision: h.slot.revision, retry: h.slot.retry };
+        announce('failed', h.slot.revision, reason);
+      }
+    }
+    const maybeCapture = () => {
+      const h = pending;
+      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || tweakFlight || !joined || socket?.readyState !== WebSocket.OPEN) return;
+      h.phase = 'capture';
+      h.wasFocused = document.activeElement === nodes.current.get(active.id);
+      h.frozen = true; // start buffering before the old frame receives capture
+      resetTimer(h, STEP_MS, 'The running draft did not provide its continuity state.');
+      if (!post(active, { type: 'handoff-capture', id: h.nonce })) abort('The running draft was removed before capture.');
+    };
+    const stage = () => {
+      if (closed || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
+      const nonce = newNonce();
+      const h: Pending = { slot: createSlot(desired), nonce, phase: 'loading', inbox: new HandoffBuffer(), timer: 0, frozen: false };
+      pending = h;
+      display(); announce('preparing', h.slot.revision);
+      resetTimer(h, LOAD_MS, 'The new draft did not prepare in time. The previous draft is unchanged.');
+    };
+    const request = (want: Want) => {
+      if (closed) return;
+      const changed = !equal(desired, want);
+      desired = want;
+      if (changed) {
+        failed = null;
+        if (pending && !equal(pending.slot, want)) abort('A newer draft was requested.', true);
+        if (active?.prepared && equal(active, want)) announce('running', want.revision);
+        else if (active && !active.prepared) announce('preparing', want.revision);
+      }
+      stage();
+    };
+
+    const socketSend = (wire: string, t: string) => {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      if (t === 'hello') {
+        if (joined || helloSent) return true; // only one hello per connection, never per renderer
+      }
+      try { socket.send(wire); if (t === 'hello') helloSent = true; return true; } catch { return false; }
+    };
+    const roomPacket = (msg: RoomPacket) => {
+      if (msg.t === 'welcome') {
+        players.clear();
+        if (!msg.watching && typeof msg.id === 'string') players.add(msg.id);
+        for (const p of Array.isArray(msg.players) ? msg.players : []) if (typeof p?.id === 'string') players.add(p.id);
+      } else if (msg.t === 'join') {
+        const p = msg.player as { id?: unknown } | undefined;
+        if (typeof p?.id === 'string') players.add(p.id);
+      } else if (msg.t === 'leave' && typeof msg.id === 'string') players.delete(msg.id);
+      if (['welcome','join','leave'].includes(msg.t)) latest.current.onPlayers?.(players.size);
+    };
+    function connect() {
+      if (closed || socket || fullSeat) return;
+      const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+      const key = latest.current.draftKey;
+      const query = `g=${encodeURIComponent(gameId)}&v=draft${key ? '&k=' + encodeURIComponent(key) : ''}`;
+      const wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? '&r=' + encodeURIComponent(resume) : ''}`);
+      socket = wire; joined = false; helloSent = false;
+      wire.onopen = () => {
+        if (closed || socket !== wire) return;
+        setOnline(true); setFull(false);
+        const reconnect = retries > 0; retries = 0;
+        const queued = sendQueue; sendQueue = [];
+        if (reconnect && active) void initSlot(active, false, true);
+        else for (const m of queued) socketSend(m.wire, m.t);
+      };
+      wire.onmessage = (e) => {
+        if (closed || socket !== wire || typeof e.data !== 'string') return;
+        let packet: RoomPacket;
+        try {
+          const raw = JSON.parse(e.data);
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.t !== 'string') return;
+          packet = raw;
+        } catch { return; }
+        if (packet.t === 'welcome') {
+          if (!Object.hasOwn(packet, 'handoff') && typeof packet.resume === 'string') resume = packet.resume;
+          delete packet.resume;
+          if (Object.hasOwn(packet, 'handoff')) {
+            // A resync response belongs to the candidate that asked for it.
+            // Late/duplicate/nonmatching responses never reset the old room.
+            const h = pending;
+            if (!h || h.phase !== 'resync' || packet.handoff !== h.nonce) return;
+            roomPacket(packet); h.inbox.markWelcome(); h.phase = 'restore';
+            resetTimer(h, STEP_MS, 'The new draft could not restore continuity state.');
+            if (!post(h.slot, { type: 'net', msg: packet }) ||
+                !post(h.slot, { type: 'handoff-restore', id: h.nonce, state: h.captured })) abort('The new draft was removed during restoration.');
+            return;
+          }
+          joined = true;
+        }
+        roomPacket(packet);
+        if (pending?.frozen) {
+          if (!pending.inbox.add(packet, bytes.encode(e.data).length)) {
+            abort('Too much room traffic during this update; the old draft resumed.');
+            if (active) post(active, { type: 'net', msg: packet });
+          }
+        } else if (active) post(active, { type: 'net', msg: packet });
+        if (packet.t === 'welcome') maybeCapture();
+      };
+      wire.onclose = (e) => {
+        if (closed || socket !== wire) return;
+        socket = null; joined = false; helloSent = false; sendQueue = [];
+        if (pending) abort('The room connection dropped during this update. The previous draft was kept.');
+        setOnline(false);
+        if (e.code === 4000) { fullSeat = true; setFull(true); return; }
+        retries++;
+        retryTimer = window.setTimeout(connect, Math.min(1000 * 2 ** retries, 15000));
+      };
+    }
+    const relay = (message: { wire: string; t: string }) => {
+      if (message.t === 'resync' || fullSeat) return; // reserved for the parent
+      const now = performance.now();
+      if (now - windowStart > 1000) { windowStart = now; sent = 0; }
+      if (++sent > RATE) return;
+      if (socket?.readyState === WebSocket.OPEN) socketSend(message.wire, message.t);
+      else {
+        if (sendQueue.length < 20 && (message.t !== 'hello' || !sendQueue.some((m) => m.t === 'hello'))) sendQueue.push(message);
+        if (!socket && !retries) connect();
+      }
+    };
+    const resync = (h: Pending) => {
+      if (closed || pending !== h || h.phase !== 'resync') return;
+      if (!joined || socket?.readyState !== WebSocket.OPEN) { abort('The room is no longer connected.'); return; }
+      const wait = Math.max(0, 260 - (performance.now() - lastResync));
+      if (wait > 0) { resyncTimer = window.setTimeout(() => resync(h), wait); return; }
+      lastResync = performance.now();
+      if (!socketSend(JSON.stringify({ t: 'resync', nonce: h.nonce }), 'resync')) abort('The room could not provide a fresh continuity snapshot.');
+    };
+    const activate = (h: Pending) => {
+      if (closed || pending !== h || h.phase !== 'restore' || !active?.prepared || !joined || socket?.readyState !== WebSocket.OPEN) {
+        if (pending === h) abort('The room changed before the new draft could take over.');
+        return;
+      }
+      // Queue all packets after restored, but before activation; the staged
+      // engine drains them only once it becomes active, with genuine effects.
+      const packets = h.inbox.candidatePackets();
+      for (const msg of packets) if (!post(h.slot, { type: 'net', msg })) { abort('Candidate disappeared during transfer.'); return; }
+      h.sentPackets = packets.length;
+      h.phase = 'activate';
+      resetTimer(h, STEP_MS, 'The new draft could not activate. The previous draft resumed.');
+      if (!post(h.slot, { type: 'handoff-activate', id: h.nonce, paused: !!latest.current.paused })) abort('The new draft disappeared before activation.');
+      // Old is still visible and still owns the socket until activation ack.
+    };
+    const promote = (h: Pending) => {
+      if (closed || pending !== h || h.phase !== 'activate' || !active?.prepared || !joined || socket?.readyState !== WebSocket.OPEN) {
+        if (pending === h) abort('The room changed before activation was acknowledged.');
+        return;
+      }
+      const next = h.slot, old = active;
+      // Packets arriving while the candidate activated were not posted yet.
+      // Its synchronous activation ack precedes any game-side callbacks, so
+      // they will find the new active source once this task returns.
+      for (const msg of h.inbox.candidatePackets().slice(h.sentPackets ?? 0)) {
+        if (!post(next, { type: 'net', msg })) { abort('Candidate disappeared after activation.'); return; }
+      }
+      if (document.activeElement === nodes.current.get(old.id) || (h.wasFocused && document.activeElement === document.body)) focusAfter.current = next.id;
+      active = next; pending = null; failedTweak = null;
+      clearTimeout(h.timer); clearTimeout(resyncTimer); resyncTimer = 0;
+      failed = null;
+      heard = performance.now();
+      setBadge(''); clearTimeout(badgeTimer);
+      display(); setPhase('running'); announce('running', next.revision); syncProps();
+      stage();
+    };
+
+    const listen = (event: MessageEvent) => {
+      if (closed || !active || !event.source) return;
+      const h = pending;
+      const candidate = h && event.source === windowFor(h.slot);
+      if (!candidate && event.source !== windowFor(active)) return;
+      const message = parseFrameMessage(event.data);
+      if (!message) return;
+      if (candidate && h) {
+        // The staged frame is not allowed to send, save, award, inspect,
+        // edit, summon, transact, or send any other game-owned callback.
+        if (message.type === 'ready' && !h.slot.ready) {
+          h.slot.ready = true; void initSlot(h.slot, true);
+        } else if (message.type === 'prepared' && h.slot.initialized && h.phase === 'loading' && !h.slot.prepared) {
+          h.slot.prepared = true; maybeCapture();
+        } else if (message.type === 'handoff-restored' && h.phase === 'restore' && message.id === h.nonce) {
+          activate(h);
+        } else if (message.type === 'handoff-activated' && h.phase === 'activate' && message.id === h.nonce) {
+          promote(h);
+        } else if (message.type === 'error') abort('New draft error: ' + message.message);
+        else if (message.type === 'handoff-failed' && message.id === h.nonce) abort(message.message);
+        return;
+      }
+
+      const slot = active;
+      heard = performance.now();
+      if (message.type === 'ready') {
+        if (!slot.ready) { slot.ready = true; void initSlot(slot, false); }
+        return;
+      }
+      if (message.type === 'prepared') {
+        if (!slot.initialized || slot.prepared) return;
+        slot.prepared = true;
+        clearTimeout(initialTimer);
+        setPhase('running'); announce('running', slot.revision); syncProps(); stage(); return;
+      }
+      if (message.type === 'handoff-state') {
+        if (!h || h.phase !== 'capture' || message.id !== h.nonce) return;
+        h.captured = message.state; h.phase = 'resync';
+        resetTimer(h, STEP_MS, 'The room did not acknowledge the continuity resync.');
+        resync(h); return;
+      }
+      if (message.type === 'handoff-failed') {
+        if (tweakFlight?.slot === slot && tweakFlight.id === message.id) failTweak(tweakFlight, message.message);
+        else if (h && h.frozen && message.id === h.nonce) abort(message.message);
+        return;
+      }
+      if (message.type === 'tweaks-applied') {
+        const flight = tweakFlight;
+        if (!flight || flight.slot !== slot || flight.id !== message.id) return;
+        clearTimeout(flight.timer); tweakFlight = null; slot.tweaks = flight.value;
+        if (equal(slot, desired) && latest.current.tweaks === flight.value) latest.current.onTweaksApplied?.(flight.value);
+        applyTweaks(); maybeCapture(); return;
+      }
+      if (message.type === 'handoff-restored' || message.type === 'handoff-activated') return;
+      if (message.type === 'error') {
+        if (h?.frozen) abort('The running draft could not be captured: ' + message.message);
+        latest.current.onError?.({ message: message.message, stack: message.stack });
+        if (!slot.prepared) { setPhase('stuck'); announce('failed', desired.revision, message.message); }
+        return;
+      }
+      // Freeze side effects as soon as the capture starts, irrespective of
+      // untrusted script messages already queued to the parent.
+      if (frozen()) {
+        // A wallet question already in the old frame's message queue cannot
+        // open a modal now; resolve it only in its original renderer.
+        if (message.type === 'wallet') post(slot, { type: 'wallet', id: message.id, answer: { ok: false, error: 'Draft handoff in progress; try again.' } });
+        return;
+      }
+
+      if (message.type === 'where') places.set(gameId, message.at);
+      else if (message.type === 'scene') latest.current.edit?.onScene(message.data);
+      else if (message.type === 'layout') latest.current.edit?.onLayout(message.layout);
+      else if (message.type === 'undo') latest.current.edit?.onUndo(message.redo);
+      else if (message.type === 'inspect') latest.current.onInspect?.(message.data);
+      else if (message.type === 'save') kept.save(message.data);
+      else if (message.type === 'award') {
+        if (kept.award(message.id, message.title)) {
+          setBadge('Achievement: ' + message.title);
+          clearTimeout(badgeTimer); badgeTimer = window.setTimeout(() => setBadge(''), 4000);
+        }
+      } else if (message.type === 'wallet') {
+        // A pending wallet request cannot outlive this renderer's authority.
+        walletPending++;
+        void askWallet(gameId, message.ask).then(
+          (answer) => { if (!closed && active === slot) post(slot, { type: 'wallet', id: message.id, answer }); },
+          () => { if (!closed && active === slot) post(slot, { type: 'wallet', id: message.id, answer: { ok: false, error: 'Wallet request failed' } }); },
+        ).finally(() => { walletPending--; maybeCapture(); });
+      } else if (message.type === 'summon') latest.current.onSummon?.();
+      else if (message.type === 'net') relay(message);
+    };
+    const release = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(resyncTimer);
+      if (pending) clearTimeout(pending.timer);
+      if (tweakFlight) clearTimeout(tweakFlight.timer);
+      clearInterval(watchdog); clearTimeout(badgeTimer);
+      window.removeEventListener('message', listen);
+      const wire = socket; socket = null; wire?.close();
+      leaveGame(gameId); kept.flush();
+      pending = null; active = null; owner.current = null; focusAfter.current = null;
+    };
+    const stop = (why: 'left' | 'frozen', reason: string) => {
+      release(); display(); setPhase(why);
+      latest.current.onPlayers?.(0); announce('failed', desired.revision, reason);
+    };
+    const handleLoad = (id: number) => {
+      if (closed) return;
+      const h = pending;
+      const slot = active?.id === id ? active : h?.slot.id === id ? h.slot : null;
+      if (!slot || ++slot.loads <= 1) return;
+      if (slot === active) stop('left', 'The running draft tried to leave its sandbox.');
+      else abort('The new draft tried to leave its sandbox.');
+    };
+    const watchdog = window.setInterval(() => {
+      if (!active?.prepared || frozen()) return;
+      if (document.hidden) heard = performance.now();
+      else if (heard && performance.now() - heard > SILENCE_MS) stop('frozen', 'The running draft stopped responding.');
+    }, 1000);
+
+    owner.current = { request, load: handleLoad, send: sendActive, applyTweaks };
+    active = createSlot(desired);
+    setPhase('loading'); setOnline(true); setFull(false); setBadge('');
+    window.addEventListener('message', listen); display(); announce('preparing');
+    initialTimer = window.setTimeout(() => {
+      if (!closed && active && !active.prepared) { setPhase('stuck'); announce('failed', desired.revision, 'The draft has not drawn a successful frame yet.'); }
+    }, LOAD_MS);
+    return release;
+  }, [gameId, gameOrigin, player.id, extra, attempt, places]);
+
+  useLayoutEffect(() => {
+    if (focusAfter.current === render.active && render.active !== null) {
+      focusAfter.current = null;
+      // Pointer lock itself requires a fresh user gesture; keyboard focus can
+      // follow the game, provided the user has not focused another control.
+      if (document.activeElement === document.body) nodes.current.get(render.active)?.focus({ preventScroll: true });
+    }
+  }, [render.active]);
+
+  useEffect(() => owner.current?.request(requested(latest.current)), [props.draftRevision, props.handoffRetry, props.draftKey]);
+  useEffect(() => owner.current?.applyTweaks(), [props.tweaks]);
+  useEffect(() => {
+    const link = props.edit;
+    if (!link) return;
+    link.send = (command) => owner.current?.send({ type: 'edit', ...command });
+    link.send({ do: 'open' });
+    return () => { link.send?.({ do: 'close' }); link.send = undefined; };
+  }, [props.edit]);
+  const inspecting = !!props.onInspect;
+  useEffect(() => owner.current?.send({ type: 'inspect', on: inspecting }), [inspecting]);
+  useEffect(() => owner.current?.send({ type: 'pause', paused: !!props.paused }), [props.paused]);
+  useEffect(() => { if (props.genie) owner.current?.send({ type: 'genie', ...props.genie }); }, [props.genie?.text, props.genie?.mood]);
+
+  return (
+    <div className="frame">
+      {render.slots.map((slot) => {
+        const isActive = slot.id === render.active;
+        return <iframe key={slot.id} data-game-frame={isActive ? 'active' : 'candidate'} data-revision={slot.revision}
+          ref={(node) => { if (node) nodes.current.set(slot.id, node); else nodes.current.delete(slot.id); }}
+          src={slot.src} title={isActive ? 'Game' : 'Preparing draft'} sandbox="allow-scripts allow-pointer-lock"
+          allow="autoplay; gamepad" referrerPolicy="no-referrer" tabIndex={isActive ? 0 : -1}
+          aria-hidden={!isActive} inert={!isActive}
+          style={{ zIndex: isActive ? 1 : 0, opacity: isActive ? 1 : 0.01, pointerEvents: isActive ? 'auto' : 'none' }}
+          onLoad={() => owner.current?.load(slot.id)} />;
+      })}
+      {phase === 'loading' && <div className="frame-note" style={{ zIndex: 2 }}>Summoning the world…</div>}
+      {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'save-error') && (
+        <div className="frame-note solid" style={{ zIndex: 3 }}>
+          <p>{phase === 'save-error' ? 'Could not load your saved progress. Your save is unchanged.' : phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
+          <button onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+        </div>
+      )}
+      {badge && <div className="frame-badge award" style={{ zIndex: 2 }}>{badge}</div>}
+      {!online && phase === 'running' && <div className="frame-badge" style={{ zIndex: 2 }}>{full ? 'This room is full' : 'Reconnecting…'}</div>}
+      {handoff?.revision && handoff.status !== 'running' && phase === 'running' ? (
+        <div className="frame-badge" role="status" title={handoff.error} style={{ zIndex: 2, left: 'auto', right: 8, maxWidth: '80%' }}>
+          {handoff.status === 'preparing' ? `Preparing v${handoff.requested}…` : `Update failed · still on v${handoff.revision}`}
+        </div>
+      ) : null}
+    </div>
+  );
+}
