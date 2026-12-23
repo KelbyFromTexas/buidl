@@ -11,6 +11,12 @@ const box = (x: number, color = 0x885522, s = 1) => {
   m.position.set(x, s, 0);
   return m;
 };
+/** Hidden, or cut off at or below its own foot. */
+const unseen = (m: THREE.Mesh) => {
+  for (let o: THREE.Object3D | null = m; o; o = o.parent) if (!o.visible) return true;
+  const plane = (m.material as THREE.Material).clippingPlanes?.[0];
+  return !!plane && plane.normal.y === -1 && plane.constant <= new THREE.Box3().setFromObject(m).min.y;
+};
 const fakeRenderer = () => ({ localClippingEnabled: false });
 
 test('only what was added counts as new, not what moved or was resized', () => {
@@ -56,7 +62,7 @@ test('a new thing rises from the ground, gets its own material back and leaves n
   const renderer = fakeRenderer();
   const forming = createForming({ THREE, world: w, renderer });
   assert.equal(forming.begin(addedSince(w, look)), 1);
-  assert.equal(house.visible, false, 'never a flash of the finished thing');
+  assert.ok(unseen(wall), 'never a flash of the finished thing');
   assert.equal(old.material, shared);
   const heights: number[] = [];
   for (let i = 0; i < 600 && forming.busy; i++) {
@@ -122,7 +128,7 @@ test('loose pieces that touch rise as one building, others on their own', () => 
   const alone = w.add(box(-10));
   const forming = createForming({ THREE, world: w, renderer: fakeRenderer() });
   assert.equal(forming.begin(addedSince(w, look)), 2);
-  assert.ok([...bricks, alone].every((m) => !m.visible));
+  assert.ok([...bricks, alone].every(unseen));
   for (let i = 0; i < 90; i++) forming.update(1 / 60);
   const planes = new Set(bricks.map((m) => (m.material as THREE.Material).clippingPlanes?.[0]));
   assert.equal(planes.size, 1, 'one edge for the whole wall');
