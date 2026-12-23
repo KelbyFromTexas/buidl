@@ -81,6 +81,8 @@ function wishText(raw: unknown): string {
 }
 
 export function createApi(o: ApiOptions) {
+  /** Prices as a game pays them. */
+  const offers = o.maker.offers.map((x) => ({ ...x, price: x.price * o.ledger.markup, fromPicture: x.fromPicture * o.ledger.markup }));
   const writes = rateLimiter(o.writesPerMinute, 60_000);
   const guests = rateLimiter(o.guestsPerMinute, 60_000);
   const reads = rateLimiter(o.readsPerMinute, 60_000);
@@ -221,7 +223,7 @@ export function createApi(o: ApiOptions) {
     }
     if (head === 'assets') {
       const user = signedIn(req);
-      if (is('GET', 'assets')) return sendJson(res, 200, { assets: await assets.listAssets(user.id), jobs: o.maker.list(user.id), can: await o.maker.can(), offers: o.maker.offers });
+      if (is('GET', 'assets')) return sendJson(res, 200, { assets: await assets.listAssets(user.id), jobs: o.maker.list(user.id), can: await o.maker.can(), offers });
       if (is('POST', 'assets')) {
         const a = await assets.addAsset(user.id, url.searchParams.get('name'), await readBytes(req, assets.MAX_BYTES));
         o.maker.photo(a);
@@ -312,7 +314,7 @@ export function createApi(o: ApiOptions) {
       if (is('PUT', 'games/:/budget')) o.ledger.setRules(game.id, await readBody(req));
       else if (is('POST', 'games/:/budget/credits')) { const b = await readBody(req); o.ledger.credit(game.id, b.amount, b.ref); }
       else if (!is('GET', 'games/:/budget')) throw new HttpError(404, 'Not found');
-      return sendJson(res, 200, { ...o.ledger.view(game.id), offers: o.maker.offers });
+      return sendJson(res, 200, { ...o.ledger.view(game.id), offers });
     }
 
     if (is('GET', 'play/:')) {

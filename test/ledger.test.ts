@@ -58,7 +58,7 @@ const guest = async () => (await api('guest', '', { name: 'x' })).json.token as 
 const until = async (ok: () => Promise<boolean> | boolean) => { for (let i = 0; i < 400; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error('never happened'); };
 
 test('money is held, charged once and never goes below zero', () => {
-  const l = openLedger({ file: ':memory:', testCredits: true });
+  const l = openLedger({ file: ':memory:', testCredits: true, markup: 1 });
   assert.equal(l.hold('g', 'wish', 'no budget'), null, 'a game without a budget is not billed');
   l.setRules('g', { on: true, dayLimit: '3', jobLimit: '1' });
   assert.throws(() => l.hold('g', 'wish', 'x'), /run out/);
@@ -80,9 +80,30 @@ test('money is held, charged once and never goes below zero', () => {
   l.close();
 });
 
+test('a game pays twice what its work costs, and both numbers are kept', () => {
+  const file = path.join(tmp, 'twice.sqlite');
+  const l = openLedger({ file, testCredits: true });
+  l.setRules('g', { on: true, dayLimit: '5', jobLimit: '1' });
+  l.credit('g', '5', 'reference-1');
+  const a = l.hold('g', 'model', 'chest', 0.3)!;
+  assert.equal(l.view('g').held, '0.6', 'enough is held for the doubled price');
+  a.spend(0.3); a.spend(-0.05); a.end(); // it took less than expected
+  assert.equal(l.view('g').balance, '4.5');
+  const w = l.hold('g', 'wish', 'x')!; // one dollar at most: fifty cents of work
+  w.spend(0.49); assert.equal(w.empty(), false);
+  w.spend(0.01); assert.equal(w.empty(), true);
+  w.end();
+  assert.equal(l.view('g').balance, '3.5');
+  l.close();
+  const db = new DatabaseSync(file);
+  assert.deepEqual(db.prepare('SELECT spent, cost FROM jobs ORDER BY at, spent').all().map((r) => ({ ...r })), [{ spent: 500_000, cost: 250_000 }, { spent: 1_000_000, cost: 500_000 }]);
+  db.close();
+  for (const markup of [0, 0.5, NaN, -2]) assert.throws(() => openLedger({ file: ':memory:', testCredits: true, markup }), /PRICE_MARKUP/);
+});
+
 test('limits for a day and for one job hold, and lines cannot be rewritten', () => {
   const file = path.join(tmp, 'own.sqlite');
-  const l = openLedger({ file, testCredits: true });
+  const l = openLedger({ file, testCredits: true, markup: 1 });
   l.setRules('g', { on: true, dayLimit: '1', jobLimit: '0.7' });
   l.credit('g', '10', 'reference-1');
   const a = l.hold('g', 'model', 'chest', 0.6)!; // a known price
@@ -102,7 +123,7 @@ test('limits for a day and for one job hold, and lines cannot be rewritten', () 
   l.setRules('g', { on: true, dayLimit: '9', jobLimit: '2' });
   l.hold('g', 'wish', 'crashed')!.spend(0.1);
   l.close();
-  const again = openLedger({ file, testCredits: false });
+  const again = openLedger({ file, testCredits: false, markup: 1 });
   assert.deepEqual([again.view('g').balance, again.view('g').held], ['10.3', '0']);
   assert.match(again.view('g').lines[0]!.note, /cut off/);
   assert.throws(() => again.credit('g', '1', 'reference-4'), /switched off/);
@@ -139,7 +160,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   assert.match((await api(`games/${g}/wish`, ann, { text: 'a tree' })).text, /"done"/);
   assert.match((await api(`games/${g}/wish`, ann, { text: 'fail' })).text, /did not work/);
   assert.equal((await api(`games/${g}/plan`, ann, { text: 'big' })).status, 200);
-  assert.equal((await book()).balance, '1.939', 'two wishes and a plan, the failed one too');
+  assert.equal((await book()).balance, '1.878', 'two wishes and a plan at twice their cost, the failed one too');
 
   // two at once cannot both have the money, and leaving gives the rest back
   const away = new AbortController();
@@ -150,7 +171,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   away.abort();
   await slow;
   await until(async () => (await book()).held === '0');
-  assert.equal((await book()).balance, '1.909');
+  assert.equal((await book()).balance, '1.818');
 
   // makings: a set price, shared over the requests; a plain no costs nothing
   const make = async (body: object, token = ann) => {
@@ -160,8 +181,8 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   };
   assert.ok([403, 404].includes(await make({ kind: 'picture', prompt: 'x' }, bob)), 'nobody spends another game\'s money');
   assert.equal(await make({ kind: 'picture', prompt: 'coin' }), 200);
-  assert.equal((await book()).balance, '1.907');
-  for (const [how, left] of [['no', '1.907'], ['fails', '1.907'], ['ok', '1.607']] as const) {
+  assert.equal((await book()).balance, '1.814');
+  for (const [how, left] of [['no', '1.814'], ['fails', '1.814'], ['ok', '1.214']] as const) {
     answer = how;
     assert.equal(await make({ kind: 'model', prompt: 'chest' }), 200);
     assert.deepEqual([how, (await book()).balance, (await book()).held], [how, left, '0']);
@@ -169,7 +190,7 @@ test('wishes, plans and makings are paid by the game, and only its owner sees th
   const csv = await api(`games/${g}/budget/csv`, ann);
   assert.equal(csv.text.trim().split('\r\n').length, 1 + (await book()).lines.length);
   const total = (await book()).lines.reduce((n: number, l: any) => n + Number(l.amount), 0);
-  assert.equal(total.toFixed(3), '1.607', 'the balance is the sum of the lines');
+  assert.equal(total.toFixed(3), '1.214', 'the balance is the sum of the lines');
 });
 
 test('the Budget page', { skip: site ? false : 'needs the built site' }, async () => {
@@ -195,7 +216,7 @@ test('the Budget page', { skip: site ? false : 'needs the built site' }, async (
     await api(`games/${g}/wish`, session.token, { text: 'a red barn' });
     await page.reload();
     await page.getByRole('button', { name: 'Budget', exact: true }).click();
-    await page.getByText('$4.97 free to spend').waitFor();
+    await page.getByText('$4.94 free to spend').waitFor();
     await page.getByText('wish: a red barn').waitFor();
     assert.equal(await page.getByLabel('Most for one job').inputValue(), '0.5');
     const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Download all/ }).click()]);

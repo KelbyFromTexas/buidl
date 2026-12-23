@@ -116,7 +116,8 @@ settings and reused wishes keep working. If the main model is unreachable, the w
 
 ## Budgets
 A game can pay for its own genie (studio, Budget). `server/ledger.ts` keeps the books in `data/ledger.sqlite`: credits and charges
-are lines that the database refuses to change or remove, in millionths of a dollar, and a balance is their sum. Work holds money first, writes
+are lines that the database refuses to change or remove, in millionths of a dollar, and a balance is their sum. A game pays
+`PRICE_MARKUP` times (2 unless set) what its work costs the site; `jobs` keeps both numbers, so the difference is what the site earned. Work holds money first, writes
 down each model call's cost as it happens, and gives the rest back when it ends. No new model call starts once the held money is used; a call already
 under way may run over, which the site pays, so a balance never goes below zero. After a crash, open work is charged for what it had used.
 Paid making goes through one adapter per service (`server/services/`): what it can make, the most it can cost, and how to ask. That price is held,

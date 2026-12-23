@@ -20,7 +20,7 @@ const text = (n: number) => (n < 0 ? `-${shown(BigInt(-n), 6)}` : shown(BigInt(n
 const millionths = (dollars: number) => Math.ceil(dollars * MILLION - 1e-4); // rounded up, but not for the dust of floating point
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function openLedger(o: { file?: string; testCredits: boolean }) {
+export function openLedger(o: { file?: string; testCredits: boolean; markup?: number }) {
   const file = o.file ?? path.join(dataDir(), 'ledger.sqlite');
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -32,6 +32,10 @@ export function openLedger(o: { file?: string; testCredits: boolean }) {
     CREATE INDEX IF NOT EXISTS jobs_open ON jobs(game, state);
     CREATE TRIGGER IF NOT EXISTS lines_stay BEFORE UPDATE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never changed'); END;
     CREATE TRIGGER IF NOT EXISTS lines_keep BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines are never removed'); END;`);
+  // what the work cost the site, next to what the game was charged
+  if (!(db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'cost')) db.exec('ALTER TABLE jobs ADD COLUMN cost INTEGER NOT NULL DEFAULT 0');
+  const markup = o.markup ?? 2; // a game pays this many times what its work costs the site
+  if (!(markup >= 1 && markup <= 100)) throw new Error('PRICE_MARKUP must be a number from 1 to 100');
   // node:sqlite answers at once, so nothing else in this process can come between the start and the end of one of these
   const all = <T>(fn: () => T): T => {
     db.exec('BEGIN IMMEDIATE');
@@ -62,7 +66,8 @@ export function openLedger(o: { file?: string; testCredits: boolean }) {
   const lines = (game: string, limit: number) => (db.prepare(`SELECT * FROM (SELECT n, kind, amount, ref, note, at, SUM(amount) OVER (ORDER BY n) after FROM lines WHERE game=?) ORDER BY n DESC LIMIT ?`).all(game, limit) as { n: number; kind: string; amount: number; ref: string; note: string; at: number; after: number }[]);
 
   return {
-    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost, when that is known; else the limit for one job is held. */
+    markup,
+    /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost the site, when that is known; else the limit for one job is held. */
     hold(game: string, kind: Kind, note: string, price?: number): Purse | null {
       const id = newId();
       const hold = all(() => {
@@ -70,7 +75,7 @@ export function openLedger(o: { file?: string; testCredits: boolean }) {
         if (!r.on_) return 0;
         const free = balance(game) - held(game);
         const left = r.day - usedToday(game) - held(game);
-        const fixed = price === undefined ? undefined : Math.max(1, millionths(price));
+        const fixed = price === undefined ? undefined : Math.max(1, millionths(price * markup));
         const want = fixed === undefined ? Math.min(r.job, free, left) : fixed;
         if (fixed !== undefined && want > r.job) throw new HttpError(402, `That costs ${text(want)}, more than this game allows for one job`);
         const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
@@ -80,10 +85,10 @@ export function openLedger(o: { file?: string; testCredits: boolean }) {
         return want;
       });
       if (!hold) return null;
-      let spent = 0;
+      let cost = 0, spent = 0;
       return {
         // on disk each time: after a crash the cost so far is known
-        spend(dollars) { if (!shut && Number.isFinite(dollars)) { spent = Math.max(0, spent + millionths(dollars)); db.prepare("UPDATE jobs SET spent=? WHERE id=? AND state='open'").run(spent, id); } },
+        spend(dollars) { if (!shut && Number.isFinite(dollars)) { cost = Math.max(0, cost + dollars); spent = millionths(cost * markup); db.prepare("UPDATE jobs SET spent=?, cost=? WHERE id=? AND state='open'").run(spent, millionths(cost), id); } },
         empty: () => spent >= hold,
         end: () => close(id, 'done'),
       };
@@ -92,7 +97,7 @@ export function openLedger(o: { file?: string; testCredits: boolean }) {
       const r = rules(game), b = balance(game), h = held(game);
       const usual = db.prepare("SELECT AVG(-amount) n FROM (SELECT amount FROM lines WHERE game=? AND kind='charge' AND note LIKE 'wish:%' ORDER BY n DESC LIMIT 20)").get(game) as { n: number | null };
       return {
-        on: !!r.on_, test: true, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
+        on: !!r.on_, test: true, markup, canAdd: o.testCredits, balance: text(b), held: text(h), free: text(b - h), usedToday: text(usedToday(game)), dayLimit: text(r.day), jobLimit: text(r.job),
         usualWish: usual.n === null ? null : text(Math.round(usual.n)),
         lines: lines(game, 100).map((l) => ({ n: l.n, kind: l.kind, amount: text(l.amount), note: l.note, at: l.at, after: text(l.after) })),
       };

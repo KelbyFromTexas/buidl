@@ -29,7 +29,7 @@ export type ServerOptions = {
   maker?: Partial<MakerOptions>;
   gamesRepo?: GamesRepo | null;
   chain?: ChainOptions;
-  testCredits?: boolean;
+  testCredits?: boolean; markup?: number;
   dailyLimit?: number; globalDailyLimit?: number; genieConcurrency?: number; genieTimeoutMs?: number;
   writesPerMinute?: number; guestsPerMinute?: number; maxGamesPerUser?: number;
   helloTimeoutMs?: number; idleTimeoutMs?: number;
@@ -85,7 +85,7 @@ export async function startServers(o: ServerOptions = {}) {
     privyKey: o.privyKey ?? env.PRIVY_VERIFICATION_KEY,
   });
   const trustProxy = o.trustProxy ?? env.TRUST_PROXY === '1';
-  const ledger = openLedger({ testCredits: o.testCredits ?? env.TEST_CREDITS !== '0' });
+  const ledger = openLedger({ testCredits: o.testCredits ?? env.TEST_CREDITS !== '0', markup: o.markup ?? num(env.PRICE_MARKUP, 2) });
   const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
     perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
     perIp: o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50),

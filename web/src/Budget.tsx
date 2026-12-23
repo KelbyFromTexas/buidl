@@ -35,7 +35,7 @@ export function Budget({ gameId, finished }: { gameId: string; finished: number 
     <div className="token">
       {note && <p className={note.bad ? 'bad' : ''} role="status">{note.text}</p>}
       <h3>${b.free} free to spend</h3>
-      <p className="muted">Test credits: play money that shows what the genie’s work would cost. {b.held !== '0' && `$${b.held} is held for work under way. `}{b.on && `Used today: $${b.usedToday} of $${b.dayLimit}.`}</p>
+      <p className="muted">Test credits: play money, spent at the real prices. {b.held !== '0' && `$${b.held} is held for work under way. `}{b.on && `Used today: $${b.usedToday} of $${b.dayLimit}.`}</p>
       <form className="token" onSubmit={(e) => { e.preventDefault(); void act(() => api.setBudget(gameId, form), 'Saved.'); }}>
         <label className="check"><input type="checkbox" checked={form.on} onChange={(e) => setForm({ ...form, on: e.target.checked })} /> This game pays for its genie</label>
         <div className="row">
@@ -51,7 +51,7 @@ export function Budget({ gameId, finished }: { gameId: string; finished: number 
         </div>
       )}
       <h3>What things cost</h3>
-      <p className="muted">Wishes, plans, pictures and sound effects cost what the model really used{b.usualWish ? `, lately about $${b.usualWish} a wish` : ''}. A wish that fails or is stopped still costs the work done until then. {b.offers.length > 0 && 'Other services cost at most:'}</p>
+      <p className="muted">{b.markup !== 1 && `Prices are ${b.markup} times what the AI services charge us. `}Wishes, plans, pictures and sound effects depend on how much the model did{b.usualWish ? `, lately about $${b.usualWish} a wish` : ''}. A wish that fails or is stopped still costs the work done until then. {b.offers.length > 0 && 'Other services cost at most:'}</p>
       {b.offers.length > 0 && <ul className="lines">{b.offers.map((o) => <li key={o.kind + o.service}><span>{NAMES[o.kind] ?? o.kind} <small className="muted">{o.name}</small></span><span className="sum">{dollars(Math.max(o.price, o.fromPicture))}</span></li>)}</ul>}
       <h3>History</h3>
       {!b.lines.length && <p className="muted">Nothing yet.</p>}
