@@ -50,7 +50,7 @@ test('a launch from the studio to a player and back', { skip: ready ? false : 'n
     const books = openLedger({ file: ':memory:', testCredits: true });
     const pad = createLauncher({ chain: createChain({ networks }), ledger: books, networks });
     await Promise.all([owner.address, ann.address, await pad.claimer()].map((a) => v.fund(a, 5)));
-    const [token] = await Promise.all([owner.enter(), ann.enter(), v.token(ann.signer, ann.address, 5_000_000_000n, 6).then((quote) => pad.setUp('localnet', { quote, start: 5000, graduate: 69_000, send: true }))]);
+    const [token] = await Promise.all([owner.enter(), ann.enter(), v.token(ann.signer, ann.address, 5_000_000_000n, 6).then((quote) => pad.setUp('localnet', { quote, start: 3000, graduate: 25_000, send: true }))]);
     books.close();
     const post = async (p: string, body: object) => (await fetch(`${s.appOrigin}/api/${p}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json() as any;
     const g = await post('games', { title: 'Lamp town' });

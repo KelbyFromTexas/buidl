@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import * as k from '@solana/kit';
+import * as t from '@solana-program/token';
 import { startServers } from '../server/app.ts';
 import { createChain, units } from '../server/chain.ts';
 import { createLauncher, divide } from '../server/launch.ts';
@@ -87,9 +88,9 @@ test('a token is launched, traded, and its fees reach everybody', { skip }, asyn
   const ask = { network: 'localnet', name: 'Lamp Coin', symbol: 'LAMP', from: owner.address };
   assert.equal((await api(`games/${game}/launch`, owner.token, ask)).status, 503, 'not before it is set up');
   assert.equal((await api(`games/${game}/launch`, owner.token, { ...ask, network: 'mainnet' })).status, 403, 'never on the real network');
-  await assert.rejects(desk.setUp('mainnet', { start: 5000, graduate: 69_000, send: true }), /security review/);
-  assert.equal((await desk.setUp('localnet', { quote: usd, start: 5000, graduate: 69_000, send: false })).config, null, 'a try writes nothing');
-  assert.ok((await desk.setUp('localnet', { quote: usd, start: 5000, graduate: 69_000, send: true })).config);
+  await assert.rejects(desk.setUp('mainnet', { start: 3000, graduate: 25_000, send: true }), /security review/);
+  assert.equal((await desk.setUp('localnet', { quote: usd, start: 3000, graduate: 25_000, send: false })).config, null, 'a try writes nothing');
+  assert.ok((await desk.setUp('localnet', { quote: usd, start: 3000, graduate: 25_000, send: true })).config);
 
   assert.equal((await api(`games/${game}/launch`, ann.token, { ...ask, from: ann.address })).status >= 403, true, 'only the owner');
   assert.equal((await api(`games/${game}/launch`, owner.token, { ...ask, from: ann.address })).status, 400, 'only to a wallet of their own');
@@ -103,8 +104,8 @@ test('a token is launched, traded, and its fees reach everybody', { skip }, asyn
   const until = async (is: (b: any) => boolean) => { for (let i = 0; i < 80; i++) { const { body } = await api(`games/${game}/launch`, owner.token); if (is(body)) return body; await new Promise((r) => setTimeout(r, 250)); } throw new Error('never came'); };
   const born = await until((b) => b.launch?.status === 'done');
   const mint = born.launch.mint;
-  assert.ok(Math.abs(born.market.value - 5000) < 5, `starts at 5000, not ${born.market.value}`);
-  assert.equal(born.market.graduated, false);
+  assert.ok(Math.abs(born.market.value - 3000) < 5, `starts at 3000, not ${born.market.value}`);
+  assert.equal(born.market.stage, 'curve');
   const set = (await api(`games/${game}/token`, ann.token)).body;
   assert.deepEqual([set.mint, set.symbol, set.treasury], [mint, 'LAMP', owner.address], 'the game uses it from now on');
   assert.equal((await api(`games/${game}/launch`, owner.token, ask)).status, 409, 'one token for each game');
@@ -124,7 +125,7 @@ test('a token is launched, traded, and its fees reach everybody', { skip }, asyn
   assert.equal(await held(ann.address, usd), 99_000_000_000n);
   const { market, fees } = await until((b) => b.fees.waiting !== '0');
   assert.equal(fees.waiting, '20', 'Meteora keeps a fifth of the 25');
-  assert.ok(market.value > 5000);
+  assert.ok(market.value > 3000);
   assert.equal((await api(`games/${game}/launch`, ann.token)).body.fees, undefined, 'the books are for the owner');
   assert.equal((await api(`games/${game}/launch/trade`, ann.token, { from: ann.address, side: 'buy', amount: '1', atLeast: '900000000' })).status, 400, 'a promise that cannot be kept is not sent');
 
@@ -147,5 +148,53 @@ test('a token is launched, traded, and its fees reach everybody', { skip }, asyn
   assert.equal(await held(owner.address, usd), units(all.creator, 6), 'the books say what the chain says');
   assert.equal(await held(pot, usd), units(all.rewards, 6));
   assert.equal(await held(await desk.claimer(), usd), sum([all.inference, all.platform]));
+
+  // enough is bought to fill the curve; Meteora then moves the token, which here the test does for it
+  const { raised, goal } = (await api(`games/${game}/launch`, owner.token)).body.market;
+  const had = await held(ann.address, usd);
+  const rest = await trade({ side: 'buy', amount: '90000' });
+  assert.ok(Math.abs(Number(rest.pays) - (goal - raised) / 0.975) < 0.01, `pays only for what is left, not ${rest.pays}`);
+  assert.equal(had - await held(ann.address, usd), units(rest.pays, 6), 'and that is what left the wallet');
+  await until((b) => b.market.stage === 'moving');
+  assert.equal((await api(`games/${game}/launch/trade`, ann.token, { from: ann.address, side: 'buy', amount: '1' })).status, 409);
+  await moveOn(v.url, set.mint);
+  const moved = await until((b) => b.market.stage === 'open');
+  assert.ok(Math.abs(moved.market.value - 25_000) < 600, `moves on near 25000, not ${moved.market.value}`);
+  const more = await trade({ side: 'buy', amount: '1000' });
+  assert.equal(more.fee, '25', 'the same fee on the open market');
+  const open = await until((b) => Number(b.fees.waiting) > Number(moved.fees.waiting));
+  assert.ok(Math.abs(Number(open.fees.waiting) - Number(moved.fees.waiting) - 20) < 0.001, 'and the same part of it for the site');
+  const before = open.fees;
+  const last = await api(`games/${game}/launch/collect`, owner.token, {});
+  assert.equal(last.body.collected, before.waiting, 'from the curve and from the open market');
+  await trade({ side: 'sell', amount: '20000000' });
+  // a trade that slips in while the site collects leaves its fee in the box: the next collection counts it
+  const box = await k.createAddressWithSeed({ baseAddress: k.address(await desk.claimer()), programAddress: t.TOKEN_PROGRAM_ADDRESS, seed: `fees-${game}` });
+  const [annUsd] = await t.findAssociatedTokenPda({ owner: ann.signer.address, mint: k.address(usd), tokenProgram: t.TOKEN_PROGRAM_ADDRESS });
+  const early = (await api(`games/${game}/launch`, owner.token)).body.fees.waiting;
+  await v.send(ann.signer, [t.getTransferCheckedInstruction({ source: annUsd, mint: k.address(usd), destination: box, authority: ann.signer, amount: 3_000_000n, decimals: 6 })]);
+  const late = (await until((b) => Number(b.fees.waiting) > Number(early))).fees.waiting;
+  assert.equal(units(late, 6) - units(early, 6), 3_000_000n);
+  assert.equal((await api(`games/${game}/launch/collect`, owner.token, {})).body.collected, late, 'and again, with what was late');
+  const end = (await until((b) => b.fees.waiting === '0')).fees;
+  assert.equal(await held(owner.address, usd), units(end.creator, 6));
+  assert.equal(await held(pot, usd), units(end.rewards, 6));
+  assert.equal(await held(await desk.claimer(), usd), sum([end.inference, end.platform]));
+  assert.equal((await api(`games/${game}/budget`, owner.token)).body.balance, end.inference);
   books.close();
 });
+
+/** What Meteora's own machines do on the real network: moves a token whose curve is full. */
+async function moveOn(url: string, mint: string) {
+  const [m, w] = await Promise.all([import('@meteora-ag/dynamic-bonding-curve-sdk'), import('@solana/web3.js')]);
+  const c = new w.Connection(url, 'confirmed'), dbc = new m.DynamicBondingCurveClient(c, 'confirmed');
+  const pool = (await dbc.state.getPoolByBaseMint(mint))!.publicKey, helper = w.Keypair.generate();
+  await v.fund(helper.publicKey.toBase58(), 1);
+  await v.fund(m.deriveDbcPoolAuthority().toBase58(), 1); // it pays for the new accounts, and has coins on the real network
+  const r = await dbc.migration.migrateToDammV2({ payer: helper.publicKey, pool });
+  const tx = new w.Transaction().add(...r.transaction.instructions);
+  tx.feePayer = helper.publicKey;
+  tx.recentBlockhash = (await c.getLatestBlockhash()).blockhash;
+  tx.sign(helper, r.firstPositionNftKeypair, r.secondPositionNftKeypair);
+  await v.landed(await c.sendRawTransaction(tx.serialize()));
+}

@@ -81,9 +81,11 @@ function Market({ v: { market: m } }: { v: Launched }) {
   return (
     <>
       <p>{usd(m.price)} each, {usd(m.value)} for all of them.</p>
-      <label className="muted">{m.graduated ? 'It has left its launch curve.' : `${usd(m.raised)} of the ${usd(m.goal)} it needs to move to the open market`}
-        <progress value={Math.min(m.raised, m.goal)} max={m.goal} />
-      </label>
+      {m.stage === 'open' ? <p className="muted">It trades on the open market.</p> : (
+        <label className="muted">{m.stage === 'moving' ? 'It is moving to the open market. Trading goes on in a few minutes.' : `${usd(m.raised)} of the ${usd(m.goal)} it needs to move to the open market`}
+          <progress value={Math.min(m.raised, m.goal)} max={m.goal} />
+        </label>
+      )}
     </>
   );
 }
@@ -106,7 +108,7 @@ export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void 
     try {
       await requireUser();
       if (await ownTransaction(gameId, { do: 'trade', side, amount, symbol: l.symbol }, net)) {
-        setNote({ text: side === 'buy' ? `You bought ${l.symbol}.` : `You sold ${amount} ${l.symbol}.` });
+        setNote({ text: side === 'buy' ? `You bought ${l.symbol}.` : `You sold ${l.symbol}.` });
         setAmount('');
         onDone?.();
       }
@@ -118,7 +120,7 @@ export function Trade({ gameId, onDone }: { gameId: string; onDone?: () => void 
     <section className="token trade" aria-label={`Trade ${l.symbol}`}>
       <h3>{l.name} ({l.symbol})</h3>
       <Market v={v} />
-      {!v.market.graduated && (
+      {v.market.stage !== 'moving' && (
         <>
           <div className="row">
             {(['buy', 'sell'] as const).map((s) => <button type="button" key={s} aria-pressed={side === s} onClick={() => { setSide(s); setAmount(''); }}>{s === 'buy' ? 'Buy' : 'Sell'}</button>)}

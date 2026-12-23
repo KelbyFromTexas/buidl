@@ -261,6 +261,12 @@ export function createChain(o: ChainOptions) {
       const { net, rpc } = on(network, true);
       return seal(net, rpc, '', payer, ix, signers, null);
     },
+    /** What one token account holds, or null when it does not exist. */
+    async held(network: unknown, address: k.Address): Promise<bigint | null> {
+      const { value } = await ask(on(network).rpc.getAccountInfo(address, { encoding: 'jsonParsed' }));
+      return value ? BigInt((value.data as any).parsed.info.tokenAmount.amount) : null;
+    },
+    rent: (network: unknown, space: bigint) => ask(on(network).rpc.getMinimumBalanceForRentExemption(space)),
     /** Pays a reward: the game's own small key moves it out of the treasury, within what the owner allowed. Test networks only. */
     async payout(network: unknown, userId: string, key: k.KeyPairSigner, w: { from: string; to: string; amount: string; mint: string }, order: string): Promise<Prepared> {
       if (!on(network).net.test) throw new HttpError(403, 'Rewards are paid on test networks only, for now');
@@ -318,7 +324,7 @@ function signatureOf(wire: unknown): string {
 
 function why(err: unknown, logs: readonly string[]): string {
   const text = `${JSON.stringify(err, (_, v) => (typeof v === 'bigint' ? String(v) : v))} ${logs.join(' ')}`;
-  if (/insufficient (funds|lamports)|InsufficientFunds|"Custom":"?1\b/i.test(text)) return 'There is not enough in the wallet for that';
+  if (/insufficient (funds|lamports)|InsufficientFunds|InvalidAccountForFee|"Custom":"?1\b/i.test(text)) return 'There is not enough in the wallet for that';
   if (/ProgramAccountNotFound/.test(text)) return 'That does not work on this network yet';
   if (/AccountNotFound|could not find account|InvalidAccountData/i.test(text)) return 'The wallet has none of that here';
   if (/OwnerMismatch|"Custom":"?4\b/i.test(text)) return 'This session is over or was replaced';

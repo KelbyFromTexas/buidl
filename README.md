@@ -166,6 +166,7 @@ The site hands it out at `/api/sdk`.
   collects the other 2% and, in the same transaction, pays 0.25% to the creator's wallet and 0.5% to the game's reward pot;
   1% for the genie and 0.25% for the platform stay with that key, and the ledger says how much of it is whose. A collection is
   written down before it is sent, so a crash is looked up and never repeated. Run `scripts/launch-setup.ts <network>` once for
-  each network first. Test networks only, in the code and without a switch, until an independent review. Not done yet:
-  collecting fees after a token has left its curve, and paying anything out of the reward pot.
-- `test/chain.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL).
+  each network first. Test networks only, in the code and without a switch, until an independent review.
+  A token starts at a value of $3,000 and moves to Meteora's open market at $25,000. Its liquidity stays locked there under the
+  site's key, so trading, the 2.5% and its shares go on as before. Not done yet: paying anything out of the reward pot.
+- `test/chain.test.ts`, `test/launch.test.ts`, `test/launch-page.test.ts`, `test/tokens.test.ts`, `test/shop.test.ts` and `test/wallet.test.ts` run on a private chain (`solana-test-validator`; on Windows through WSL). The launch tests need release 4 or newer and copies of Meteora's programs; `test/validator.ts` says where they go.
