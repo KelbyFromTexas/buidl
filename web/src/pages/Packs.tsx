@@ -47,7 +47,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
   };
   const get = (p: Pack) => act(async () => {
     const game = p.addons.length && into ? into : undefined;
-    const r = await api.getPack(p.id, game);
+    const r = await api.getPack(p, game);
     return r.version ? { text: `${p.title} is in your game as version ${r.version}, and in your library.`, game } : { text: `${p.title} is in your library, ready for all your games.` };
   });
 

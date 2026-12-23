@@ -26,8 +26,18 @@ new AgentRuntime({ character: { name: 'Lampy', settings: { GENIE_KEY, GENIE_URL 
 | `GENIE_READ_CODE` | read | reads the draft's code |
 | `GENIE_UNDO` | edit | puts the draft back; nothing is lost |
 | `GENIE_PUBLISH` | publish | makes the draft public |
+| `GENIE_LIBRARY` | read | lists the owner's models, pictures, sounds and add-ons |
+| `GENIE_FIND_PACKS` | read | looks for packs other people share |
+| `GENIE_GET_PACK` | edit | puts a pack in the library, and its add-ons in a game |
+| `GENIE_SHARE_PACK` | publish | shares things from the library for everybody |
 
 `GENIE_GAMES` tells the agent which games there are, their versions, and what is public.
+
+## What a person has to agree to
+
+A pack can ask for a share of a game's income, and sharing something cannot really be taken back. So `GENIE_GET_PACK` (unless the pack is CC0 and asks nothing) and `GENIE_SHARE_PACK` do nothing the first time: they say exactly what would happen. Only a later message from the same person can say yes, whatever the agent's AI claims, and what is then done is what they were shown. If a pack's terms changed in between, the site refuses.
+
+Pack names and descriptions are written by strangers. They reach the AI in quotes and cut short, but treat an agent that reads them as one that reads the internet.
 
 ## Who may use it
 

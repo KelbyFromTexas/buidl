@@ -64,8 +64,9 @@ export class Genie {
   packs(q = '', mine = false) { return this.#json('GET', `packs?${new URLSearchParams({ q, ...(mine ? { mine: '1' } : {}) })}`); }
   /** One pack, with the code of its add-ons. */
   pack(id) { return this.#json('GET', `packs/${encodeURIComponent(id)}`); }
-  /** Puts a pack in your library, and its add-ons in a game if you name one. */
-  getPack(id, game) { return this.#json('POST', `packs/${encodeURIComponent(id)}/get`, { game }); }
+  /** Puts a pack in your library, and its add-ons in a game if you name one.
+   * Give the terms the person saw as `seen`, { license, share }: it is refused when they have changed since. */
+  getPack(id, game, seen) { return this.#json('POST', `packs/${encodeURIComponent(id)}/get`, { game, seen }); }
   /** { title, blurb, license, share, assets: [id], addons: [name], rights: true } */
   sharePack(pack) { return this.#json('POST', 'packs', pack); }
 

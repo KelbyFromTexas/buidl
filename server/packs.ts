@@ -133,10 +133,15 @@ export async function changePack(user: User, id: string, d: Record<string, unkno
 export const removePack = (user: User, id: string) => withLock(`pack:${id}`, async () => save({ ...(await mine(user, id)), removed: true }));
 
 /** Puts a pack in the user's library and, if they name a game, its add-ons in the draft. */
-export async function getPack(user: User, id: string, game: Game | null): Promise<{ pack: Pack; version: number | null }> {
+export async function getPack(user: User, id: string, game: Game | null, seen?: unknown): Promise<{ pack: Pack; version: number | null }> {
   const pack = await mustGet(id);
   const before = (await readGot(user.id))[id];
   const own = pack.ownerId === user.id;
+  // the author may have changed the terms while somebody was reading them; whoever already has it keeps the old ones
+  if (seen !== undefined && !own && !before) {
+    const { license, share } = (seen ?? {}) as Record<string, unknown>;
+    if (license !== pack.license || share !== pack.share) throw new HttpError(409, `The terms of "${pack.title}" have changed: now ${pack.license} and ${pack.share}% of income. Look at them again first.`);
+  }
   const mineAlready = new Set((await library(user.id)).filter((a) => !own && !before?.items.includes(a.name)).map((a) => a.name));
   const clash = (names: Set<string>, where: string) => {
     const a = pack.addons.find((x) => names.has(x.name));
