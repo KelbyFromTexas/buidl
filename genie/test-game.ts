@@ -175,6 +175,17 @@ export async function testGame(code: string, opts: Options = {}): Promise<TestRe
   }
 }
 
+// Headless Chrome on Windows can fence the real mouse into its hidden window when a page locks the
+// pointer, so no automated browser is allowed to. Add this to every context a game runs in.
+export const NO_POINTER_LOCK = `{
+  // The game is told the lock worked, so it plays as it would for a person; the browser never asks Windows.
+  let held = null;
+  const change = (element) => { held = element; document.dispatchEvent(new Event('pointerlockchange')); };
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: () => held });
+  Element.prototype.requestPointerLock = function () { return Promise.resolve().then(() => change(this)); };
+  Document.prototype.exitPointerLock = () => { if (held) change(null); };
+}`;
+
 export const launch = () => chromium.launch({
       channel: 'chrome',
       headless: true,
@@ -236,6 +247,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     void ws.close();
   });
   await context.addInitScript(GUARD);
+  await context.addInitScript(NO_POINTER_LOCK);
   const page = await context.newPage();
   context.on('page', (p) => { if (p !== page) void p.close().catch(() => {}); });
   page.on('pageerror', (err) => note(err.stack || err.message));
