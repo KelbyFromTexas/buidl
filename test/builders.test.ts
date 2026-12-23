@@ -67,7 +67,7 @@ test('a builder may build and nothing else; a stranger may do neither', async ()
   for (const [m, p, body] of [
     ['POST', '/publish', {}], ['POST', '/unpublish', {}], ['PATCH', '', { title: 'Mine' }], ['DELETE', ''], ['POST', '/wish', { text: 'x' }], ['POST', '/plan', { text: 'x' }],
     ['GET', '/budget'], ['GET', '/budget/csv'], ['PUT', '/budget', { on: false }], ['POST', '/budget/credits', { amount: '1', ref: 'x' }],
-    ['GET', '/token/owner'], ['PUT', '/token', {}], ['DELETE', '/token'], ['POST', '/launch', {}], ['POST', '/launch/collect', {}],
+    ['POST', '/budget/deposit', {}], ['GET', '/budget/deposit/x'], ['GET', '/token/owner'], ['PUT', '/token', {}], ['DELETE', '/token'], ['POST', '/launch', {}], ['POST', '/launch/collect', {}],
     ['GET', '/files'], ['GET', '/shares'], ['POST', '/builders/invite'], ['DELETE', '/builders/invite'], ['DELETE', '/builders/owner'],
   ] as [string, string, unknown?][]) assert.equal((await call(t.sam, m, g + p, body)).status, 403, `${m} ${p}`);
   assert.equal((await call(t.sam, 'POST', 'assets/make', { kind: 'model', prompt: 'x', game: t.id })).status, 403, 'nor spend its credits on things');
