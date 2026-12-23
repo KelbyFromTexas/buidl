@@ -1083,7 +1083,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     root.add(pose);
     if (player !== me && makeLabel) {
       const label = makeLabel(player.name);
-      label.position.y = 2.25;
+      label.position.y = 2.45;
       root.add(label);
       root.userData.label = label;
       label.userData.y = label.position.y;
@@ -1205,7 +1205,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       }
       a.lastYaw = player.yaw;
       a.steer = 0;
-      if (a.root.userData.label) a.root.userData.label.userData.y = 2.25 + (a.on ? Math.max(0, a.on.def.seat[1] - 0.5) : 0);
+      if (a.root.userData.label) a.root.userData.label.userData.y = 2.45 + (a.on ? Math.max(0, a.on.def.seat[1] - 0.5) : 0);
     }
     if (!a.on || !a.root.visible) return !!a.on;
     const { def } = a.on, sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);

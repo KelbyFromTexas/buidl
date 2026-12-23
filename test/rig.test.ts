@@ -26,7 +26,7 @@ test('both bodies stand on the ground, upright, and their credits travel with th
     const box = new THREE.Box3(), v = new THREE.Vector3();
     for (let i = 0; i < rig.mesh.geometry.attributes.position.count; i++) box.expandByPoint(rig.mesh.getVertexPosition(i, v));
     assert.ok(Math.abs(box.min.y) < 0.06, `soles at ${box.min.y}`);
-    assert.ok(box.max.y > 1.6 && box.max.y < 1.95, `head at ${box.max.y}`);
+    assert.ok(box.max.y > 1.8 && box.max.y < 2.15, `head at ${box.max.y}`);
     assert.match(data.credit.license, /CC-BY/);
     assert.ok(data.credit.author && data.credit.source);
   }

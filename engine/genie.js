@@ -288,7 +288,7 @@ export function createGenie(world, bubble) {
     renderer.autoClear = clear;
     if (bubble.hidden) return;
     point.copy(figure.root.position);
-    point.y += rig ? 2.1 : 2.45;
+    point.y += rig ? 2.33 : 2.45;
     point.project(world.camera);
     const w = window.innerWidth, h = window.innerHeight;
     const behind = point.z > 1;
