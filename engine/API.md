@@ -73,6 +73,26 @@ Set fields in setup or any time.
 | `avatars` | `true` | `false` hides all player avatars |
 | `emotes` | `true` | `false` turns off keys 1-4 and the touch emote button |
 
+More values of `mode`:
+
+| `mode` | what you get |
+|---|---|
+| `'side'` | 2D-style platformer on the z = 0 line, camera from the side |
+| `'fighting'` | side view on z = 0, players face each other, camera frames both |
+| `'iso'` | isometric view (uses `height`), movement turned to match |
+| `'fly'` | mouse aims, Space up, Shift down |
+| `'swim'` | free swimming below `controller.waterLevel` (default 0), walking above it; pair with `fx.water` |
+| `'climb'` | third person; walk into a solid with `mesh.userData.climbable = true` and push forward to climb |
+| `'grid'` | one tile per step, tile size `controller.cell` (2) |
+| `'rts'` | WASD pans the camera, the avatar stands still; `world.cursor()` with `input.mouse.clicked` gives orders |
+| `'vehicle'` | arcade driving: W/S throttle, A/D steer, Space brake; give players a car with `avatarFactory` |
+| `'follow'` | camera chases `controller.target` (an Object3D, e.g. a physics car's `chassis.object`) |
+| `'orbit'` | mouse circles you, or `controller.target` |
+| `'spectator'` | free camera |
+
+`world.cursor()` is the ground point under the mouse. `world.cinematic([{ at: [x,y,z], look: [x,y,z], seconds }], done)`
+plays a camera shot list. `world.shake(amount)` shakes it.
+
 Movement: WASD or arrows, Space jumps, mouse looks (click locks the pointer; dragging also works).
 Touch: left stick moves, dragging the right side looks, a tap is a click, buttons for jump and action.
 Falling below y = -40 respawns the player near the origin. There is no fence around the world: add one if needed.

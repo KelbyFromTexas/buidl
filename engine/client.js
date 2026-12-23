@@ -2,6 +2,7 @@
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
 import { createWorld, step } from './runtime.js';
+import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
 
 const MAX_DT = 0.05;
@@ -343,7 +344,7 @@ function createUi(world) {
     input.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
     input.mouse.y = 1 - (e.clientY / window.innerHeight) * 2;
   };
-  const looks = () => world.controller.mode === 'first' || world.controller.mode === 'third';
+  const looks = () => LOOKING.has(world.controller.mode);
   const fingers = new Map(); // pointerId -> {kind, x, y, sx, sy, moved, at}
 
   canvas.addEventListener('pointerdown', (e) => {

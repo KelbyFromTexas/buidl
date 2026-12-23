@@ -3,6 +3,7 @@
 import { createKit } from './kit.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { installControls, LOOKING } from './controls.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -1061,10 +1062,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function move(dt) {
     const c = world.controller;
-    if (c.mode === 'none') return;
+    if (c.mode === 'none' || controls.move(dt)) return;
     const { x, z } = input.move;
     let dx = x, dz = z;
-    if (c.mode !== 'top') {
+    const steered = controls.steer(x, z);
+    if (steered) [dx, dz] = steered;
+    else if (c.mode !== 'top') {
       const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
       dx = x * cos + z * sin;
       dz = -x * sin + z * cos;
@@ -1165,7 +1168,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const followed = new THREE.Vector3();
   function placeCamera(dt) {
     const c = world.controller;
-    if (c.mode === 'first') {
+    if (controls.camera(dt)) {
+      // one of the extra modes, or a cinematic
+    } else if (c.mode === 'first') {
       camera.position.set(me.pos.x, Math.max(me.pos.y + EYE, world.groundAt(me.pos.x, me.pos.z) + 0.3), me.pos.z);
       camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
     } else if (c.mode === 'third') {
@@ -1213,7 +1218,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     shakeOffset.set(0, 0, 0);
 
     const c = world.controller;
-    if (c.mode === 'first' || c.mode === 'third') {
+    if (LOOKING.has(c.mode)) {
       const k = 0.0025 * c.sensitivity;
       me.yaw -= input.mouse.dx * k;
       me.pitch = clamp(me.pitch - input.mouse.dy * k, -1.35, 1.2);
@@ -1256,7 +1261,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       mark();
       if (world.skyMesh) world.skyMesh.position.copy(camera.position);
       const showAll = c.avatars !== false;
-      animateAvatar(me, dt, showAll && (c.mode === 'third' || c.mode === 'top'));
+      animateAvatar(me, dt, showAll && c.mode !== 'first' && c.mode !== 'none');
       for (const p of world.players.values()) animateAvatar(p, dt, showAll && p.seen);
       particles.update(dt);
       const toasts = world.hud.toasts;
@@ -1269,6 +1274,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.fx = createFx(world);
+  const controls = installControls(world, { walk, pushOut, clamp });
   return world;
 }
 
