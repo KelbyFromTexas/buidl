@@ -34,6 +34,13 @@ export function createCreator(deps: SocialDeps): SocialService {
       if (!current.has(String(r.wish))) db.prepare('DELETE FROM social_creator_status WHERE game=? AND wish=?').run(game, String(r.wish));
     }
   }
+  /** What the creator said, or else what became of the wish: granted and part of
+   * the live release, or granted and still in the draft. The version stays private. */
+  function statusOf(wish: board.Wish, said: unknown, live: Set<number>): Status {
+    if (isStatus(said)) return said;
+    if (wish.grantedVersion === undefined) return 'open';
+    return live.has(wish.grantedVersion) ? 'released' : 'in-progress';
+  }
   return { async handle(req) {
     const gameId = req.parts[0] ?? '';
     if (!isId(gameId)) return missing();
@@ -57,12 +64,11 @@ export function createCreator(deps: SocialDeps): SocialService {
         // An unpublished owner's controls remain reachable, but don't reveal
         // old board contents through a public endpoint.
         if (!listed) return ok({ listed:false, remixAllowed:game.remixAllowed !== false, feedback:[], announcements:[], releases:[] });
-        const wishes = await board.listWishes(gameId);
+        const wishes = await board.listWishes(gameId), live = await store.liveLineage(game);
         const status = new Map(db.prepare('SELECT wish,status FROM social_creator_status WHERE game=?').all(gameId).map(r => [r.wish,r.status]));
-        const feedback = wishes.filter(w=>owner||!req.user||!deps.blocked(req.user.id,w.userId)).map(w => ({
-          id:w.id, name:w.name, text:w.text, at:w.at, votes:w.voters.length,
-          voted:!!req.user && w.voters.includes(req.user.id),
-          status:status.get(w.id) ?? 'open',
+        const feedback = wishes.filter(w=>board.canSeeWish(w,req.user?.id ?? null,game.ownerId,deps.blocked)).map(w => ({
+          ...board.publicWish(w,req.user,deps.blocked),
+          status:statusOf(w, status.get(w.id), live),
         }));
         const announcements = db.prepare('SELECT id,title,body,at FROM social_creator_announcement WHERE game=? ORDER BY at DESC,id LIMIT ?').all(gameId, ANNOUNCEMENT_CAP);
         return ok({ listed:true, remixAllowed:game.remixAllowed !== false, feedback, announcements, releases:store.publicReleases(game) });
@@ -81,8 +87,9 @@ export function createCreator(deps: SocialDeps): SocialService {
         const user = me(req), wish = await board.findWish(req.parts[2]!);
         if (!wish || wish.gameId !== gameId) return missing();
         if (is(req,'POST',':/feedback/:/vote')) {
-          if (deps.blocked(user.id,wish.userId)) throw new HttpError(403,'Feedback vote unavailable');
-          const voted = await board.vote(wish,user);
+          const said=db.prepare('SELECT status FROM social_creator_status WHERE game=? AND wish=?').get(gameId,wish.id)?.status;
+          if(said==='released')throw new HttpError(403,'Feedback vote unavailable');
+          const voted = await board.vote(wish,user,deps.blocked);
           if (!wish.voters.includes(user.id)) deps.recordActivity(gameId,user.id,'vote');
           return ok({ votes:voted.voters.length, voted:true });
         }
@@ -94,7 +101,7 @@ export function createCreator(deps: SocialDeps): SocialService {
             ON CONFLICT(game,wish) DO UPDATE SET status=excluded.status`).run(gameId,wish.id,body.status as string);
         });
         pruneStatuses(gameId,await board.listWishes(gameId));
-        return ok({ status:body.status });
+        return ok({ status:statusOf(wish, body.status === 'open' ? undefined : body.status, await store.liveLineage(game)) });
       }
       if (is(req,'POST',':/announcements')) {
         if (!owner) return missing();

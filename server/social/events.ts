@@ -3,7 +3,7 @@ import { HttpError } from '../errors.ts';
 import type { SocialDeps,SocialService } from './contracts.ts';
 import { boundedId,is,me,missing,ok,publicGame,text } from './util.ts';
 
-const DAY=86400000, WEEK=7*DAY, MONDAY=Date.UTC(1970,0,5);
+const DAY=86400000, WEEK=7*DAY, MONDAY=Date.UTC(1970,0,5), HISTORY_PAGE=25;
 const THEMES=[
   ['One more step','Build a small world where moving changes what you can do.'],
   ['Borrowed time','Make time a meaningful resource, not just a clock.'],
@@ -33,6 +33,7 @@ export function createEvents(deps:SocialDeps, clock:()=>number=Date.now):SocialS
     CREATE INDEX IF NOT EXISTS social_sessions_time ON social_sessions(end,start);
     CREATE INDEX IF NOT EXISTS social_sessions_owner ON social_sessions(owner,created);
     CREATE TABLE IF NOT EXISTS social_session_members(session TEXT NOT NULL,user TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(session,user));
+    CREATE INDEX IF NOT EXISTS social_session_members_user ON social_session_members(user,session);
   `);
   const jam=(now:number)=>{
     const j=weeklyJam(now);
@@ -49,11 +50,20 @@ export function createEvents(deps:SocialDeps, clock:()=>number=Date.now):SocialS
     if(count('SELECT count(*) n FROM social_jam_members WHERE jam=?',id)>=500)fail(409,'This jam is full');
     db.prepare('INSERT INTO social_jam_members VALUES(?,?,?)').run(id,user,now);
   };
-  const showSession=async(s:Session,viewer?:string)=>{
+  const showSession=async(s:Session,now:number,viewer?:string)=>{
     if(viewer&&viewer!==s.owner&&deps.blocked(viewer,s.owner))return null;
     const g=await deps.getGame(s.game),card=gameCard(g);
-    if((!card||g?.ownerId!==s.owner)&&viewer!==s.owner)return null;
-    return {...s,owner:undefined,game:card&&g?.ownerId===s.owner?card:null,owned:viewer===s.owner,cancelled:!!s.cancelled,rsvps:count('SELECT count(*) n FROM social_session_members WHERE session=?',s.id),joined:!!viewer&&!!count('SELECT count(*) n FROM social_session_members WHERE session=? AND user=?',s.id,viewer)};
+    const latest=session(s.id);if(!latest)return null;s=latest;
+    // A former public event is still visible to its host and RSVP holders so
+    // they can see what happened, withdraw, or cancel. Never expose an
+    // unlisted/removed game's title, ID or link in the event projection.
+    if(viewer&&viewer!==s.owner&&deps.blocked(viewer,s.owner))return null;
+    const owned=viewer===s.owner;
+    const joined=!!viewer&&!!count('SELECT count(*) n FROM social_session_members WHERE session=? AND user=?',s.id,viewer);
+    const publicCard=card&&g?.ownerId===s.owner?card:null;
+    const unavailableReason=s.cancelled?'The host cancelled this event.':s.end<=now?'This event has ended.':!publicCard?'The event game is no longer publicly listed.':publicCard.inviteOnly?'The game now uses private rooms only; public sessions are unavailable.':null;
+    if(unavailableReason&&!owned&&!joined)return null;
+    return {id:s.id,title:s.title,description:s.description,start:s.start,end:s.end,capacity:s.capacity,game:publicCard,owned,cancelled:!!s.cancelled,ended:s.end<=now,available:unavailableReason===null,unavailableReason,rsvps:count('SELECT count(*) n FROM social_session_members WHERE session=?',s.id),joined};
   };
   return {async handle(req){
     const now=clock(),viewer=req.user?.id;
@@ -68,10 +78,21 @@ export function createEvents(deps:SocialDeps, clock:()=>number=Date.now):SocialS
         }))).filter(Boolean);
         return {...j,open:j.start<=now&&now<j.end,joined:!!viewer&&!!count('SELECT count(*) n FROM social_jam_members WHERE jam=? AND user=?',j.id,viewer),mySubmission:viewer?(db.prepare('SELECT game FROM social_jam_submissions WHERE jam=? AND user=?').get(j.id,viewer) as {game:string}|undefined)?.game:null,members:count('SELECT count(*) n FROM social_jam_members WHERE jam=?',j.id),submissions};
       }));
-      const rows=db.prepare('SELECT * FROM social_sessions WHERE end>? AND (cancelled=0 OR owner=? OR EXISTS(SELECT 1 FROM social_session_members WHERE session=social_sessions.id AND user=?)) ORDER BY start LIMIT 200').all(now,viewer??'',viewer??'') as unknown as Session[];
-      const sessions=(await Promise.all(rows.map(s=>showSession(s,viewer)))).filter(Boolean);
+      // Active sessions have their own bounded result set. Cancelled and ended
+      // rows never consume the active limit or hide a host's upcoming controls.
+      const rows=db.prepare('SELECT * FROM social_sessions WHERE end>? AND cancelled=0 ORDER BY start,id LIMIT 200').all(now) as unknown as Session[];
+      const shown=(await Promise.all(rows.map(s=>showSession(s,now,viewer)))).flatMap(s=>s?[s]:[]);
+      const sessions=shown.sort((a,b)=>Number(b.available)-Number(a.available)||a.start-b.start||a.id.localeCompare(b.id));
+      const rawOffset=req.query.get('historyOffset')??'0';
+      if(!/^\d{1,5}$/.test(rawOffset)||Number(rawOffset)>10_000)fail(400,'Invalid history offset');
+      const historyOffset=Number(rawOffset);
+      // Only an authenticated owner or attendee can see history. Filtered
+      // blocked or unavailable entries cannot deliver private game metadata.
+      const pastRows=viewer?db.prepare('WITH mine AS (SELECT id FROM social_sessions WHERE owner=? UNION SELECT session AS id FROM social_session_members WHERE user=?) SELECT s.* FROM mine JOIN social_sessions s ON s.id=mine.id WHERE s.end>? AND (s.cancelled=1 OR s.end<=?) ORDER BY s.start DESC,s.id LIMIT ? OFFSET ?').all(viewer,viewer,now-90*DAY,now,HISTORY_PAGE+1,historyOffset) as unknown as Session[]:[];
+      const history=(await Promise.all(pastRows.slice(0,HISTORY_PAGE).map(s=>showSession(s,now,viewer)))).filter(Boolean);
+      const historyNextOffset=pastRows.length>HISTORY_PAGE&&historyOffset+HISTORY_PAGE<=10_000?historyOffset+HISTORY_PAGE:null;
       const games=viewer?(await deps.listGames()).filter(g=>g.ownerId===viewer).map(gameCard).filter(Boolean).slice(0,200):[];
-      return ok({now,jams,sessions,games});
+      return ok({now,jams,sessions,history,historyNextOffset,games});
     }
     if(is(req,'POST','jams/:/join')){
       const user=me(req).id,id=boundedId(req.parts[1]);atomic(()=>joinJam(id,user,clock()));return ok();

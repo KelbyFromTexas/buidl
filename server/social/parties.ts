@@ -60,16 +60,24 @@ export function createParties(deps:SocialDeps):SocialService {
       db.prepare('DELETE FROM social_party_invites WHERE partyId=?').run(p.id);
     }
   };
-  const state = async (id:string) => {
-    prune();
-    const p=own(id), group=p?members(p.id):[];
-    const raw=db.prepare('SELECT * FROM social_party_invites WHERE invitee=? ORDER BY expires DESC LIMIT ?').all(id,MAX_INVITES) as Invite[];
-    const invites=raw.flatMap(i=>{
+  // Revoke pending invitations when the recipient no longer allows contact.
+  // Evaluate after any async reads so the response respects current privacy.
+  const pendingInvites = (id:string) => {
+    if(!deps.contactable(id)){
+      db.prepare('DELETE FROM social_party_invites WHERE invitee=?').run(id);
+      return [];
+    }
+    const raw=db.prepare('SELECT * FROM social_party_invites WHERE invitee=? AND expires>? ORDER BY expires DESC LIMIT ?').all(id,Date.now(),MAX_INVITES) as Invite[];
+    return raw.flatMap(i=>{
       const candidate=party(i.partyId);
       if(!candidate||!safeTogether(id,members(candidate.id))) return [];
       const leader=members(candidate.id).find(m=>m.id===candidate.leader);
       return leader?[{id:i.id,leaderName:leader.name,expires:i.expires}]:[];
     });
+  };
+  const state = async (id:string) => {
+    prune();
+    const p=own(id), group=p?members(p.id):[];
     // Do not expose private code even in member reads; follow is an explicit authenticated POST.
     let destination:null|{gameId:string;title:string;release:number;available:boolean}=null;
     if(p?.gameId&&p.release&&mutuallySafe(group)){
@@ -82,7 +90,7 @@ export function createParties(deps:SocialDeps):SocialService {
       return {party:null,invites:[],refresh:true};
     }
     const currentGroup=latest?members(latest.id):[];
-    return {party:latest?{id:latest.id,leader:latest.leader,members:currentGroup.filter(m=>m.id===id||!deps.blocked(id,m.id)).map(({id,name})=>({id,name})),memberCount:currentGroup.length,capacity:MAX_MEMBERS,blocked:!mutuallySafe(currentGroup),destination:mutuallySafe(currentGroup)?destination:null}:null,invites};
+    return {party:latest?{id:latest.id,leader:latest.leader,members:currentGroup.filter(m=>m.id===id||!deps.blocked(id,m.id)).map(({id,name})=>({id,name})),memberCount:currentGroup.length,capacity:MAX_MEMBERS,blocked:!mutuallySafe(currentGroup),destination:mutuallySafe(currentGroup)?destination:null}:null,invites:pendingInvites(id)};
   };
   return {async handle(req:SocialRequest){
     const user=me(req), id=user.id;
@@ -107,6 +115,11 @@ export function createParties(deps:SocialDeps):SocialService {
       });
     } else if(is(req,'POST','accept')||is(req,'POST','decline')){
       const inviteId=text((await req.body()).inviteId,32,'Invitation');
+      if(req.parts[0]==='accept'&&!deps.contactable(id)){
+        // Revoke outside a rolling-back rejection transaction.
+        db.prepare('DELETE FROM social_party_invites WHERE invitee=?').run(id);
+        fail(409,'Invitation unavailable');
+      }
       transaction(()=>{prune(); const inv=db.prepare('SELECT * FROM social_party_invites WHERE id=? AND invitee=?').get(inviteId,id) as Invite|undefined;
         if(!inv) fail(404,'Invitation unavailable');
         if(req.parts[0]==='decline'){db.prepare('DELETE FROM social_party_invites WHERE id=?').run(inviteId);return;}

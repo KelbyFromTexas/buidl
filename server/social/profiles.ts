@@ -5,6 +5,10 @@ import { is, me, missing, ok, text } from './util.ts';
 import { HttpError } from '../errors.ts';
 import { cleanAvatar, findProfile, myProfile, type Avatar } from '../players.ts';
 import { transaction } from '../game-data.ts';
+import { createProfileCustomization } from './profile-customization.ts';
+import { createProfileShowcase } from './profile-showcase.ts';
+import { createProfileAchievements } from './profile-achievements.ts';
+import { createProfileTeams } from './profile-teams.ts';
 
 export type ProfilePrivacy = { public: boolean; discoverable: boolean; achievements: boolean; allowContact: boolean };
 export type PublicPlayer = { id: string; name: string; avatar: Avatar; contactable: boolean };
@@ -31,6 +35,10 @@ function settings(raw:Record<string,unknown>):ProfilePrivacy {
   if(!raw.public)return {...PRIVATE};
   return Object.fromEntries(keys.map(k=>[k,raw[k]])) as ProfilePrivacy;
 }
+const PANELS=['customization','showcase','achievements','teams'] as const;
+type Panel=typeof PANELS[number];
+const isPanel=(value:string|undefined):value is Panel=>PANELS.some(panel=>panel===value);
+const noPublicPlayer=()=>new HttpError(404,'No public player with that code');
 const pair=(a:string,b:string):[string,string]=>a<b?[a,b]:[b,a];
 const escapeLike=(s:string)=>s.replace(/[\\%_]/g,'\\$&');
 
@@ -58,6 +66,8 @@ export function createProfiles(deps:SocialDeps):SocialService & {blocked(a:strin
     CREATE INDEX IF NOT EXISTS social_ally_expiry ON social_ally_relations(at) WHERE status='pending';
     CREATE TABLE IF NOT EXISTS social_ally_rate(owner TEXT PRIMARY KEY,day INTEGER NOT NULL,count INTEGER NOT NULL);
   `);
+  const customization=createProfileCustomization(db),showcase=createProfileShowcase(db),
+    achievements=createProfileAchievements(db),teams=createProfileTeams();
   const row=(id:string)=>db.prepare('SELECT id,name,visible,discoverable,achievements,contact FROM social_profiles WHERE id=?').get(id) as ProfileRow|undefined;
   const blocked=(a:string,b:string):boolean=>!!db.prepare('SELECT 1 FROM social_profile_blocks WHERE (owner=? AND target=?) OR (owner=? AND target=?) LIMIT 1').get(a,b,b,a);
   const contactable=(id:string):boolean=>!!db.prepare('SELECT 1 FROM social_profiles WHERE id=? AND visible=1 AND contact=1').get(id);
@@ -77,6 +87,65 @@ export function createProfiles(deps:SocialDeps):SocialService & {blocked(a:strin
     return {id,name:name(profile.name),avatar:cleanAvatar(profile.avatar),contactable:current.allowContact};
   }
 
+  // These separate panel URLs deliberately never return another player's
+  // owner-only response. Only an authenticated session can select an owner ID.
+  async function ownPanel(req:SocialRequest,panel:Panel){
+    const user=me(req);
+    if(req.method==='GET'){
+      switch(panel){
+        case 'customization':return ok(await customization.get(user.id));
+        case 'showcase':return ok(await showcase.get(user.id,false));
+        case 'achievements':return ok(await achievements.get(user.id,false));
+        case 'teams':return ok(await teams.get(user.id,false));
+      }
+    }
+    const raw=await req.body();
+    switch(panel){
+      case 'customization':return ok(await customization.set(user.id,raw));
+      case 'showcase':return ok(await showcase.set(user.id,raw));
+      case 'achievements':return ok(await achievements.set(user.id,raw));
+      default:return missing();
+    }
+  }
+  // One uniform not-found response prevents using optional sections to
+  // distinguish a blocked, private, missing, or non-opted-in public profile.
+  function requirePanelVisibility(id:string,viewer:string|undefined,panel:Panel){
+    const prefs=privacy(row(id));
+    if(!prefs.public||(viewer&&viewer!==id&&blocked(viewer,id))||
+      (panel==='achievements'&&!prefs.achievements))throw noPublicPlayer();
+  }
+  function permittedPanel(id:string,viewer:string|undefined,panel:Panel){
+    requirePanelVisibility(id,viewer,panel);
+    if(panel==='showcase'||panel==='teams'){
+      const appearance=customization.get(id);
+      // Appearance preferences and privacy are separate records in SQLite.
+      if((panel==='showcase'&&appearance.showGames!==true)||
+        (panel==='teams'&&appearance.showTeams!==true))throw noPublicPlayer();
+    }
+  }
+  async function publicPanel(req:SocialRequest,panel:Panel){
+    const id=code(req.query.get('code')),viewer=req.user?.id;
+    // Check the authoritative player record as well as the public index.
+    if(!await publicPlayer(id,viewer))throw noPublicPlayer();
+    permittedPanel(id,viewer,panel);
+    if(panel==='customization'){
+      const appearance=customization.get(id);
+      requirePanelVisibility(id,viewer,panel);
+      // Explicit allowlist: new owner-only settings must not accidentally
+      // become publicly visible if the customization module grows.
+      const {bio,tagline,pronouns,banner,pattern,theme,accent,showGames,showTeams}=appearance;
+      return ok({bio,tagline,pronouns,banner,pattern,theme,accent,showGames,showTeams});
+    }
+    const value=panel==='showcase'?await showcase.get(id,true):
+      panel==='achievements'?await achievements.get(id,true):await teams.get(id,true);
+    // Game/project source reads are asynchronous. A revocation during those
+    // reads must hide the section entirely, not return a cached payload.
+    // Keep the final gate synchronous so it cannot introduce another I/O
+    // window between projection and response.
+    permittedPanel(id,viewer,panel);
+    return ok(value);
+  }
+
   async function profileOwn(req:SocialRequest){
     const user=me(req), p=await myProfile(user);
     // Refresh only an existing index entry from the authoritative identity; reading
@@ -93,7 +162,14 @@ export function createProfiles(deps:SocialDeps):SocialService & {blocked(a:strin
         .run(user.id,name(user.name),+prefs.public,+prefs.discoverable,+prefs.achievements,+prefs.allowContact,Date.now());
       // Contact opt-out cancels pending requests. Mutual allies can be removed by
       // their own explicit action; a private profile is represented only by its already-known code.
-      if(!prefs.allowContact)db.prepare("DELETE FROM social_ally_relations WHERE status='pending' AND (a=? OR b=?)").run(user.id,user.id);
+      if(!prefs.allowContact){
+        db.prepare("DELETE FROM social_ally_relations WHERE status='pending' AND (a=? OR b=?)").run(user.id,user.id);
+        // The party service shares this SQLite transaction when installed.
+        // Standalone profile fixtures intentionally need no party schema.
+        if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='social_party_invites'").get()){
+          db.prepare('DELETE FROM social_party_invites WHERE invitee=?').run(user.id);
+        }
+      }
     });
     return profileOwn(req);
   }
@@ -238,6 +314,12 @@ export function createProfiles(deps:SocialDeps):SocialService & {blocked(a:strin
   }
 
   async function handle(req:SocialRequest){
+    if(req.parts.length===2&&isPanel(req.parts[1])){
+      const panel=req.parts[1];
+      if(req.parts[0]==='me'&&(req.method==='GET'||(req.method==='PUT'&&panel!=='teams')))return ownPanel(req,panel);
+      if(req.parts[0]==='player'&&req.method==='GET')return publicPanel(req,panel);
+      return missing();
+    }
     if(is(req,'GET','me'))return ok(await profileOwn(req));
     if(is(req,'PUT','me'))return ok(await updateOwn(req));
     if(is(req,'GET','player'))return ok(await detail(req));
