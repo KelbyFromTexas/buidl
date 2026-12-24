@@ -1,6 +1,8 @@
 // Genie engine core. No DOM access: THREE is passed in, so this file runs the same in the game frame
 // and in Node tests. See API.md.
 import { createKit } from './kit.js';
+import { createGraphics } from './graphics.js';
+import { createSurfaces } from './surfaces.js';
 import { gaitOf } from './rig.js';
 import { installRides } from './ride.js';
 import { installCore } from './core.js';
@@ -335,7 +337,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   };
 
   const world = {
-    THREE, scene, camera, renderer, headless,
+    THREE, scene, camera, renderer, headless, graphics: createGraphics(),
     me,
     players: new Map(),
     isHost: isHost ?? !transport,
@@ -1685,6 +1687,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     world.hud.text('board', [title, ...list.map(([name, score], i) => `${i + 1}. ${name}  ${score}`)].join('\n'), pos);
   };
 
+  world.surfaces = createSurfaces(world);
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.fx = createFx(world);

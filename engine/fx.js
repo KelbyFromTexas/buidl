@@ -1,7 +1,7 @@
 // Rendering extras on world.fx: water, emitters, lights, level of detail, instancing, pixel
 // sprites and tile maps. No DOM and no files, so everything also builds headless.
 
-const MAX_PARTICLES = 600;
+import { createParticleFx } from './particle-fx.js';
 const MAX_INSTANCES = 4000;
 
 export function createFx(world) {
@@ -9,75 +9,52 @@ export function createFx(world) {
   const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
   const vec = (at = [0, 0, 0]) => (Array.isArray(at) ? new THREE.Vector3(...at) : at.clone());
 
+  const surfaces = new Set();
+
   function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82 } = {}) {
-    const geometry = new THREE.PlaneGeometry(size, size, 48, 48).rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({ color, transparent: true, opacity, shininess: 90, flatShading: true }));
-    mesh.position.copy(vec(at));
-    mesh.receiveShadow = true;
-    const base = geometry.attributes.position.array.slice();
-    const cancel = world.every(0.05, () => {
-      const p = geometry.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const x = base[i * 3], z = base[i * 3 + 2];
-        p.setY(i, (Math.sin(x * 0.6 + world.time * 1.7) + Math.cos(z * 0.8 + world.time * 1.3)) * wave * 0.5);
+    const edges = world.graphics?.tier === 'low' ? 24 : 48;
+    const geometry = new THREE.PlaneGeometry(size, size, edges, edges).rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({
+      color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd,
+    }));
+    mesh.position.copy(vec(at)); mesh.receiveShadow = true;
+    const p = geometry.attributes.position, normal = geometry.attributes.normal;
+    p.setUsage(THREE.DynamicDrawUsage); normal.setUsage(THREE.DynamicDrawUsage);
+    const side = edges+1, heights = new Float32Array(side), slopes = new Float32Array(side);
+    let still = false;
+    function update() {
+      const reduced = !!world.graphics?.reducedMotion;
+      if (still && (reduced || !wave)) return;
+      still = reduced || !wave;
+      const t = reduced ? 0 : world.time, amp = wave*.5;
+      // Separable waves: evaluate each row and column just once. Analytic normals
+      // move the specular glint with the same crest without a face-normal rebuild.
+      for (let x=0; x<side; x++) {
+        const phase = p.getX(x)*.6+t*1.7;
+        heights[x]=Math.sin(phase)*amp; slopes[x]=-Math.cos(phase)*amp*.6;
       }
-      p.needsUpdate = true;
-    });
+      for (let z=0; z<side; z++) {
+        const phase = p.getZ(z*side)*.8+t*1.3;
+        const height = Math.cos(phase)*amp, slope = Math.sin(phase)*amp*.8;
+        for (let x=0; x<side; x++) {
+          const i=z*side+x, nx=slopes[x], k=1/Math.sqrt(1+nx*nx+slope*slope);
+          p.setY(i,heights[x]+height); normal.setXYZ(i,nx*k,k,slope*k);
+        }
+      }
+      p.needsUpdate = normal.needsUpdate = true;
+    }
+    update();
+    const cancel = world.every(.05, update);
     world.add(mesh);
-    return Object.assign(mesh, { stop: () => { cancel(); world.remove(mesh); geometry.dispose(); mesh.material.dispose(); } });
+    const stop = () => {
+      if (!surfaces.delete(stop)) return;
+      cancel(); world.remove(mesh); geometry.dispose(); mesh.material.dispose();
+    };
+    surfaces.add(stop);
+    return Object.assign(mesh, { stop });
   }
 
-  // a soft round dot, so particles are not squares
-  const dot = new THREE.DataTexture(new Uint8Array(32 * 32 * 4), 32, 32);
-  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
-    const d = Math.hypot(x - 15.5, y - 15.5) / 15.5;
-    dot.image.data.set([255, 255, 255, Math.round(255 * Math.max(0, Math.min(1, (1 - d) * 2.5)))], (y * 32 + x) * 4);
-  }
-  dot.needsUpdate = true;
-
-  // Fire, smoke, snow, sparkles, rain: one draw call per emitter.
-  const PRESETS = {
-    fire: { color: 0xff8a2a, rate: 60, life: 0.9, speed: 2.2, spread: 0.5, gravity: -1.5, size: 0.35, glow: true },
-    smoke: { color: 0x9a9aa6, rate: 14, life: 3, speed: 1.2, spread: 0.4, gravity: -0.3, size: 0.9 },
-    snow: { color: 0xffffff, rate: 90, life: 6, speed: 0.2, spread: 18, gravity: 1, size: 0.14 },
-    rain: { color: 0x9fc9ff, rate: 200, life: 1.2, speed: 0.1, spread: 18, gravity: 26, size: 0.08 },
-    sparkle: { color: 0xffe27a, rate: 24, life: 1.4, speed: 1, spread: 1.2, gravity: 0, size: 0.16, glow: true },
-  };
-  function emitter(kind = 'sparkle', options = {}) {
-    const o = { ...(Object.hasOwn(PRESETS, kind) ? PRESETS[kind] : PRESETS.sparkle), ...options };
-    const at = vec(o.at);
-    const rate = Math.min(400, Math.max(1, num(o.rate, 20)));
-    const count = Math.min(MAX_PARTICLES, Math.ceil(rate * o.life));
-    const position = new Float32Array(count * 3).fill(-1e4);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    const material = new THREE.PointsMaterial({ color: o.color, size: o.size, map: dot, transparent: true, opacity: 0.85, depthWrite: false,
-      blending: o.glow ? THREE.AdditiveBlending : THREE.NormalBlending });
-    const points = new THREE.Points(geometry, material);
-    points.frustumCulled = false;
-    const parts = Array.from({ length: count }, () => ({ age: Infinity, v: [0, 0, 0] }));
-    let owed = 0, next = 0, last = world.time;
-    const cancel = world.every(0.05, () => {
-      const dt = Math.min(0.1, world.time - last);
-      last = world.time;
-      for (owed += rate * dt; owed >= 1; owed--) {
-        const i = next++ % count;
-        // Math.random on purpose: particles are decoration and must not move world.rand()
-        const r = () => Math.random() - 0.5;
-        parts[i].age = 0;
-        parts[i].v = [r() * o.speed, o.speed * (0.5 + Math.random()), r() * o.speed];
-        position.set([at.x + r() * o.spread, at.y + (o.spread > 5 ? 10 : 0), at.z + r() * o.spread], i * 3);
-      }
-      parts.forEach((p, i) => {
-        if ((p.age += dt) > o.life) { position[i * 3 + 1] = -1e4; return; }
-        p.v[1] -= o.gravity * dt;
-        for (let k = 0; k < 3; k++) position[i * 3 + k] += p.v[k] * dt;
-      });
-      geometry.attributes.position.needsUpdate = true;
-    });
-    world.add(points);
-    return { object: points, at, stop: () => { cancel(); world.remove(points); geometry.dispose(); material.dispose(); } };
-  }
+  const { emitter, impact, trail, dispose: disposeParticles } = createParticleFx(world, vec);
 
   function light({ at = [0, 3, 0], color = 0xffd9a0, intensity = 30, range = 20, kind = 'point', target = [0, 0, 0] } = {}) {
     const l = kind === 'spot' ? new THREE.SpotLight(color, intensity, range, Math.PI / 6, 0.4) : new THREE.PointLight(color, intensity, range);
@@ -185,7 +162,8 @@ export function createFx(world) {
     return world.add(group);
   }
 
-  return { water, emitter, light, lod, instances, pixelTexture, sprite, tilemap,
+  return { water, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
+    dispose() { disposeParticles(); for (const stop of surfaces) stop(); },
     /** Screen effects, drawn by the browser only. */
     post({ bloom = 0.35, threshold = 1.1 } = {}) {
       bloom = num(bloom, 0.35);

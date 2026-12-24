@@ -232,6 +232,7 @@ export function createKit(world) {
   const pathList = []; // {mesh, lift}
   const plants = new Set(); // {mesh, list: [[x, z]]} instanced grass and flowers
   let skyParts = null;
+  let updateSky = null;
   let herds = 0;
 
   const cached = (key, make) => {
@@ -434,17 +435,45 @@ export function createKit(world) {
     for (let k = 0; k < heights.length; k++) {
       const x = geo.attributes.position.getX(k), z = geo.attributes.position.getZ(k);
       const a = noise(x / 11 + 90, z / 11 + 40), b = noise(x / 4.5, z / 4.5 + 70);
-      // narrow steps, so the patches have cartoon edges and not a blur
-      c.copy(base).lerp(light, smooth(0.57, 0.61, a)).lerp(dark, smooth(0.65, 0.69, b));
-      c.lerp(light, smooth(2.5, 9, heights[k]) * 0.6);
+      // Broad meadow patches plus fine mottling: visual only, never alter the collision grid.
+      c.copy(base).lerp(light, smooth(0.34, 0.76, a) * 0.7).lerp(dark, smooth(0.32, 0.82, b) * 0.65);
+      const row = Math.floor(k / (n + 1)), col = k % (n + 1);
+      const dx = heights[row * (n + 1) + Math.min(n, col + 1)] - heights[row * (n + 1) + Math.max(0, col - 1)];
+      const dz = heights[Math.min(n, row + 1) * (n + 1) + col] - heights[Math.max(0, row - 1) * (n + 1) + col];
+      c.lerp(dark, smooth(0.25, 1.5, Math.hypot(dx, dz) / (2 * cell)) * 0.35);
+      c.multiplyScalar(0.94 + noise(x * 0.65 + 7, z * 0.65 - 9) * 0.12);
       colors.set([c.r, c.g, c.b], k * 3);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const land = new THREE.Mesh(geo, toon(0xffffff, { vertexColors: true }));
+    const material = toon(0xffffff, { vertexColors: true });
+    // World-sized, derivative-filtered detail. No texture downloads, extra geometry or draw calls.
+    // Low tier retains the baked color patches without evaluating the fragment-noise hashes.
+    const grain = { value: world.graphics?.tier === 'low' ? 0 : 1 };
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.kitGroundGrain = grain;
+      shader.vertexShader = 'varying vec2 kitGroundUV;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n kitGroundUV = position.xz;');
+      shader.fragmentShader = `varying vec2 kitGroundUV;
+uniform float kitGroundGrain;
+float kitGrain(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  float a = fract(sin(dot(i,vec2(127.1,311.7)))*43758.5453);
+  float b = fract(sin(dot(i+vec2(1,0),vec2(127.1,311.7)))*43758.5453);
+  float c = fract(sin(dot(i+vec2(0,1),vec2(127.1,311.7)))*43758.5453);
+  float d = fract(sin(dot(i+vec2(1,1),vec2(127.1,311.7)))*43758.5453);
+  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+` + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  if (kitGroundGrain > 0.5) {
+    float detailFade = 1.0 - smoothstep(0.2, 0.9, max(fwidth(kitGroundUV.x), fwidth(kitGroundUV.y)) * 5.0);
+    if (detailFade > 0.0) diffuseColor.rgb *= 1.0 + (kitGrain(kitGroundUV * 5.0) - 0.5) * 0.13 * detailFade;
+  }`);
+    };
+    material.customProgramCacheKey = () => 'kit-ground-detail-v2';
+    const land = new THREE.Mesh(geo, material);
     land.receiveShadow = true;
     land.name = 'terrain';
     land.userData.scenery = true;
-    terrain = { mesh: land, size, span, n, cell, heights, height, paint: colors };
+    terrain = { mesh: land, size, span, n, cell, heights, height, paint: colors, grain };
     shape();
     scene.add(land);
     world.ground(height);
@@ -606,7 +635,7 @@ export function createKit(world) {
   function cloudGeometry(rand) {
     const b = builder();
     const puffs = [[0, 0, 0, 1], [-1.05, -0.25, 0.1, 0.72], [1.1, -0.2, -0.1, 0.78], [-0.45, 0.45, 0, 0.7], [0.55, 0.38, 0.1, 0.62], [-1.85, -0.45, 0, 0.45], [1.9, -0.45, 0.05, 0.46]];
-    for (const [x, y, z, r] of puffs) b.ball(r * (0.9 + rand() * 0.25), 0xffffff, { p: [x, y, z], seg: 16, rings: 12 });
+    for (const [x, y, z, r] of puffs) b.ball(r * (0.9 + rand() * 0.25), 0xffffff, { p: [x, y, z], seg: 12, rings: 8 });
     const geo = b.build();
     const pos = geo.attributes.position, col = geo.attributes.color;
     const low = new THREE.Color(0xc3e2ff), high = new THREE.Color(0xffffff), c = new THREE.Color();
@@ -616,6 +645,9 @@ export function createKit(world) {
       c.copy(low).lerp(high, smooth(-0.6, 0.45, pos.getY(i)));
       col.setXYZ(i, c.r, c.g, c.b);
     }
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
     return geo;
   }
   function sky(o = {}) {
@@ -623,25 +655,29 @@ export function createKit(world) {
     world.sky(top, bottom);
     scene.fog = new THREE.Fog(bottom, 80, 290);
     if (skyParts) {
+      const disposed = new Set();
       for (const part of skyParts) {
         world.remove(part);
         part.traverse((o) => {
           if (o.isLight) return o.dispose(); // the shadow map
           if (o.isInstancedMesh) o.dispose();
-          o.geometry?.dispose();
-          o.material?.dispose();
+          for (const resource of [o.geometry, ...(Array.isArray(o.material) ? o.material : [o.material])]) {
+            if (resource && !disposed.has(resource)) { resource.dispose(); disposed.add(resource); }
+          }
         });
       }
     }
     const rand = local();
-    const count = o.clouds === false ? 0 : typeof o.clouds === 'number' ? Math.min(60, o.clouds) : 22;
+    const count = o.clouds === false ? 0 : typeof o.clouds === 'number' ? (Number.isFinite(o.clouds) ? clamp(Math.floor(o.clouds), 0, 60) : 22) : 22;
 
     const light = o.light ?? 1;
     const hemi = new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25 * light);
     const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, 2.15 * light);
     sun.position.set(22, 34, 18);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.userData.graphicsShadow = true;
+    const shadowSize = world.graphics?.tier === 'balanced' ? 1024 : 2048;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.05;
     Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 110 });
@@ -649,18 +685,25 @@ export function createKit(world) {
     // the clouds, a fat round sun, and the job of keeping shadows around whoever is looking
     const heaven = new THREE.Group();
     const glow = new THREE.Mesh(new THREE.CircleGeometry(13, 32), new THREE.MeshBasicMaterial({ color: 0xfff3a8, fog: false, toneMapped: false }));
-    const halo = new THREE.Mesh(new THREE.RingGeometry(13, 22, 32), new THREE.MeshBasicMaterial({ color: 0xfff6c4, fog: false, toneMapped: false, transparent: true, opacity: 0.35, depthWrite: false }));
-    glow.position.set(150, 130, -260);
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(72, 72), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: false, toneMapped: false,
+      uniforms: { color: { value: new THREE.Color(0xfff6c4) } },
+      vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader: 'uniform vec3 color; varying vec2 vUv; void main(){float d=length(vUv-0.5)*2.0;float a=pow(max(0.0,1.0-d),3.0)*0.42;gl_FragColor=vec4(color,a);\n#include <colorspace_fragment>\n}',
+    }));
+    // The visible sun and its directional light share a direction, so shadows agree with the sky.
+    glow.position.copy(sun.position).normalize().multiplyScalar(330);
     glow.lookAt(0, 0, 0);
     halo.position.copy(glow.position);
     halo.quaternion.copy(glow.quaternion);
     heaven.add(glow, halo);
 
     const drift = new THREE.Group();
-    const cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
+    const cloudMat = count ? new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false }) : null;
     const dummy = new THREE.Object3D();
-    for (let v = 0; v < 2 && count; v++) {
-      const clouds = new THREE.InstancedMesh(cloudGeometry(rand), cloudMat, Math.ceil(count / 2));
+    for (let v = 0; v < Math.min(2, count); v++) {
+      const clouds = new THREE.InstancedMesh(cloudGeometry(rand), cloudMat, Math.floor((count + 1 - v) / 2));
+      clouds.name = 'kit-clouds';
       clouds.frustumCulled = false;
       for (let i = 0; i < clouds.count; i++) {
         const a = ((i * 2 + v + rand() * 0.7) / count) * TAU, d = 190 + rand() * 110;
@@ -673,23 +716,41 @@ export function createKit(world) {
       drift.add(clouds);
     }
     heaven.add(drift);
-    const eye = new THREE.Vector3();
+    const eye = new THREE.Vector3(), ahead = new THREE.Vector3();
     glow.frustumCulled = false;
-    glow.onBeforeRender = (renderer, s, camera) => {
+    updateSky = (camera) => {
       camera.getWorldPosition(eye);
       heaven.position.set(eye.x, 0, eye.z);
-      drift.rotation.y = world.time * 0.004;
+      if (!world.graphics?.reducedMotion) drift.rotation.y = world.time * 0.004;
       // keep the shadow box just ahead of the view
-      const ahead = camera.getWorldDirection(new THREE.Vector3());
-      const x = Math.round((eye.x + ahead.x * 14) / 2) * 2, z = Math.round((eye.z + ahead.z * 14) / 2) * 2;
+      camera.getWorldDirection(ahead);
+      const texel = 64 / sun.shadow.mapSize.x;
+      const x = Math.round((eye.x + ahead.x * 14) / texel) * texel, z = Math.round((eye.z + ahead.z * 14) / texel) * texel;
       sun.target.position.set(x, 0, z);
       sun.position.set(x + 22, 34, z + 18);
       sun.target.updateMatrixWorld();
+      sun.updateMatrixWorld();
+      heaven.updateMatrixWorld(true);
     };
+    glow.onBeforeRender = (renderer, s, camera) => updateSky(camera);
     skyParts = [hemi, sun, sun.target, heaven];
     for (const part of skyParts) part.userData.scenery = true;
     scene.add(...skyParts);
     return heaven;
+  }
+
+  // Soft baked ambient depth beneath foliage and at the foot of stones, retaining their palette.
+  function shadeNature(geo) {
+    geo.computeBoundingBox();
+    const { min, max } = geo.boundingBox;
+    const span = Math.max(0.01, max.y - min.y);
+    const p = geo.attributes.position, n = geo.attributes.normal, c = geo.attributes.color;
+    for (let i = 0; i < p.count; i++) {
+      const height = (p.getY(i) - min.y) / span;
+      const light = 0.82 + 0.12 * smooth(0, 0.8, height) + 0.06 * (n.getY(i) * 0.5 + 0.5);
+      c.setXYZ(i, c.getX(i) * light, c.getY(i) * light, c.getZ(i) * light);
+    }
+    return geo;
   }
 
   // ---------------- plants and stones ----------------
@@ -715,7 +776,7 @@ export function createKit(world) {
           }
         }
       }
-      return b.build();
+      return shadeNature(b.build());
     });
   }
   function tree(o = {}) {
@@ -744,7 +805,7 @@ export function createKit(world) {
         const d = Math.sqrt(Math.max(0.05, 0.4 - (h - 0.45) ** 2));
         b.ball(0.08, dots, { p: [Math.cos(a) * d, h, Math.sin(a) * d], seg: 7, rings: 5, line: false });
       }
-      return b.build();
+      return shadeNature(b.build());
     });
     const g = new THREE.Group();
     g.add(mesh(geo));
@@ -769,7 +830,7 @@ export function createKit(world) {
       const b = builder();
       b.add(stone(0.7), 0xaab4c8, { p: [0, 0.35, 0], r: [r(), r() * TAU, 0], s: [1.15, 0.75, 1] });
       b.add(stone(0.36), 0x98a2b8, { p: [0.75, 0.15, 0.3], r: [r(), r() * TAU, 0] });
-      return b.build();
+      return shadeNature(b.build());
     });
     const g = new THREE.Group();
     g.add(mesh(geo));
@@ -815,7 +876,7 @@ export function createKit(world) {
     });
     m.computeBoundingSphere();
     m.receiveShadow = true;
-    m.onBeforeRender = () => { time.value = world.time; };
+    m.onBeforeRender = () => { if (!world.graphics?.reducedMotion) time.value = world.time; };
     const entry = { mesh: m, list };
     plants.add(entry);
     m.addEventListener('removed', () => plants.delete(entry));
@@ -1654,6 +1715,10 @@ export function createKit(world) {
   const api = {
     toon: (color, opts) => toon(color, opts),
     sky,
+    updateGraphics(camera) {
+      if (terrain) terrain.grain.value = world.graphics?.tier === 'low' ? 0 : 1;
+      updateSky?.(camera);
+    },
     terrain: makeTerrain,
     path: paths,
     tree,
