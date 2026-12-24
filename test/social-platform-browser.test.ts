@@ -120,7 +120,9 @@ test('real browser community navigation, discovery, privacy, parties, chat, even
   // journey never loads game renderers, keeping browser QA bounded.
   await nav(page,'Live worlds');
   await page.getByRole('link',{name:/Play game|Join game/}).first().click();
-  await page.getByRole('button',{name:'Feedback',exact:true}).click();
+  const feedback=page.getByRole('button',{name:'Feedback',exact:true}),more=page.getByRole('button',{name:'More',exact:true});
+  await feedback.or(more).first().waitFor();if(!await feedback.isVisible())await more.click(); // a narrow toolbar keeps it under More
+  await feedback.click();
   const board=page.getByRole('region',{name:'Creator and player community'});
   await board.getByLabel('Title',{exact:true}).fill('Release update');
   await board.getByLabel('Public update').fill('Relay expedition is ready for the community.');
@@ -134,7 +136,9 @@ test('real browser community navigation, discovery, privacy, parties, chat, even
   await board.getByText('Release v1',{exact:true}).waitFor();
   await capture(page,'creator-feedback-desktop');say('public announcement, player feedback, vote, owner status and release visible in Play');
   await page.getByRole('complementary',{name:'Creator updates & feedback'}).getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'Chat',exact:true}).click();
+  const chatButton=page.getByRole('button',{name:'Chat',exact:true});
+  if(!await chatButton.isVisible())await more.click();
+  await chatButton.click();
   // Chat controls below are exercised against the real server; no interception.
   await page.getByRole('button',{name:'Open game chat',exact:true}).click();
   const chat=page.getByRole('region',{name:'Public game conversation'});

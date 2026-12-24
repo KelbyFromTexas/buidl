@@ -134,6 +134,35 @@ test('only explicit new games and objective systems require contracts, not visua
   for(const idea of ['Make a 3D kart racing game','Create a platformer','Implement a checkpoint system','Add a win condition']) assert.equal(requiresGameplayContract(idea),true,idea);
   for(const idea of ['make the sky blue','make this game look better','design a game UI','add a score HUD','make a pretty game logo','create a character for a game','generate a game asset','improve the gameplay']) assert.equal(requiresGameplayContract(idea),false,idea);
 });
+test('a whole new game named only by its genre needs a goal check; its parts and looks do not', () => {
+  for (const idea of ['make me a shooter', 'Make shooters', 'build an fps', 'create a first-person shooter.', 'make me an obstacle course', 'Make obstacle courses!',
+    'make an obby', 'generate obbies', 'build a tycoon', 'I want a tycoon where I sell lemonade', 'create a clicker', 'design a pet sim', 'make a pet simulator',
+    'make tag', 'make a freeze tag with friends', 'create hide and seek', 'build me a tower defense', 'design a tower defence', 'create a party game',
+    'I want party games', 'make a maze', 'generate mazes for kids', 'make a quiz about space', 'create quizzes', 'make me a fun zombie shooter, please',
+    'I want to make an obby with lava', 'make a shooter game', 'make a low poly shooter', 'make a 3d fps']) assert.equal(requiresGameplayContract(idea), true, idea);
+  for (const idea of ['make a shooter crosshair', 'create a tycoon poster', 'make the obstacle course harder', 'add a maze to the garden', 'make a tag line',
+    'design a pet for my game', 'make a name tag', 'make the shooter faster', 'make my obby prettier', 'create a maze texture', 'design a quiz menu',
+    'make a gun for the shooter', 'add a shooter', 'make a sign that says tag', 'build a wall around the maze', 'make a maze in the garden',
+    'make a poster of an fps', 'create an obstacle course thumbnail', 'generate a clicker button', 'design a tycoon logo', 'make it harder to tag',
+    'I want the quiz to be longer', 'make a shooter game menu', 'make zombies for my tower defense',
+    'I want 60 fps', 'I want better fps', 'make stable 60 fps', 'make a dog tag']) assert.equal(requiresGameplayContract(idea), false, idea);
+});
+test('a short genre wish sends a candidate without a goal check back to be fixed', async (t) => {
+  await fixtureEnvironment(t);
+  const requests: any[] = [], seen: string[] = [];
+  const client = fakeClient([
+    {stop:'tool_use',content:[tool('write_game',{code:removed})]},
+    {stop:'end_turn',content:[say('Done')]},
+    {stop:'tool_use',content:[tool('write_game',{code:fixed})]},
+    {stop:'end_turn',content:[say('Fixed')]},
+  ], requests);
+  client.messages.create = () => assert.fail('a whole new game is not classified');
+  const result = await grantWish(wish({wish:'Make me an obstacle course'}), {client, test: async (c) => { seen.push(c); return readPlaytest(c) ? observed('Earn score','passed') : plain; }});
+  assert.equal(result.code, fixed);
+  assert.deepEqual(seen, [fixed]); // the one without a goal check is sent back before a browser is opened
+  assert.match(JSON.stringify(requests[0].messages), /requires a valid declarative gameplay playtest contract/);
+  assert.match(JSON.stringify(requests[2].messages), /playtest contract is required/);
+});
 test('cached candidate is revalidated locally before returning the same source',async(t)=>{
   await fixtureEnvironment(t);const o=wish();
   await remember(await cacheKey(o),'other',{code:fixed,summary:'Cached'});

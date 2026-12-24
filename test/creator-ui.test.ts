@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { discoverFrom, discoverPath, defaultView, filterProjects, markOpened, projectStatus, publicWorlds, readLaunch, launchEntry, launchIdeas, launchRunId, readOnboarding, readRecent, readView, uniqueProjects, writeLaunch, writeOnboarding, writeView, clearLaunch } from '../web/src/creator-state.ts';
+import { discoverFrom, discoverPath, defaultView, filterProjects, markOpened, projectStatus, publicWorlds, readLaunch, launchEntry, launchIdeas, launchRunId, readOnboarding, readRecent, readView, uniqueProjects, writeLaunch, writeOnboarding, writeView, clearLaunch, deletedNote } from '../web/src/creator-state.ts';
 import type { Game } from '../web/src/api.ts';
 import { validateDiscovery, matchesDiscovery, noDiscoveryFilters, readDiscovery } from '../sdk/discovery.ts';
 
@@ -68,4 +68,38 @@ test('initial AI generation always makes a tracked UUID, even on hosts without r
   assert.match(launchRunId(),/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   const fake={getRandomValues(bytes:Uint8Array){bytes.fill(0xff);return bytes;}} as unknown as Crypto;
   assert.equal(launchRunId(fake),'ffffffff-ffff-4fff-bfff-ffffffffffff');
+});
+
+test('the playing-now sort is kept in the address',()=>{
+  assert.equal(discoverFrom('?sort=playing').sort,'playing');
+  const filter=discoverFrom('?q=race&sort=playing&origin=remix');
+  assert.equal(discoverPath(filter),'/?origin=remix&q=race&sort=playing');
+  assert.deepEqual(discoverFrom(discoverPath(filter).split('?')[1]!),filter);
+});
+
+test('the delete note survives a reload, rejects damaged values and works with blocked or full storage',()=>{
+  const s=memory(), note={id:'aaaaaaaaaa',title:'My world'};
+  const before=deletedNote(()=>s);assert.equal(before.current,null);assert.equal(before.takeFresh(),false);
+  before.current=note;
+  assert.equal(before.takeFresh(),true);assert.equal(before.takeFresh(),false);
+  const reloaded=deletedNote(()=>s);assert.deepEqual(reloaded.current,note);assert.equal(reloaded.takeFresh(),false);
+  reloaded.current=null;assert.equal(deletedNote(()=>s).current,null);
+  const key='buidl.creator.v1.deleted';
+  for(const bad of ['not json','null','[]','"x"',JSON.stringify({id:'short',title:'x'}),JSON.stringify({id:'../../../ab',title:'x'}),JSON.stringify({id:note.id}),JSON.stringify({id:note.id,title:''}),JSON.stringify({id:note.id,title:'x'.repeat(101)}),JSON.stringify({id:note.id,title:7})]){
+    s.setItem(key,bad);assert.equal(deletedNote(()=>s).current,null,bad);
+  }
+  s.setItem(key,JSON.stringify({...note,extra:'dropped'}));assert.deepEqual(deletedNote(()=>s).current,note);
+  const refuse=()=>{throw new Error('blocked');};
+  for(const storage of [refuse,()=>undefined,()=>({getItem:refuse,setItem:refuse,removeItem:refuse})]){
+    const blocked=deletedNote(storage);assert.equal(blocked.current,null);blocked.current=note;assert.deepEqual(blocked.current,note);blocked.current=null;assert.equal(blocked.current,null);
+  }
+  // the first account shown the note keeps it, and showing it is not a new delete
+  const shared=memory(), tab=deletedNote(()=>shared);
+  tab.current={...note};tab.takeFresh();
+  assert.equal(tab.claim(tab.current!,'g_first'),true);assert.equal(tab.takeFresh(),false);
+  assert.equal(tab.claim(tab.current!,'g_second'),false);
+  const again=deletedNote(()=>shared);
+  assert.equal(again.claim(again.current!,'g_second'),false);assert.equal(again.claim(again.current!,'g_first'),true);
+  const full=memory(), over=deletedNote(()=>({...full,setItem:refuse}));
+  over.current=note;assert.deepEqual(over.current,note);
 });

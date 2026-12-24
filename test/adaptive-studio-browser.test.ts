@@ -51,7 +51,7 @@ for(const automatic of [false,true]) test(automatic?'Automatic creator roadmap e
     await page.goto(s.appOrigin+'/g/'+id+'?studio=adaptive');
   }else{
   await page.goto(s.appOrigin+'/create');
-  await page.getByRole('heading',{name:'Creation method'}).waitFor();
+  await page.getByRole('radio',{name:'Build by hand'}).waitFor();
   await page.locator('input[value=manual]').check();
   const revealIdea=page.getByRole('button',{name:'Save an idea for later'});if(await revealIdea.isVisible())await revealIdea.click();
   await page.getByLabel('Describe your game').fill('A small exploration and collection game with a clear objective.');

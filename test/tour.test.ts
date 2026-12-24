@@ -93,13 +93,14 @@ test('tour: a first visitor presses only what the arrow points at and ends with 
     const say = (button: string) => card.getByRole('button', { name: button, exact: true }).click();
 
     await page.goto(s.appOrigin);
+    // In the room the greeting is simply there; where it would cover something it waits as a round button.
+    const genie = page.getByRole('button', { name: 'Need a hand?' });
+    await genie.or(card).first().waitFor(); if (await genie.isVisible()) await genie.click();
     await step('Hi! I’m Genie.');
     await say('Yes, show me!');
     await step('Let’s make a game!', 'create'); await press('create');
-    await step('Pick a world', 'worlds'); await say('I picked one!');
     await step('Give it a name', 'name'); await page.getByLabel('Game name').fill('Sheep land'); await say('I named it!');
     await step('Ready?', 'make'); await press('make');
-    await step('Who are you?', 'guest'); await press('guest');
     await step('This is YOUR world!', 'game'); await say('I walked around!');
     await step('Now let’s change it', 'more');
     // a reload in the middle goes on where it was, and leaving the game offers the way back
@@ -121,7 +122,7 @@ test('tour: a first visitor presses only what the arrow points at and ends with 
     await say('Keep building');
     await card.waitFor({ state: 'detached' });
     // answered once: it does not come back by itself, but it does when asked
-    await page.goto(s.appOrigin); await page.locator('#landing-title').waitFor(); await page.waitForTimeout(600);
+    await page.goto(`${s.appOrigin}/#site`); await page.locator('#landing-title').waitFor(); await page.waitForTimeout(600);
     assert.equal(await card.count(), 0);
     await page.getByRole('button', { name: 'New here? Show me how' }).click();
     await step('Let’s make a game!', 'create'); await say('Stop the tour');

@@ -110,7 +110,7 @@ test('strangers wish from the pool and from nothing else', async () => {
     assert.equal((await api('pool', ann)).json.left, '4.79');
 
     const no = async (r: Promise<{ status: number; text: string }>, why: RegExp) => { const { status, text } = await r; assert.equal(status, 403); assert.match(text, why); };
-    await no(wish(guest, guests), /Sign in with email or a wallet/);
+    await no(wish(guest, guests), /Sign in with Google, email or a wallet/);
     assert.equal((await wish(bob)).status, 404, 'a draft of somebody else is not even there');
     const key = (await api('keys', ann, { name: 'bot', scopes: ['read', 'wish'], dayLimit: '2' })).json;
     await no(wish(key.key), /not with a key/);

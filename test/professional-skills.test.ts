@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadSkillCatalog, validatePack, selectSkills, renderSkillGuidance, professionalGuidance, professionalContext, MAX_SELECTED_SKILLS, MAX_SKILL_GUIDANCE_BYTES, PROFESSIONAL_BASELINE } from '../genie/professional-skills.ts';
+import { readFile } from 'node:fs/promises';
+import { loadSkillCatalog, validatePack, selectSkills, renderSkillGuidance, professionalGuidance, professionalContext, MAX_SELECTED_SKILLS, MAX_SKILL_GUIDANCE_BYTES, PROFESSIONAL_BASELINE, singular } from '../genie/professional-skills.ts';
 import type { CatalogSkill, Discipline } from '../genie/professional-skills.ts';
 import { systemPrompt } from '../genie/prompt.ts';
 import { planSteps } from '../genie/plan.ts';
@@ -77,6 +78,54 @@ test('every built-in skill can actually reach the bounded model prompt from at l
   const missed:string[]=[];
   for(const skill of skills){let reached=false;for(const trigger of skill.triggers){const ctx=await professionalContext(trigger);if(ctx.included.some(s=>s.id===skill.id)){reached=true;break;}}if(!reached)missed.push(skill.id);}
   assert.deepEqual(missed,[]);
+});
+
+const GENRES = {
+  'design-shooters': ['make me a shooter', 'I want shooters with my friends', 'build a blaster game', 'make an fps', 'shooting games please'],
+  'design-obstacle-courses': ['make me an obstacle course', 'obstacle courses with lava', 'build an obby', 'I love obbies', 'obstacle runs for kids'],
+  'design-tycoon': ['make a lemonade tycoon', 'build tycoons for me', 'a cookie clicker', 'clickers are fun', 'make idle games'],
+  'design-pet-games': ['I want a pet game', 'pets that follow me', 'puppies to look after', 'raise a kitten', 'a creature collecting game'],
+  'design-tag-hide-seek': ['let us play tag', 'make tag games', 'hide and seek in a forest', 'freeze tag with friends', 'a game with a seeker'],
+  'design-party-minigames': ['make a party game', 'party games for friends', 'some mini games', 'one minigame', 'add minigames'],
+} as const;
+
+test('every newcomer genre picks its own playbook first among design, singular or plural, within the byte limit', async () => {
+  const { skills } = await loadSkillCatalog();
+  for (const [id, wishes] of Object.entries(GENRES)) for (const q of wishes) {
+    const ctx = await professionalContext(q);
+    assert.equal(selectSkills(skills, q).find(s => s.discipline === 'design')?.id, id, q);
+    assert.ok(ctx.included.some(s => s.id === id) && ctx.text.includes(`[${id}]`), q);
+    assert.ok(Buffer.byteLength(ctx.text) <= MAX_SKILL_GUIDANCE_BYTES, q);
+  }
+});
+
+test('plural and singular match each other, but only as whole words', async () => {
+  for (const [from, to] of [['shooters','shooter'],['courses','course'],['races','race'],['puppies','puppy'],['bosses','boss'],['boxes','box'],['matches','match'],['quizzes','quiz'],['zombies','zombie'],['menus','menu'],['caches','cache'],['axes','axe']]) assert.equal(singular(from!), to, from);
+  for (const word of ['boss','chess','tennis','glass','status','physics','fps','rts','gas']) assert.equal(singular(word), word);
+  const car = [sample('art','car',['car']), sample('design','pet',['pet']), sample('design','tag',['tag'])];
+  assert.deepEqual(selectSkills(car, 'cartoon carpet petals on a stage'), []);
+  assert.equal(selectSkills(car, 'cars')[0]?.id, 'art-car');
+  assert.equal(selectSkills([sample('art','cars',['cars'])], 'one car')[0]?.id, 'art-cars');
+  const { skills } = await loadSkillCatalog();
+  for (const q of ['cartoon', 'carpet', 'petal', 'stage', 'boss', 'chess', 'tennis', 'glass', 'make the name tags bigger', 'keep it at 60 fps', 'fix fps drops', 'improve the fps', 'the fps is low', 'boost fps', 'a dog tag']) {
+    assert.deepEqual(selectSkills(skills, q).filter(s => s.id in GENRES).map(s => s.id), [], q);
+  }
+});
+
+test('the genre playbooks only name engine functions that the engine reference documents', async () => {
+  const api = await readFile(new URL('../engine/API.md', import.meta.url), 'utf8');
+  const documented = (owner: string, name: string) => new RegExp(`\\b${owner}\\.${name}\\b|\`${name}\\(`).test(api)
+    // the fields of world.controller are documented as rows of a table
+    || (owner === 'controller' && api.includes(`| \`${name}\` |`));
+  const { skills } = await loadSkillCatalog();
+  let names = 0;
+  for (const skill of skills.filter(s => s.id in GENRES)) {
+    for (const [chain] of [...skill.guidance, ...skill.checks].join('\n').matchAll(/\b(?:world|kit|hud)(?:\.[A-Za-z_]\w*)+/g)) {
+      const parts = chain.split('.').filter(part => !/^[xyz]$/.test(part)); // vector axes are not engine names
+      for (let i = 1; i < parts.length; i++) { names++; assert.ok(documented(parts[i - 1]!, parts[i]!), `${skill.id}: ${chain}`); }
+    }
+  }
+  assert.ok(names > 60, String(names));
 });
 
 const say=(text:string)=>({type:'text',text});
