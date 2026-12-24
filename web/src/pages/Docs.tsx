@@ -32,7 +32,7 @@ const PARTS: [string, string, ReactNode][] = [
     </ul>
     <p>Her work is paid for from daily wishes or from the game’s own budget. Bigger wishes use more of a budget than small ones. Wishes are open to a limited group for now; everything you can do by hand is open to everybody.</p>
   </>],
-  ['genre-mods', 'Genre mod library', <><p>Find all built-in gameplay foundations in the <Link href="/mods">Mods library</Link>, choose a starter bundle, and bring it into Create.</p><GenreModsCatalog/></>],
+  ['genre-mods', 'Genre mod library', <><p>Find all built-in gameplay foundations in the <Link href="/packs">Packs marketplace</Link>, choose a starter bundle, and bring it into Create.</p><GenreModsCatalog/></>],
   ['studio', 'The studio', <>
     <dl>
       <dt>Edit world</dt><dd>Place, move and change things by hand.</dd>

@@ -3,6 +3,7 @@ import { api, type Asset, type Game, type Pack } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
+import { GenreModsCatalog } from '../GenreModsCatalog.tsx';
 import '../sitewide-market-dev.css';
 
 export const LICENSES: Record<string, { name: string; means: string; url: string }> = {
@@ -26,7 +27,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
   const [searching, setSearching] = useState(true);
 
   const fail = (e: unknown) => { if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e)); };
-  useEffect(() => { document.title = 'Marketplace · BUIDL'; }, []);
+  useEffect(() => { document.title = 'Packs · Pump Engine'; }, []);
   useEffect(() => {
     if (restoring) return;
     let gone = false;
@@ -67,10 +68,15 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
         <div>
           <p className="market-kicker"><span /> Creator marketplace</p>
           <h1>Packs<span aria-hidden="true">.</span></h1>
-          <p className="market-lead">Models, pictures, sounds and add-ons that people share. Put them in any of your games.</p>
+          <p className="market-lead">Explore official gameplay packs and community-made models, pictures, sounds and add-ons. Build on proven mechanics in your own games.</p>
         </div>
-        <div className="market-heading-callout"><span className="market-overline">BUILD TOGETHER</span><p>Find reusable content or share your own work. Review the licence and requested terms before adding a pack.</p><Link href="/mods">Explore built-in game mods ↗</Link></div>
+        <div className="market-heading-callout"><span className="market-overline">BUILD TOGETHER</span><p>Find reusable content or share your own work. Review the licence and requested terms before adding a pack.</p><div className="row wrap"><a href="#built-in-packs">Official gameplay packs ↓</a><a href="#community-packs">Community packs ↓</a></div></div>
       </header>
+      <section id="built-in-packs" className="market-built-in-packs" aria-labelledby="official-pack-heading">
+        <div className="market-result-heading"><h2 id="official-pack-heading">Built-in gameplay packs</h2><p className="muted">Free with the engine · no library import needed</p></div>
+        <GenreModsCatalog standalone packShelf/>
+      </section>
+      <section id="community-packs" className="market-community-packs" aria-labelledby="community-pack-heading">
       {error && <Notice bad>{error}</Notice>}
       {said && <Notice>{said.text} {said.game && <Link href={`/g/${said.game}`}>Open the game</Link>}</Notice>}
       <div className="row wrap find market-toolbar">
@@ -84,7 +90,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
         <button className="primary market-share-button" aria-expanded={making} aria-controls={making ? 'market-share-form' : undefined} onClick={() => requireUser().then(() => setMaking((m) => !m), fail)}>Share a pack</button>
       </div>
       {making && <MakePack games={games} onDone={(p) => { setMaking(false); setSaid({ text: `${p.title} is shared.` }); setRevision((n) => n + 1); }} />}
-      <div className="market-result-heading"><h2>Community packs</h2><p className="muted" role="status">{searching ? (packs ? 'Updating packs…' : 'Loading packs…') : packs ? `${packs.length} ${packs.length === 1 ? 'pack' : 'packs'} shown` : 'Packs unavailable'}</p></div>
+      <div className="market-result-heading"><h2 id="community-pack-heading">Community packs</h2><p className="muted" role="status">{searching ? (packs ? 'Updating packs…' : 'Loading packs…') : packs ? `${packs.length} ${packs.length === 1 ? 'pack' : 'packs'} shown` : 'Packs unavailable'}</p></div>
       {!searching && packs?.length === 0 && <div className="market-empty"><span className="market-empty-symbol" aria-hidden="true">◇</span><h3>{q ? 'No matching packs' : 'An open shelf'}</h3><p className="muted">{q ? 'No pack matches that.' : 'Nobody has shared a pack yet. Yours could be first.'}</p>{q && <button onClick={() => setQ('')}>Clear search</button>}</div>}
       {!searching && !packs && error && <div className="market-empty"><h3>Marketplace unavailable</h3><p className="muted">Try again to load the community packs.</p><button onClick={() => setRevision(n => n+1)}>Retry</button></div>}
       {searching && !packs && <div className="market-loading" aria-hidden="true"><div /><div /><div /></div>}
@@ -119,6 +125,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
           );
         })}
       </div>
+      </section>
     </main>
   );
 }
