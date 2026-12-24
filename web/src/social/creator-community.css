@@ -1,0 +1,24 @@
+.creator-community{display:grid;gap:12px;min-width:0;color:var(--text,#e7edf4);font-size:.9rem}
+.creator-community .cc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.creator-community :is(h3,h4,h5,p){margin:0}
+.creator-community h3{font-size:1.13rem}
+.creator-community h4{font-size:1rem}
+.creator-community h5{font-size:.97rem}
+.creator-community p,.creator-community small,.creator-community time,.creator-community .cc-note{color:var(--muted,#a8b5c6);overflow-wrap:anywhere}
+.creator-community .cc-box{min-width:0;display:grid;gap:10px;padding:14px;border-radius:12px;border:1px solid rgba(149,174,197,.22);background:rgba(13,22,35,.45)}
+.creator-community .cc-form{display:grid;gap:8px;min-width:0}
+.creator-community :is(label,.cc-status-edit){display:grid;gap:5px;min-width:0;font-size:.85rem}
+.creator-community .cc-toggle{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer}
+.creator-community :is(textarea,input:not([type=checkbox]),select){width:100%;min-width:0;box-sizing:border-box;padding:9px;border:1px solid rgba(149,174,197,.3);border-radius:8px;background:rgba(4,12,23,.7);color:inherit;font:inherit}
+.creator-community textarea{resize:vertical}
+.creator-community button{min-height:44px;max-width:100%;white-space:normal;align-self:start}
+.creator-community .cc-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.creator-community .cc-list>li{display:grid;min-width:0;gap:7px;padding:10px;border:1px solid rgba(149,174,197,.16);border-radius:8px;background:rgba(11,22,33,.45)}
+.creator-community .cc-content{color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.creator-community .cc-feedback-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.creator-community .cc-status{display:inline-flex;width:max-content;max-width:100%;border:1px solid rgba(149,174,197,.3);border-radius:999px;padding:3px 8px;color:#c9d4e0;font-size:.75rem;font-weight:600}
+.creator-community .cc-status[data-status=planned],.creator-community .cc-status[data-status=in-progress]{color:#f2c66c;border-color:#bb965d}
+.creator-community .cc-status[data-status=released]{color:#92e1ce;border-color:#4dbaab}
+.creator-community .cc-error{color:#ffc4b8;padding:8px;border:1px solid #9d615a;border-radius:8px}
+.creator-community .cc-releases>li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.creator-community :is(button,input,select,textarea):focus-visible{outline:2px solid #75d5c6;outline-offset:2px}
