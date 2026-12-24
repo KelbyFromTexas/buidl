@@ -153,6 +153,12 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
             await shellFits(page, label);
           };
           await stable(`${profile.label} Studio Simple`);
+          const quality=page.getByRole('combobox',{name:'Graphics quality'});
+          assert.equal(await quality.inputValue(),'auto');
+          await quality.selectOption('low');
+          await frame.waitForFunction(()=> (window as any).__genie.graphics?.playerQuality==='low',undefined,{timeout:15000});
+          await stable(`${profile.label} quality change retained Studio frame`);
+          assert.equal(await page.evaluate(()=>localStorage.getItem('pump-engine.graphics-quality')),'low');
           await page.locator('.creator-viewport').scrollIntoViewIfNeeded();
           await save(page, `${profile.label}-studio`);
           phase('Studio running; Simple viewport passed');
@@ -187,7 +193,13 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
           continue;
         }
         if (name === 'play') {
-          const { frame } = await runningFrame(page, 'iframe[title="Game"]');
+          const { node,frame } = await runningFrame(page, 'iframe[title="Game"]');
+          const quality=page.getByRole('combobox',{name:'Graphics quality'});
+          assert.equal(await quality.inputValue(),'low');
+          await frame.waitForFunction(()=> (window as any).__genie.graphics?.playerQuality==='low',undefined,{timeout:15000});
+          await quality.selectOption('auto');
+          await frame.waitForFunction(()=> (window as any).__genie.graphics?.playerQuality==='auto',undefined,{timeout:15000});
+          assert.ok(await node.evaluate(e=>e.isConnected),'published quality setting replaced frame');
           if (profile.label === 'desktop') {
             await frame.locator('#view').click();
             assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'IFRAME');

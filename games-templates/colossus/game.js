@@ -1,4 +1,4 @@
-// @buidl-art {"version":1,"style":"Dramatic fantasy arena with a huge faceted rock guardian and glowing chest core.","palette":{"base":"#5a4a6e","secondary":"#140c33","accent":"#80ffdb","goal":"#ff7a45","danger":"#ff3b30"},"forms":"Angular stone guardian, broken cylindrical pillars and faceted mountain silhouette.","lighting":"Twilight purple/pink sky, warm sun, blue rim and fiery core emissive.","motion":"Heavy telegraphed attacks, readable wind-up and openings, grounded impact.","effects":"Red warning rings, fiery meteors, amber expanding shockwave, cyan environmental crystals.","audio":"Hit, coin, jump and boom cues tied to impact or reward; win/lose feedback.","hud":"Top boss HP and tip, bottom player HP, top-left team stats; center only major outcomes."}
+// @buidl-art {"version":1,"style":"Dramatic fantasy arena with a huge faceted rock guardian and glowing chest core.","palette":{"base":"#5a4a6e","secondary":"#140c33","accent":"#80ffdb","goal":"#ff7a45","danger":"#ff3b30"},"forms":"Layered mineral seams, a weathered bronze chest socket and broken pillars against serrated ridgelines.","lighting":"Twilight purple/pink sky, warm sun, blue rim, subtle bronze reflections and fiery core emissive.","motion":"Heavy telegraphed attacks, readable wind-up and openings, grounded impact.","effects":"Red warning rings, fiery meteors, amber expanding shockwave, cyan environmental crystals.","audio":"Hit, coin, jump and boom cues tied to impact or reward; win/lose feedback.","hud":"Top boss HP and tip, bottom player HP, top-left team stats; center only major outcomes."}
 import * as THREE from 'three';
 
 // ---------------------------------------------------------------- tuning
@@ -32,9 +32,53 @@ function part(parent, geometry, material, x, y, z) {
   return m;
 }
 
+// Clip the existing stone facets along uneven mineral beds. This only splits
+// faces: the silhouette, feet positions, weak point and aiming bounds don't move.
+// One reusable geometry and three shared tints serve the whole guardian.
+let strata, stratumMaterials;
+function guardianStone() {
+  const g = new THREE.DodecahedronGeometry(1);
+  const verts = g.attributes.position, positions = [], colors = [];
+  const beds = [-Infinity, -0.42, -0.35, 0.18, 0.28, Infinity];
+  const tones = [0xb6b5c3, 0xdad1c7, 0xe7e2e0, 0xf6eddb, 0xffffff].map(n => new THREE.Color(n));
+  const level = p => p.y + p.x * 0.25 - p.z * 0.16;
+  function clip(poly, height, above) {
+    if (!Number.isFinite(height)) return poly;
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const da = level(a) - height, db = level(b) - height;
+      const inside = above ? da >= 0 : da <= 0;
+      if (inside) out.push(a);
+      if (inside !== (above ? db >= 0 : db <= 0)) out.push(a.clone().lerp(b, da / (da - db)));
+    }
+    return out;
+  }
+  for (let i = 0; i < verts.count; i += 3) {
+    const face = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(verts, i + k));
+    for (let b = 0; b < tones.length; b++) {
+      const poly = clip(clip(face, beds[b], true), beds[b + 1], false);
+      for (let k = 1; k + 1 < poly.length; k++) for (const p of [poly[0], poly[k], poly[k + 1]]) {
+        positions.push(p.x, p.y, p.z); colors.push(tones[b].r, tones[b].g, tones[b].b);
+      }
+    }
+  }
+  g.dispose();
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  out.computeVertexNormals();
+  return out;
+}
+
 function rock(parent, material, r, x, y, z, sx = 1, sy = 1, sz = 1) {
-  const m = part(parent, new THREE.DodecahedronGeometry(r), material, x, y, z);
-  m.scale.set(sx, sy, sz);
+  let tint = stratumMaterials.get(material);
+  if (!tint) {
+    tint = material.clone(); tint.vertexColors = true;
+    stratumMaterials.set(material, tint);
+  }
+  const m = part(parent, strata, tint, x, y, z);
+  m.scale.set(sx * r, sy * r, sz * r);
   m.rotation.set(x * 0.7, y * 0.3, z);
   return m;
 }
@@ -43,11 +87,16 @@ function buildScene(world) {
   const { scene, rand } = world;
   world.sky(0x140c33, 0xd96a6a);
   scene.fog = new THREE.Fog(0xa4506a, 50, 150);
+  // Indirect twilight illumination only: retain the authored sky and key lights.
+  world.surfaces.environment('dusk');
+  scene.environmentIntensity = 0.42;
   scene.add(new THREE.HemisphereLight(0xaab4ff, 0x4a2a3a, 1.4));
   const sun = new THREE.DirectionalLight(0xffc49a, 2.6);
   sun.position.set(16, 30, 22);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.userData.graphicsShadow = true;
+  const shadowSize = world.graphics.tier === 'balanced' ? 1024 : 2048;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, far: 100 });
   scene.add(sun);
   const rim = new THREE.DirectionalLight(0x8fb4ff, 1.1);
@@ -61,13 +110,18 @@ function buildScene(world) {
     ring.rotation.x = -Math.PI / 2;
     ring.castShadow = false;
   }
-  // scattered flagstones
-  for (let i = 0; i < 70; i++) {
-    const a = rand() * Math.PI * 2, d = 5 + rand() * 23;
-    const s = part(scene, new THREE.CylinderGeometry(0.5 + rand() * 1.2, 0.6 + rand() * 1.2, 0.06, 6), stone(rand() < 0.5 ? 0x695880 : 0x4d3f62), Math.cos(a) * d, 0.02 + rand() * 0.01, Math.sin(a) * d);
-    s.rotation.y = rand() * 3;
-    s.castShadow = false;
+  // Flagstones are floor dressing, not obstacles. One draw covers all 70,
+  // leaving room in the frame budget for the guardian and its attack warnings.
+  const tiles = new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,0.06,6), stone(0xffffff),70);
+  const stamp = new THREE.Object3D(), tint = new THREE.Color();
+  for (let i = 0; i < tiles.count; i++) {
+    const a = rand()*Math.PI*2, d = 5+rand()*23, width=0.5+rand()*1.2, length=0.6+rand()*1.2;
+    tint.setHex(rand()<0.5 ? 0x695880 : 0x4d3f62);
+    stamp.position.set(Math.cos(a)*d,0.02+rand()*0.01,Math.sin(a)*d);
+    stamp.rotation.y=rand()*3; stamp.scale.set(width,1,length); stamp.updateMatrix();
+    tiles.setMatrixAt(i,stamp.matrix); tiles.setColorAt(i,tint);
   }
+  tiles.name='Broken paving'; tiles.receiveShadow=true; tiles.userData.scenery=true; scene.add(tiles);
   // broken pillars with braziers
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2 + 0.11;
@@ -77,15 +131,32 @@ function buildScene(world) {
     part(scene, new THREE.BoxGeometry(2.3, 0.5, 2.3), stone(0x665679), x, 0.25, z);
     if (i % 2 === 0) part(scene, new THREE.OctahedronGeometry(0.55), stone(0x80ffdb, { emissive: 0x2ec4b6, emissiveIntensity: 1.6 }), x, h + 0.8, z);
   }
-  // mountains beyond the arena
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + rand() * 0.2, d = 70 + rand() * 30, h = 14 + rand() * 26;
-    const m = part(scene, new THREE.ConeGeometry(10 + rand() * 12, h, 5), stone(0x2c1f47), Math.cos(a) * d, h / 2 - 8, Math.sin(a) * d);
-    m.castShadow = m.receiveShadow = false;
+  // Scoured peaks beyond the combat area: cut the faces with a snowline
+  // and a dark scree band, without textures, new lights or extra passes.
+  const positions=[], hues=[];
+  const push=(p,color)=>{positions.push(...p);const c=tint.setHex(color);hues.push(c.r,c.g,c.b);};
+  for (let i=0;i<26;i++) {
+    const a=i/26*Math.PI*2+rand()*0.2,d=70+rand()*30,h=14+rand()*26,r=10+rand()*12;
+    const x=Math.cos(a)*d,z=Math.sin(a)*d;
+    const at=(j,t)=>[x+Math.sin(j*2*Math.PI/5)*r*(1-t),-8+h*t,z+Math.cos(j*2*Math.PI/5)*r*(1-t)];
+    for (let j=0;j<5;j++) {
+      const line=(k)=>0.58+0.13*Math.sin(k*2*Math.PI/5+i);
+      const l=at(j,0),r0=at(j+1,0),m=at(j,line(j)),n=at(j+1,line((j+1)%5)), peak=at(j,1);
+      const shadow=(i+j)%3===0;
+      for(const p of [l,r0,m,r0,n,m])push(p,shadow?0x352944:0x4a395d);
+      for(const p of [m,n,peak])push(p,shadow?0x69617a:0x9c8599);
+    }
   }
+  const ridge=new THREE.BufferGeometry();
+  ridge.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  ridge.setAttribute('color',new THREE.Float32BufferAttribute(hues,3)); ridge.computeVertexNormals();
+  const peaks=new THREE.Mesh(ridge,stone(0xffffff,{vertexColors:true}));
+  peaks.name='Scoured ridgeline'; peaks.userData.scenery=true; scene.add(peaks);
 }
 
 function buildBoss(world) {
+  strata = guardianStone();
+  stratumMaterials = new Map();
   boss = new THREE.Group();
   world.add(boss);
   const rockMat = stone(0xb6aac2), darkMat = stone(0x7b6e8e), mossMat = stone(0x7fb56f);
@@ -115,6 +186,23 @@ function buildBoss(world) {
   }
 
   core = part(boss, new THREE.IcosahedronGeometry(1.0, 1), coreMat, 0, 6.7, -2.45);
+  // A segmented relic inset frames the target, rather than obscuring it.
+  // It follows the chest and stays matte so the moving plates still telegraph
+  // precisely when the fiery core is vulnerable.
+  const bezelMat = world.surfaces.material('brushedMetal', { color: 0xb49365, roughness: 0.58, metalness: 0.68 });
+  bezelMat.flatShading = true;
+  const bezel=part(boss,new THREE.TorusGeometry(1.52,0.17,5,10),bezelMat,0,6.7,-2.91);
+  bezel.name='Guardian core socket';
+  const studMat = world.surfaces.material('brushedMetal', { color: 0xc8b9a3, roughness: 0.46, metalness: 0.52, detail: false });
+  studMat.flatShading = true;
+  const studs = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), studMat, 10);
+  const stud=new THREE.Object3D();
+  for(let i=0;i<studs.count;i++) {
+    const a=(i+0.5)*Math.PI/5;
+    stud.position.set(Math.cos(a)*1.55,6.7+Math.sin(a)*1.55,-3);
+    stud.rotation.z=a; stud.scale.set(0.22,0.12,0.15); stud.updateMatrix(); studs.setMatrixAt(i,stud.matrix);
+  }
+  boss.add(studs);
   coreLight = new THREE.PointLight(0xff5a20, 8, 22, 1.6);
   coreLight.position.set(0, 6.7, -4);
   boss.add(coreLight);

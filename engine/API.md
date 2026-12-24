@@ -365,13 +365,43 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
 - `hud.menu(title, ['Sword', 'Bow'], (index, item) => {})` (up to 5; keys and touch buttons; `hud.menu(null)` closes),
   `hud.map([{ x, z, color }], { radius })` each frame for a mini map, `hud.board(title, { name: score })`.
 
+## `world.graphics` and `world.surfaces`: graphics quality and material craft
+- `world.graphics.configure({ quality: 'auto'|'low'|'balanced'|'high', exposure: 1 })` declares an optional author
+  preference and calibrated scene exposure (0.25–4). Defaults are adaptive `auto`, ACES filmic tone mapping, sRGB output.
+  The player's device-local Graphics selection can override the render tier without changing simulation or saves.
+  `world.graphics.get()` reports the active tier and budgets, including pixel ratio, shadows, bloom and reduced motion;
+  `world.graphics.tier` and `world.graphics.reducedMotion` are convenient read-only presentation hints. Never use them
+  to decide score, hit detection, game time, collisions, movement, world layout, networking or any other shared rule.
+- Auto starts from browser capabilities and adapts after sustained frame-pressure windows; low reduces resolution and
+  omits shadow maps and bloom, balanced retains budgeted shadows and authored glow, high permits finer shadows,
+  resolution and anti-aliasing for post-processing when applicable. These are budgets, not guaranteed FPS or GPU tiers.
+  The player can change the selection live; do not set it every frame or manipulate renderer internals to override it.
+- `world.surfaces.material('stone'|'wood'|'ceramic'|'brushedMetal'|'paintedMetal'|'rubber'|'cloth',
+  { color, roughness, metalness, detail })` returns a fresh physically based `MeshStandardMaterial` with optional
+  small tileable procedural normal-detail map. All options are optional, `detail:false` disables the texture.
+  Reuse the returned material across matching meshes; caller owns that material, engine owns the shared maps.
+- `world.surfaces.environment('daylight'|'studio'|'dusk'|null)` installs a small cached, directional, prefiltered
+  reflection/indirect-light probe for PBR materials. This is not a skybox, ray tracing or global illumination. It does not
+  replace background, fog, existing direct lighting or gameplay; pass `null` to restore the previous environment.
+  For deliberately toon-shaded scenes, keep using `world.kit.toon` unless the requested art direction calls for PBR.
+- Art direction: preserve silhouette and visual contrast; use a limited material family, a dominant key and gentle fill,
+  atmospheric depth, authored landmarks and just enough surface detail to read from the normal camera. Make the game
+  readable with bloom and shadows off. Test real screenshots and compact viewport without claiming native GPU speed.
+
 ## `world.fx`: rendering extras
 - `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
-- `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle', { at, rate, color, size })` returns `{ at, stop() }`.
+- `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle'|'embers'|'mist', { at, rate, color, size })` returns `{ at, stop() }`.
 - `fx.lod([[0, near], [30, far]], { at })`, `fx.instances(geometry, material, count, (i) => ({ at, rot, scale }))`.
 - `fx.sprite(rows, { k: 'black', r: '#f33' }, { at, height })`: pixel art from strings; pass an array of frames to animate.
 - `fx.tilemap(['####', '#..#'], { '#': { color, height, solid } }, { at, tile })`: levels from strings.
-- `fx.post({ bloom, threshold })`: glow on bright things. Costs speed on phones.
+- `fx.post({ bloom, threshold })`: opt-in glow on bright things. It can be reduced or disabled by the display's quality tier.
+- `fx.impact({ at, color, radius, duration })` creates a short decorative contact ring and radial sparks, returning a `stop()`
+  handle. Bounded shared pool. Use on actual hit, landing, reward or interaction events; no gameplay collision or score.
+  Particle density respects the display quality and reduced-motion preference.
+- `fx.trail({ at, follow, color, width, duration })` returns `{at, object, stop()}`. Either provide an Object3D as `follow`
+  or move the returned world-space `at` vector. Short fading camera-facing trails use up to 32 samples; width is 0.005–3
+  world units and duration 0.1–1.4s. Stationary trails fade; reduced motion disables the trail. Use for visible movement
+  or effects with clear gameplay cues even when the trail is omitted.
 
 ## `world.kit`: ready-made cartoon things
 

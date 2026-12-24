@@ -1,0 +1,4 @@
+.graphics-quality-control{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;min-width:0;white-space:nowrap;color:var(--text-tertiary,var(--muted,#9ca6b6));font-size:.76rem;font-weight:600}
+.graphics-quality-control select{max-width:100%;min-height:36px;background:var(--studio-inset,var(--surface,#151b26));color:var(--text-primary,#eff5f6);border:1px solid var(--studio-control,var(--line,#384450));border-radius:7px;padding:4px 22px 4px 8px;font:inherit;cursor:pointer}
+.graphics-quality-control select:focus-visible{outline:2px solid var(--accent,#40e0ce);outline-offset:2px}
+@media(max-width:700px),(pointer:coarse){.graphics-quality-control select{min-height:44px;min-width:90px}}

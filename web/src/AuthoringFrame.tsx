@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EditLink } from './GameFrame.tsx';
+import type { GraphicsQuality } from './graphics-preferences.ts';
 import { parseFrameMessage, type SceneInfo } from './protocol.ts';
 
 /** A disposable, revision-pinned authoring renderer. It cannot join the room
  * or access its player identity, saved progress, wallet or achievement keeper. */
-export function AuthoringFrame({ src, link }: { src: string; link: EditLink }) {
+export function AuthoringFrame({ src, link, graphicsQuality = 'auto' }: { src: string; link: EditLink; graphicsQuality?: GraphicsQuality }) {
+  const latestQuality = useRef(graphicsQuality); latestQuality.current = graphicsQuality;
   const [pinned] = useState(src);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
@@ -29,7 +31,7 @@ export function AuthoringFrame({ src, link }: { src: string; link: EditLink }) {
       if (!m) return;
       if (m.type === 'ready' && !initialized) {
         initialized = true;
-        post({ type: 'init', player: { id: 'studio-preview', name: 'Editor' }, save: null, editorOnly: true });
+        post({ type: 'init', player: { id: 'studio-preview', name: 'Editor' }, save: null, editorOnly: true, graphicsQuality: latestQuality.current });
       } else if (initialized && m.type === 'prepared') {
         prepared = true;
         if (pendingScene) { const first = pendingScene; pendingScene = undefined; showScene(first); }
@@ -49,6 +51,7 @@ export function AuthoringFrame({ src, link }: { src: string; link: EditLink }) {
       if (link.send === send) link.send = undefined;
     };
   }, [link, attempt]);
+  useEffect(() => { frame.current?.contentWindow?.postMessage({genie:1,type:'graphics-quality',quality:graphicsQuality},'*'); }, [graphicsQuality]);
   return <>
     {!error && <iframe key={attempt} ref={frame} src={pinned} data-game-frame="editor" title="World editor"
       sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={0}

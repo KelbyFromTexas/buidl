@@ -97,6 +97,7 @@ export function DraftHandoffFrame(props: Props) {
     };
     const syncProps = () => {
       sendActive({ type: 'pause', paused: !!latest.current.paused });
+      sendActive({ type: 'graphics-quality', quality: latest.current.graphicsQuality ?? 'auto' });
       if (latest.current.genie) sendActive({ type: 'genie', ...latest.current.genie });
       // Draft authoring uses a separate renderer, never the active room.
       sendActive({ type: 'inspect', on: !!latest.current.onInspect });
@@ -109,7 +110,7 @@ export function DraftHandoffFrame(props: Props) {
         slot.initialized = true;
         if (!staged && !again) heard = performance.now();
         const p = latest.current.player;
-        if (!post(slot, { type: 'init', player: { id: p.id, name: p.name, avatar: loaded.avatar }, save: loaded.save,
+        if (!post(slot, { type: 'init', player: { id: p.id, name: p.name, avatar: loaded.avatar }, save: loaded.save, graphicsQuality: latest.current.graphicsQuality ?? 'auto',
           ...(staged ? { staged: true } : { at: places.get(gameId) }) })) throw new Error('Draft frame was removed');
         if (!staged) syncProps();
       } catch (e) {
@@ -439,6 +440,7 @@ export function DraftHandoffFrame(props: Props) {
 
   useEffect(() => owner.current?.request(requested(latest.current)), [props.draftRevision, props.handoffRetry, props.draftKey]);
   useEffect(() => owner.current?.applyTweaks(), [props.tweaks]);
+  useEffect(() => owner.current?.send({ type: 'graphics-quality', quality: props.graphicsQuality ?? 'auto' }), [props.graphicsQuality]);
   useEffect(() => { if (props.edit) owner.current?.send({ type: 'release-input' }); }, [props.edit]);
   const inspecting = !!props.onInspect;
   useEffect(() => owner.current?.send({ type: 'inspect', on: inspecting }), [inspecting]);
@@ -458,7 +460,7 @@ export function DraftHandoffFrame(props: Props) {
           style={{ zIndex: isActive ? 1 : 0, opacity: isActive ? 1 : 0.01, pointerEvents: isActive && !editSource ? 'auto' : 'none' }}
           onLoad={() => owner.current?.load(slot.id)} />;
       })}
-      {editSource && props.edit && <AuthoringFrame src={editSource} link={props.edit} />}
+      {editSource && props.edit && <AuthoringFrame src={editSource} link={props.edit} graphicsQuality={props.graphicsQuality} />}
       {phase === 'loading' && <div className="frame-note" style={{ zIndex: 2 }}>Summoning the world…</div>}
       {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'save-error') && (
         <div className="frame-note solid" style={{ zIndex: 3 }}>

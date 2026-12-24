@@ -11,6 +11,8 @@ import { Notice, ShareLink } from '../ui.tsx';
 import { ProveWallet } from '../WalletDesk.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 import '../sitewide-play.css';
+import { GraphicsQualitySelect } from '../GraphicsQuality.tsx';
+import { useGraphicsQuality } from '../graphics-preferences.ts';
 
 type PlayerIconName = 'world' | 'room' | 'share' | 'eye' | 'heart' | 'edit' | 'remix' | 'wish' | 'screen' | 'info' | 'token' | 'close';
 const glyphs: Record<PlayerIconName, ReactNode> = {
@@ -74,6 +76,7 @@ function Shares({ id }: { id: string }) {
 
 export function Play({ config, id }: { config: Config; id: string }) {
   const { user, restoring, session } = auth.use();
+  const [graphicsQuality, setGraphicsQuality] = useGraphicsQuality();
   const [game, setGame] = useState<Game | null>(null);
   const [error, setError] = useState('');
   const [players, setPlayers] = useState(0);
@@ -270,6 +273,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             <button aria-expanded={drawer} aria-controls="play-side-panel" onClick={e => openPanel('wishes', e.currentTarget)}><PlayerIcon name="wish" />Wishes</button>
             {coin && <button className="play-token-control" aria-expanded={trading} aria-controls="play-side-panel" onClick={e => openPanel('trade', e.currentTarget)}><PlayerIcon name="token" />Buy {coin}</button>}
           </div>
+          <div className="play-control-group"><GraphicsQualitySelect quality={graphicsQuality} onChange={setGraphicsQuality} /></div>
           {document.fullscreenEnabled && <div className="play-control-group"><button className="play-fullscreen-control" aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}><PlayerIcon name="screen" />Full screen</button></div>}
         </div>
       </div>
@@ -329,6 +333,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             gameOrigin={config.gameOrigin}
             gameId={id}
             version="live"
+            graphicsQuality={graphicsQuality}
             publicRevision={game.live!}
             draftKey={pass.key ?? undefined}
             room={room}

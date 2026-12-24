@@ -30,7 +30,7 @@ Start with a playable open field, a simple arena, or a giant-boss starter. Add r
 |---|---|
 | AI game development | Streaming wish execution; settings, quick edits and deep builds; scoped context and constraints; bounded repair, cache and reusable feature installation; reload-safe wish journal, cancel, review/apply and version history. |
 | Professional game craft | 147 task-aware playbooks spanning game design, engineering, art/audio, world/content, player experience and production/QA. Automatic specialist guidance, planning, visible acceptance checks and per-project art direction. |
-| Game runtime | Real browser 3D, terrain, lighting, character rigs and animation, physics, player motion, first/third-person cameras, interactions, carry/throw, shared objects, NPC behavior, HUD, audio and VFX building blocks. |
+| Game runtime | Real browser 3D, adaptive local graphics tiers, filmic color/exposure, budgeted shadows and optional glow, procedural surface materials and reflection probes, improved terrain/sky/nature and bounded VFX, rigs/animation, physics, movement, cameras, interactions, shared objects, NPC behavior and HUD. |
 | Creation Studio | Simple/Maker modes, project dashboard, searchable scene hierarchy, object properties, multi-selection, transform/placement tools, snapping, camera views, editor undo, code editing, contextual attachments and revision explorer. |
 | Assets | Personal/project library, import and upload validation, interactive GLB previews, image/audio previews, tags, favorites, collections, saved search, reusable add-ons and licensed community packs. Optional configured generation providers support paid model, rig, art/audio and related jobs. |
 | Playtest and release | Isolated real-Chromium test runs, explicit new-game scenarios, observable gameplay checks, seeded solo/duo/mobile viewport profiles, diagnostics, performance statistics, cancellation, exact-revision test receipts, reviewed release gate and restore-as-new checkpoint. |
@@ -152,6 +152,7 @@ The benchmark evaluates mechanics, visual direction, stability, elapsed generati
 - [Game authoring API](engine/API.md) and [build/security contract](CONTRACT.md)
 - [Professional development playbooks](docs/GENIE-PROFESSIONAL-SKILLS.md), [gameplay scenario testing](docs/GENIE-GAMEPLAY-PLAYTEST.md), [coherent art direction](docs/GENIE-ART-DIRECTION.md)
 - [Studio creator workflows](docs/buidl-ui-implementation.md), [sitewide interface](docs/BUIDL-SITEWIDE-DESIGN.md), [homepage design](docs/BUIDL-LANDING-PAGE.md)
+- [Rendering quality and art tools](docs/PUMP-ENGINE-GRAPHICS.md)
 - [Seamless draft updates](docs/HOT-HANDOFF.md), [multiplayer reliability](docs/BUIDL-MULTIPLAYER-RELIABILITY.md), [quality release](docs/BUIDL-QUALITY-RELEASE.md)
 - [Operator and integration reference](docs/PLATFORM-OPERATIONS.md), [portable runtime roadmap](docs/PORTABLE_ENGINE_ROADMAP.md), [quality benchmark](docs/BUIDL-GAME-QUALITY-BENCHMARK.md)
 
