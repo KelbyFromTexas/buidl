@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { estimate } from './budget.ts';
 import { applyEdit, takeMemory, tidySummary } from './code.ts';
-import { createCandidateQualityGate, gameplayStatus, requiresVisualReview, transientValidation, type CandidateQualityGate } from './candidate-quality.ts';
+import { createCandidateQualityGate, gameplayStatus, transientValidation, type CandidateQualityGate } from './candidate-quality.ts';
+import { studioVerification } from './studio-team.ts';
 import { describeVisualReview } from './visual-review.ts';
 import type { TestResult } from './test-game.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
@@ -53,8 +54,10 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
 
   let code = o.code;
   const quality = deps.quality ?? createCandidateQualityGate(o.code);
-  if ((o.requiredPremium === true || requiresVisualReview(o.wish))) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
-  if (o.requiredGameplay) quality.requireContract();
+  const verification=studioVerification(o);
+  if(verification.visual)quality.requireVisualReview();
+  if(verification.full)quality.requireVerticalSlice();
+  if(verification.gameplay)quality.requireContract();
   let passing: string | null = null; // the latest changed version that passed testing
   const successfulProfiles = new Map<string, Set<string>>();
   const requiredProfiles = quality.requiredProfiles();
@@ -91,7 +94,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     }
     if (++tests > MAX_TESTS) throw new Exhausted();
     o.onEvent({ type: 'status', text: 'Validating the update…' });
-    const play = () => deps.test(tested, { signal: o.signal, gameplay: true, visual: (o.requiredPremium === true || requiresVisualReview(o.wish)), quick: false, ...(profile === 'compact' ? { viewport: { width: 390, height: 844 } } : profile === 'extended' ? { bot: 8, seed } : {}) });
+    const play = () => deps.test(tested, { signal: o.signal, gameplay: true, visual: verification.visual, quick: false, ...(profile === 'compact' ? { viewport: { width: 390, height: 844 } } : profile === 'extended' ? { bot: 8, seed } : {}) });
     const observed = await (deps.meter ? deps.meter.time('test', play) : play());
     const result = quality.check(tested, observed);
     evaluated.set(identity,{result,duplicates:previous?.duplicates??0});
@@ -99,7 +102,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });
     if (result.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(result.gameplay) });
     if (result.visual) o.onEvent({type:'status',text:'Visual QA: '+result.visual.status+' (browser opening/progress evidence; not an aesthetic rating).'});
-    const blockedVisual=observed.ok&&!result.ok&&result.errors.some(e=>e.startsWith('This complete-game build requires opening')||e.startsWith('A screenshot has a nearly uniform'));
+    const blockedVisual=observed.ok&&!result.ok&&result.errors.some(e=>e.startsWith('This build requires opening')||e.startsWith('A screenshot has a nearly uniform'));
     if(blockedVisual&&quality.noteVisualFailure()>1)throw new Exhausted();
     const details = [describeGameplay(result.gameplay), describeVisualReview(result.visual)].join('\n');
     const key = profile === 'extended' ? `extended seed ${seed}` : profile;

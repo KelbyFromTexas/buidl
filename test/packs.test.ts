@@ -120,6 +120,8 @@ test('credits and shares follow what the published version really uses', async (
   // a remix by someone who never got the pack still names it, even after the author takes it down
   await api(`packs/${withAddon}`, ann.token, undefined, 'DELETE');
   assert.equal((await api(`packs/${withAddon}`)).status, 404);
+  assert.equal((await api(`games/${game}/remix`, cy.token, {})).status, 403);
+  assert.equal((await api(`social/creator/${game}/remix`, bob.token, { allowed: true }, 'PUT')).status, 200);
   const remix = (await api(`games/${game}/remix`, cy.token, {})).json.id;
   assert.deepEqual(await uses(remix), ['Boss', 'Drums']);
 

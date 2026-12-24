@@ -16,6 +16,8 @@ export type Game = {
   blurb?: string;
   discovery?: DiscoveryMetadata; // explicitly set by owner, optional for legacy games
   unlisted?: boolean; // published, but only for people with the link
+  remixAllowed?: boolean; // legacy missing = yes; new projects opt in
+  releaseHistory?: { version: number; at?: number }[]; // only versions actually listed publicly, never draft notes
   cover?: number; // the version its cover picture shows
   likes?: number; plays?: number;
   uses?: Use[]; // packs in it, worked out when it is published
@@ -112,17 +114,23 @@ export async function listTemplates(): Promise<Template[]> {
 }
 
 export async function createGame(o: { ownerId: string; title: string; template?: string; remixOf?: string }): Promise<Game> {
-  let code: string;
-  let note: string;
+  let code!: string;
+  let note!: string;
   let uses: Use[] | undefined;
   if (o.remixOf !== undefined) {
-    const source = await getGame(o.remixOf);
-    if (!source) throw new HttpError(404, 'No such game');
-    const own = source.ownerId === o.ownerId;
-    if (!own && source.live === null) throw new HttpError(403, 'That game is not published');
-    code = await readCode(source.id, own ? 'draft' : 'live');
-    note = `Remixed from ${source.id}`;
-    uses = source.uses;
+    // The source code and the permission governing it must be read together.
+    // Disabling remix, publishing, deleting and changing visibility all take this lock.
+    const sourceId = o.remixOf;
+    await withLock(`game:${sourceId}`, async () => {
+      const source = await getGame(sourceId);
+      if (!source) throw new HttpError(404, 'No such game');
+      const own = source.ownerId === o.ownerId;
+      if (!own && source.live === null) throw new HttpError(403, 'That game is not published');
+      if (!own && source.remixAllowed === false) throw new HttpError(403, 'The creator has disabled remixing');
+      code = await readCode(source.id, own ? 'draft' : 'live');
+      note = `Remixed from ${source.id}`;
+      uses = source.uses;
+    });
   } else {
     const template = o.template ?? DEFAULT_TEMPLATE;
     if (!isTemplateName(template)) throw new HttpError(400, 'Unknown template');
@@ -144,6 +152,7 @@ export async function createGame(o: { ownerId: string; title: string; template?:
     createdAt: at,
     draft: 1,
     live: null,
+    remixAllowed: false,
   };
   await writeAtomic(codeFile(id, 1), code);
   await writeAtomic(versionsFile(id), JSON.stringify([{ n: 1, note, at }]));
@@ -257,6 +266,30 @@ export async function findSlug(slug: string): Promise<Game | null> {
   return null;
 }
 
+/** Current listed legacy version is known to have been public, but its release time is not. */
+export function publicReleases(game: Game): NonNullable<Game['releaseHistory']> {
+  if (game.live === null || game.unlisted) return [];
+  if (game.releaseHistory?.some(r => r.version === game.live)) return [...game.releaseHistory];
+  return [{ version: game.live }, ...(game.releaseHistory ?? [])].slice(0, 30);
+}
+function recordListedRelease(game: Game, previousLive: number | null, wasListed: boolean) {
+  if (game.live === null || game.unlisted) return;
+  const history = game.releaseHistory ?? (wasListed && previousLive !== null ? [{ version: previousLive }] : []);
+  // Record actual transitions, including rollbacks, not repeated publish clicks.
+  if (!wasListed || previousLive !== game.live) {
+    game.releaseHistory = [{ version: game.live, at: Date.now() }, ...history].slice(0, 30);
+  } else if (!game.releaseHistory) game.releaseHistory = history.slice(0, 30);
+}
+export function setRemixAllowed(id: string, ownerId: string, allowed: boolean): Promise<void> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    if (game.ownerId !== ownerId) throw new HttpError(404, 'No such game');
+    if (typeof allowed !== 'boolean') throw new HttpError(400, 'Remix permission must be true or false');
+    game.remixAllowed = allowed;
+    await saveGame(game);
+  });
+}
+
 /** Makes a version the one everybody plays: the draft, or an older one to take a bad release back. */
 export function publish(id: string, version?: number, verified?: { digest: string; base: number }): Promise<void> {
   return withLock(`game:${id}`, async () => {
@@ -267,7 +300,9 @@ export function publish(id: string, version?: number, verified?: { digest: strin
       throw new HttpError(409, 'The tested draft changed; review and test again');
     const secret = findSecret(code);
     if (secret) throw new HttpError(400, `Not published: the game contains what looks like ${secret}. Anyone could read it. Ask the genie to remove it.`);
+    const previousLive = game.live, wasListed = game.live !== null && !game.unlisted;
     game.live = n;
+    recordListedRelease(game, previousLive, wasListed);
     if (game.slug) return saveGame(game);
     // one at a time, so two games cannot take the same link
     await withLock('slugs', async () => {
@@ -313,7 +348,11 @@ export function setDetails(id: string, d: Record<string, unknown>): Promise<void
       try { const metadata=validateDiscovery(d.discovery); if(metadata)game.discovery=metadata;else delete game.discovery; }
       catch (e) { throw new HttpError(400,e instanceof Error?e.message:'Invalid discovery metadata'); }
     }
-    if (d.unlisted !== undefined) game.unlisted = d.unlisted === true;
+    if (d.unlisted !== undefined) {
+      const wasListed = game.live !== null && !game.unlisted;
+      game.unlisted = d.unlisted === true;
+      recordListedRelease(game, game.live, wasListed);
+    }
     if (d.slug !== undefined && d.slug !== game.slug) {
       if (typeof d.slug !== 'string' || !SLUG.test(d.slug)) throw new HttpError(400, 'A link name is 3 to 40 small letters, digits and single dashes');
       if (await findSlug(d.slug)) throw new HttpError(409, 'That link name is taken');

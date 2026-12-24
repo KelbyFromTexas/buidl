@@ -394,9 +394,23 @@ export function createRooms(o: {
     return { rooms: listed, online: currentOnline, watching, privateRooms, privatePlayers, stats: statsOf(game) };
   }
 
+  /** One pass over active public rooms; no private codes, draft rooms, watchers or
+   * reserved seats. Key includes the revision so catalog can exclude old releases. */
+  function publicActivity() {
+    const activity = new Map<string, { players: number; rooms: number }>();
+    for (const [key, room] of rooms) {
+      const match = /^([a-z0-9]{10}:\d+)(?:#\d+)?$/.exec(key);
+      if (!match || !room.players.size) continue;
+      const entry = activity.get(match[1]!) ?? { players: 0, rooms: 0 };
+      entry.players += room.players.size; entry.rooms++;
+      activity.set(match[1]!, entry);
+    }
+    return activity;
+  }
   return {
     upgrade,
     snapshot,
+    publicActivity,
     close(): void {
       closing = true;
       clearInterval(heartbeat);

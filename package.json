@@ -15,7 +15,9 @@
     "portable:test": "node --test test/portable-*.test.ts",
     "test": "node --test --test-concurrency=4 test/*.test.ts",
     "verify:genie": "node scripts/verify-genie.mjs",
-    "verify:genie:browser": "node scripts/verify-genie.mjs --browser"
+    "verify:genie:browser": "node scripts/verify-genie.mjs --browser",
+    "verify:social": "node scripts/verify-social.mjs",
+    "verify:social:browser": "node scripts/verify-social.mjs --browser"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

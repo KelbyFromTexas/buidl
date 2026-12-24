@@ -1,0 +1,52 @@
+/* Community channels stay distinct from the game canvas and never overlay controls. */
+.social-chat-page { --chat-line:#31434b; --chat-panel:#121d23; --chat-deep:#0b141a; --chat-muted:#a8bec1; --chat-accent:#6de5c6; max-width:1140px; margin-inline:auto; padding:clamp(12px,3vw,32px); }
+.social-chat-embed { --chat-line:#31434b; --chat-panel:#121d23; --chat-deep:#0b141a; --chat-muted:#a8bec1; --chat-accent:#6de5c6; width:100%; min-width:0; margin-block:.75rem; }
+.social-chat-page-hero { border:1px solid var(--chat-line); border-radius:14px; padding:clamp(16px,3vw,34px); background:linear-gradient(135deg,#11272a,#101a20 70%,#262a28); margin-block-end:1rem; }
+.social-chat-page-hero h1 { font-size:clamp(2.4rem,7vw,4.5rem); letter-spacing:-.05em; margin:.2em 0; line-height:1; }
+.social-chat-page-hero h1 span { color:var(--chat-accent); }
+.social-chat-page-hero p:not(.social-chat-eyebrow) { color:#c5d6d5; max-width:64ch; line-height:1.6; }
+.social-chat-eyebrow { font-size:.72rem; font-weight:700; letter-spacing:.1em; color:var(--chat-accent); margin:0 0 .25rem; }
+.social-chat-tabs { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:1rem; }
+.social-chat-tabs button { flex:1 1 10rem; }
+.social-chat-tabs button[aria-pressed=true],.social-chat-conversation-list button[aria-pressed=true] { border-color:var(--chat-accent); background:#193633; color:#e8fbf7; box-shadow:inset 0 0 0 1px var(--chat-accent); }
+.social-chat-panel,.social-chat-select,.social-chat-conversations { background:var(--chat-panel); border:1px solid var(--chat-line); padding:clamp(12px,2vw,18px); border-radius:12px; min-width:0; }
+.social-chat-panel { display:grid; gap:.85rem; }
+.social-chat-heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:.65rem; }
+.social-chat-heading > div { flex:1 1 15rem; min-width:0; }
+.social-chat-heading h3,.social-chat-panel h3,.social-chat-conversations h3 { margin:.2rem 0 .35rem; font-size:1.15rem; line-height:1.3; overflow-wrap:anywhere; }
+.social-chat-muted,.social-chat-foot,.social-chat-muted-controls { color:var(--chat-muted); font-size:.83rem; line-height:1.5; margin:.15rem 0; }
+.social-chat-foot { border-top:1px solid var(--chat-line); padding-top:.7rem; font-size:.76rem; }
+.social-chat-empty { color:var(--chat-muted); padding:1rem; border:1px dashed var(--chat-line); border-radius:8px; line-height:1.5; }
+.social-chat-note,.social-chat-error { border:1px solid var(--chat-line); border-radius:8px; background:#142e2b; padding:.6rem .8rem; color:#d7f9ee; overflow-wrap:anywhere; }
+.social-chat-error { color:#ffd3c6; background:#30201d; border-color:#765046; }
+.social-chat-scroll { background:var(--chat-deep); border:1px solid var(--chat-line); border-radius:9px; padding:.65rem; max-height:360px; overflow:auto; min-height:100px; overscroll-behavior:contain; }
+.social-chat-list,.social-chat-conversation-list { padding:0!important; list-style:none!important; margin:0; display:grid; gap:.55rem; min-width:0; }
+.social-chat-message { padding:.7rem; background:#18242a; border:1px solid #31434b; border-radius:8px; min-width:0; }
+.social-chat-message-mine { background:#12302b; border-color:#386456; }
+.social-chat-message p { color:#e7f0ef; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; line-height:1.48; margin:.45rem 0; font-size:.9rem; }
+.social-chat-message time,.social-chat-message > span { font-size:.7rem; color:var(--chat-muted); overflow-wrap:anywhere; }
+.social-chat-message-head { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:.35rem .65rem; }
+.social-chat-message-head strong,.social-chat-message strong { font-size:.88rem; color:#e9f4f1; overflow-wrap:anywhere; }
+.social-chat-actions { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+.social-chat-page button,.social-chat-embed button,.social-chat-panel button { min-height:44px; font-size:.82rem; overflow-wrap:anywhere; }
+.social-chat-small { display:inline-flex; min-height:44px; align-items:center; font-size:.76rem!important; text-decoration:none; padding:.4rem .6rem; }
+a.social-chat-small { border:1px solid var(--chat-line); border-radius:7px; color:var(--chat-accent); }
+.social-chat-toggle { border-color:var(--chat-line); background:var(--chat-panel); margin-bottom:.55rem; }
+.social-chat-page :is(button,a,input,textarea,select):focus-visible,.social-chat-panel :is(button,a,input,textarea,select,[tabindex]):focus-visible,.social-chat-embed button:focus-visible { outline:2px solid var(--chat-accent); outline-offset:2px; }
+.social-chat-compose,.social-chat-code,.social-chat-report-form { display:grid; gap:.5rem; min-width:0; }
+.social-chat-compose label { display:flex; justify-content:space-between; align-items:center; font-weight:600; gap:1rem; font-size:.85rem; }
+.social-chat-compose textarea,.social-chat-code input,.social-chat-select select,.social-chat-report-form select { width:100%; max-width:100%; min-width:0; padding:.65rem; min-height:44px; border-radius:7px; background:var(--chat-deep); border:1px solid var(--chat-line); color:#e6f1f0; font:inherit; }
+.social-chat-compose textarea { resize:vertical; min-height:70px; }
+.social-chat-compose button[type=submit] { justify-self:end; min-width:min(120px,100%); }
+.social-chat-code label,.social-chat-select label,.social-chat-report-form label { display:grid; gap:.35rem; color:#d4e4e2; font-size:.87rem; }
+.social-chat-report-form { flex:1 0 100%; padding:.55rem; border:1px solid var(--chat-line); border-radius:7px; }
+.social-chat-muted-controls { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; justify-content:space-between; }
+.social-chat-private-layout { display:grid; grid-template-columns:minmax(0,.75fr) minmax(0,1.4fr); gap:1rem; align-items:start; }
+.social-chat-private-body { min-width:0; }
+.social-chat-conversation-list { margin-block:.6rem; }
+.social-chat-conversation-list button { width:100%; display:grid; gap:.3rem; text-align:left; padding:.6rem; border-radius:7px; overflow-wrap:anywhere; }
+.social-chat-conversation-list button span { color:var(--chat-muted); font-size:.74rem; }
+.social-chat-moderation { border-top:1px solid var(--chat-line); padding-top:.75rem; display:grid; gap:.6rem; }
+@media(max-width:720px){ .social-chat-private-layout { grid-template-columns:1fr; gap:.7rem; } .social-chat-page { padding:12px; } .social-chat-scroll { max-height:340px; } }
+@media(max-width:360px){ .social-chat-panel,.social-chat-select,.social-chat-conversations { padding:.65rem; } .social-chat-actions > button,.social-chat-actions > a { flex:1 1 auto; justify-content:center; } }
+@media(prefers-reduced-motion:reduce){.social-chat-page *,.social-chat-panel *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}

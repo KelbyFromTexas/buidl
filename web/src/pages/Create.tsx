@@ -97,9 +97,9 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
   },[userKey,mode,template,title,text,preselected]);
 
   // With no model, the starting world is still made; the words stay here rather than being lost.
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent, planOnly = false) => {
     e.preventDefault();
-    if (!chosen || submitting.current || (mode==='prompt' && (off || !text.trim()))) return;
+    if (!chosen || submitting.current || (!planOnly && mode==='prompt' && (off || !text.trim()))) return;
     submitting.current=true;
     setBusy(true);
     setError('');
@@ -110,19 +110,19 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
       if(auth.get().user?.id!==creator.id) throw new Error('Your account changed. Sign in again before creating the project.');
       setProgress('Creating your private project…');
       // Generate the durable run identity first, so failure cannot strand a new project.
-      const wishId = mode==='prompt' ? launchRunId() : undefined;
+      const wishId = mode==='prompt' && !planOnly ? launchRunId() : undefined;
       const game = await api.create(title.trim() || `My ${chosen.title}`, chosen.name);
       if(auth.get().session!==session || auth.get().user?.id!==creator.id || game.ownerId!==creator.id) throw new Error('Your account changed. Check Projects in your original account before trying again.');
       const wish = text.trim();
       // Non-AI paths never send prompt text; preserve an unused idea in the tab for later.
       clearLaunch(account.current);
-      if (mode==='prompt' || !wish) clearLaunch(creator.id);
+      if ((!planOnly && mode==='prompt') || !wish) clearLaunch(creator.id);
       else writeLaunch(creator.id,{mode:off?'template':'prompt',template:chosen.name,title:'',text:wish});
       // The initial game is already playable even if the model fails or takes a while.
       // A manual starter carries the unsent concept to Studio; an AI run stores its submitted prompt in the run journal.
-      if(wish && mode!=='prompt') try { sessionStorage.setItem(`buidl.wish-draft:${creator.id}:${game.id}`,JSON.stringify({text:wish,constraints:''})); } catch {}
+      if(wish && (mode!=='prompt'||planOnly)) try { sessionStorage.setItem(`buidl.wish-draft:${creator.id}:${game.id}`,JSON.stringify({text:wish,constraints:''})); } catch {}
       if (wishId && wish && !off) void runWish(game.id, wish, undefined, {runId:wishId,base:game.draft,review:false,context:[],constraints:'',intent:'new-game'});
-      navigate(`/g/${game.id}`);
+      navigate(`/g/${game.id}${planOnly?'?studio=adaptive':''}`);
     } catch (err) {
       fail(err);
       setBusy(false);
@@ -183,6 +183,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
           <button className="primary large" disabled={busy || !chosen || (mode==='prompt' && (off || !text.trim()))}>
             {busy ? 'Opening Studio…' : mode==='prompt' ? 'Generate game' : 'Create world'}
           </button>
+          <button type="button" disabled={busy||!chosen} onClick={e=>void submit(e,true)}>Plan a build (no AI)</button>
         </div>
       </form>
       {mode==='prompt' && !text.trim() && <section className="sitewide-idea-panel"><h3>Need a starting idea?</h3><p className="muted">Use a complete example, then edit it to make it yours.</p><div className="examples" aria-label="Example ideas">

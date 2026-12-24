@@ -167,7 +167,7 @@ test('real grantWish path requires a playtest on complete-game requests and test
   ],requests);
   client.messages.create=()=>assert.fail('long wish should not classify');
   const result=await grantWish(wish({code:original,wish:'Build a kart racing game. '+'Describe a real score and finish line. '.repeat(8)}),{client,test:async(c,o)=>{assert.equal(o?.gameplay,true);assert.equal(o?.quick,false);seen.push(c);assert.equal(o?.visual,true);return readPlaytest(c)?completeReport():plain;}});
-  assert.equal(seen.length,2);assert.equal(seen.at(-1),result.code);
+  assert.equal(seen.length,1,'missing required contract rejected by static preflight before tester');assert.equal(seen.at(-1),result.code);
   assert.deepEqual(readLayout(result.code),layout);assert.deepEqual(readTweaks(result.code),{sky:'night'});
   assert.match(JSON.stringify(requests[0].messages),/requires a valid declarative gameplay playtest contract/);
   assert.match(JSON.stringify(requests[2].messages),/playtest contract is required/);

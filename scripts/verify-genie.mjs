@@ -11,10 +11,11 @@ const core=[
   'audit-genie','genie-candidate-quality','gameplay-playtest','visual-review','art-direction','route',
   'genie-run-presentation','wish-run','genie-reliability-http','genie-reliability-fallback','genie-server-lifecycle','creator-ui','engine-handoff-client','engine-handoff-state',
   'handoff-protocol','handoff-room','handoff-integration','draft-room-reconnect','room-reliability',
+  'studio-interview','studio-brief-store','studio-daily-budget','studio-http','studio-team-provider','studio-roadmap','studio-detached-wisher','studio-roadmap-transition',
 ];
 const browser=[
   'genie-retry-browser','creator-browser','gameplay-playtest-browser','visual-review-browser',
-  'handoff-browser','draft-room-reconnect-browser','room-reliability-browser','underground-facility-browser','ledger',
+  'adaptive-studio-browser','handoff-browser','draft-room-reconnect-browser','room-reliability-browser','underground-facility-browser','ledger',
 ];
 function run(label,cmd,args,{strict=false}={}){
   console.log('\n=== '+label+' ===');

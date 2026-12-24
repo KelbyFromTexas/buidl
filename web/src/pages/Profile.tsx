@@ -58,7 +58,7 @@ export function Profile({ emailEnabled }: { emailEnabled: boolean }) {
           <div>
             <p className="account-kicker">Your profile</p>
             <h1>{me.name}</h1>
-            <p className="account-profile-description">Customize your character, connect your account and keep track of the people and worlds you play with.</p>
+            <p className="account-profile-description">Customize your character, connect your account and keep track of the people and worlds you play with.</p><Link href="/players" className="button">Social profile &amp; privacy →</Link>
           </div>
         </div>
         <dl className="account-profile-stats">

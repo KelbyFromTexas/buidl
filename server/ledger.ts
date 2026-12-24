@@ -89,18 +89,22 @@ export function openLedger(o: { file?: string; testCredits: boolean; markup?: nu
     markup,
     testCredits: o.testCredits,
     /** Holds money for one piece of work. Null when the game does not use a budget: then the site's own daily limits are all there is. `price` is the most it can cost the site, when that is known; else the limit for one job is held. `by` has a limit of its own on top of the game's. */
-    hold(game: string, kind: Kind, note: string, price?: number, by?: Spender): Purse | null {
+    hold(game: string, kind: Kind, note: string, price?: number, by?: Spender, studioDaily = false): Purse | null {
+      // Only the owner-approved detached studio executor may opt into spending
+      // against the remaining daily project allowance without a separate job cap.
+      // Ordinary wishes, keys, builders and fixed-price services keep their limits.
+      if(studioDaily && (kind !== 'wish' || price !== undefined || by)) throw new HttpError(400, 'Studio roadmap holds require an owner-funded wish');
       const id = newId();
       const hold = all(() => {
         const r = rules(game);
-        if (!r.on_) return 0;
+        if (!r.on_) { if(studioDaily)throw new HttpError(402,'Enable the funded project budget before running a Studio roadmap.'); return 0; }
         const free = balance(game) - held(game);
         const left = r.day - usedToday(game) - held(game);
         const own = by ? by.day - usedBy(by.id) : Infinity;
         const fixed = price === undefined ? undefined : Math.max(1, millionths(price * markup));
-        const want = fixed === undefined ? Math.min(r.job, free, left, own) : fixed;
+        const want = fixed === undefined ? Math.min(studioDaily ? r.day : r.job, free, left, own) : fixed;
         if (fixed !== undefined && want > r.job) throw new HttpError(402, `That costs ${text(want)}, more than this game allows for one job`);
-        const need = fixed === undefined ? Math.min(LEAST, r.job) : want;
+        const need = fixed === undefined ? Math.min(LEAST, studioDaily ? r.day : r.job) : want;
         if (free < need) throw new HttpError(402, 'This game has run out of credits. Its owner can add some under Budget.');
         if (left < need) throw new HttpError(402, 'This game has used its budget for today');
         if (own < need) throw new HttpError(402, `Today's limit for ${by!.name} is used up`);

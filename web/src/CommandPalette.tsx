@@ -7,7 +7,12 @@ import { Modal } from './modal.tsx';
 
 type Command = { label: string; hint: string; to: string };
 const PAGES: Command[] = [
-  { label: 'Discover games', hint: 'Page', to: '/' },
+  { label: 'Discover games', hint: 'Live community', to: '/discover' },
+  { label: 'Pump Engine home', hint: 'Page', to: '/' },
+  { label: 'Cross-game parties', hint: 'Community', to: '/parties' },
+  { label: 'Player profiles and allies', hint: 'Community', to: '/players' },
+  { label: 'Public and private chat', hint: 'Community', to: '/chat' },
+  { label: 'Weekly jams and events', hint: 'Community', to: '/events' },
   { label: 'Create a new game', hint: 'Genie', to: '/create' },
   { label: 'Projects · My Games', hint: 'Page', to: '/games' },
   { label: 'Built-in game mods', hint: 'Packs', to: '/packs' },

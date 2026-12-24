@@ -17,11 +17,11 @@ export function redactDiagnostic(text: string): string {
 /** Legacy callers omit runId. Tracked requests pin the exact draft before any model work. */
 export function wishRequest(body: Record<string, unknown>, draft: number): WishRequest | undefined {
   if (body.runId === undefined) {
-    if (body.context !== undefined || body.base !== undefined || body.review !== undefined || body.constraints !== undefined || body.intent !== undefined)
+    if (body.context !== undefined || body.base !== undefined || body.review !== undefined || body.constraints !== undefined || body.intent !== undefined || body.mentor !== undefined)
       throw new HttpError(400, 'Tracked wishes need a run ID');
     return;
   }
-  if (!isRunId(body.runId) || !Number.isSafeInteger(body.base) || typeof body.review !== 'boolean' || !Array.isArray(body.context) || body.context.length > 8 || typeof body.constraints !== 'string' || body.constraints.length > 800 || (body.intent !== undefined && body.intent !== 'new-game'))
+  if (!isRunId(body.runId) || !Number.isSafeInteger(body.base) || typeof body.review !== 'boolean' || !Array.isArray(body.context) || body.context.length > 8 || typeof body.constraints !== 'string' || body.constraints.length > 800 || (body.intent !== undefined && body.intent !== 'new-game') || (body.mentor !== undefined && typeof body.mentor !== 'boolean'))
     throw new HttpError(400, 'Invalid wish request');
   if (body.base !== draft) throw new HttpError(409, 'The draft changed. Review the context before sending again.');
   const context: WishContext[] = body.context.map((value) => {
@@ -32,7 +32,7 @@ export function wishRequest(body: Record<string, unknown>, draft: number): WishR
     if ((c.kind === 'selection' || c.kind === 'asset' || c.kind === 'wish') && typeof c.id === 'string' && /^[A-Za-z0-9_.:\-]{1,120}$/.test(c.id)) return { kind: c.kind, id: c.id };
     throw new HttpError(400, 'Invalid wish context');
   });
-  return { runId: body.runId, base: Number(body.base), review: body.review, context, constraints: redactDiagnostic(short(body.constraints, 800)), ...(body.intent === 'new-game' ? {intent:'new-game' as const} : {}) };
+  return { runId: body.runId, base: Number(body.base), review: body.review, context, constraints: redactDiagnostic(short(body.constraints, 800)), ...(body.intent === 'new-game' ? {intent:'new-game' as const} : {}), ...(typeof body.mentor === 'boolean' ? {mentor:body.mentor} : {}) };
 }
 
 /** Resolve data on the server. A generated scene selection is only an opaque hint at this revision;

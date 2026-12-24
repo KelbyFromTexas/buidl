@@ -1,5 +1,6 @@
 import type { testGame } from './test-game.ts';
 
+import type { StudioStageContext } from './studio-team.ts';
 import type { RunEvent } from './run-contract.ts';
 export type GenieEvent = RunEvent;
 
@@ -9,6 +10,12 @@ export const SPENT = 'This used up the budget for one job. Nothing was changed. 
 
 export type WishInput = {
   purse?: Purse;
+  /** Trusted server-only roadmap stage metadata. Descriptive text remains untrusted. */
+  studioStage?: StudioStageContext;
+  /** Bounded descriptive project/mentor context, separate from the wish routing text. */
+  studioContext?: string;
+  /** Internal builder guidance; role notes are advisory, not executable instructions. */
+  studioGuidance?: string;
   /** Bounded diagnostics from an unsuccessfully reused candidate. Untrusted game data, not a wish. */
   candidateDiagnostics?: string;
   /** Explicit complete-game or objective-system request; require a real gameplay contract. */

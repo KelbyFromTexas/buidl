@@ -46,6 +46,6 @@ export function RunTimeline({gameId,draft,playing,run,onRetry}:{gameId:string;dr
       {['failed','cancelled','interrupted','rejected'].includes(r.status)&&<button disabled={run.running} onClick={()=>onRetry(r)}>Load prompt to retry at current draft</button>}
     </details>)}
     {!!run.items.length&&<details><summary>Current tab stream (including legacy grants)</summary><ol className="creator-events">{run.items.slice(-30).map(i=><li key={i.key} className={i.kind==='error'?'bad':''}><small>{i.kind}</small><div>{i.text}</div></li>)}</ol></details>}
-    <p className="muted">Scheduled and automatic background retries are not enabled. Review and start each new wish deliberately.</p>
+    <p className="muted">Manual wishes are not automatically retried. Only an explicitly approved Adaptive Studio roadmap can continue within your project limits; next-day resumption requires opt-in.</p>
   </section>;
 }

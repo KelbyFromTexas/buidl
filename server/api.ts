@@ -12,6 +12,7 @@ import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { isIP } from 'node:net';
 import type { Auth, User } from './auth.ts';
 import * as board from './board.ts';
 import * as builders from './builders.ts';
@@ -39,12 +40,18 @@ import type { Game } from './store.ts';
 import type { Payer, Wisher } from './wish.ts';
 import { wishRequest } from './wish-context.ts';
 import { isRunId } from '../genie/run-contract.ts';
+import type { StudioRoadmapAction } from '../genie/studio-contract.ts';
+import type { createStudioRoadmaps } from './studio-roadmap.ts';
+import type { createSocialPlatform } from './social/index.ts';
+import { readStudioBrief, saveStudioBrief } from './studio-brief.ts';
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
 
 export type ApiOptions = {
   rooms: ReturnType<typeof createRooms>;
+  social: ReturnType<typeof createSocialPlatform>;
+  roadmaps: ReturnType<typeof createStudioRoadmaps>;
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; oldOrigins: string[]; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
   trustProxy: boolean; requireLoginToWish: boolean; wishers: Set<string> | null; live: Live | null;
@@ -105,6 +112,18 @@ function bare(code: string): string {
 
 /** By account and not by membership, so leaving and coming back does not start a new day. */
 const builderId = (gameId: string, userId: string) => `builder:${gameId}:${userId}`;
+
+// Both a human-approved action and every later detached dispatch must pass the
+// same site policy. This deliberately accepts only the owner account ID, never
+// an HTTP token or a stored API credential.
+export function assertMayWish(userId: string, policy: {
+  wishers: Set<string> | null; requireLoginToWish: boolean; auth: Pick<Auth, 'hasEmail'>;
+}): void {
+  if (policy.wishers && !policy.wishers.has(userId)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
+  if (policy.requireLoginToWish && userId.startsWith('g_') && !policy.auth.hasEmail(userId)) {
+    throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
+  }
+}
 
 export function createApi(o: ApiOptions) {
   const quality = createQualityReceipts();
@@ -205,12 +224,7 @@ export function createApi(o: ApiOptions) {
       return store.createGame({ ownerId: user.id, ...game });
     });
   }
-  function mayWish(user: User): void {
-    if (o.wishers && !o.wishers.has(user.id)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
-    if (o.requireLoginToWish && user.id.startsWith('g_') && !o.auth.hasEmail(user.id)) {
-      throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
-    }
-  }
+  function mayWish(user: User): void { assertMayWish(user.id, o); }
 
   async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const method = req.method === 'HEAD' ? 'GET' : req.method ?? 'GET';
@@ -232,6 +246,19 @@ export function createApi(o: ApiOptions) {
       const want = pattern.split('/');
       return method === m && want.length === parts.length && want.every((w, i) => w === ':' || w === parts[i]);
     };
+
+    if (head === 'social') {
+      // Social actions require a real in-person session, not an API key.
+      if (byKey.has(req)) throw new HttpError(403, 'A key cannot do this');
+      const decoded = parts.slice(1).map(segment => {
+        let value: string;
+        try {value=decodeURIComponent(segment);} catch {throw new HttpError(400,'Invalid path');}
+        if (!value || value.length>256 || /[\/\\\p{Cc}]/u.test(value)) throw new HttpError(400,'Invalid path');
+        return value;
+      });
+      const result=await o.social.handle(decoded[0] ?? '',{method,parts:decoded.slice(1),query:url.searchParams,user:viewer(req),body:()=>readBody(req,16*1024)});
+      return sendJson(res,result.status??200,result.body);
+    }
 
     if (is('GET', 'config')) {
       const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
@@ -355,9 +382,17 @@ export function createApi(o: ApiOptions) {
       const user = signedIn(req);
       const mine = async (p: players.Profile) => ({
         ...p,
-        friends: await Promise.all(p.friends.map(async (id) => {
+        friends: await Promise.all(p.friends.filter(id=>!o.social.blocked(user.id,id)).map(async (id) => {
+          // Legacy friend codes are personal bookmarks, not approval to reveal
+          // someone's unpublished game progress. Only opted-in listed awards.
           const f = await players.findProfile(id);
-          return { id, name: f?.name ?? 'Gone', achievements: Object.values(f?.achievements ?? {}).reduce((n, g) => n + Object.keys(g).length, 0) };
+          let achievements=0;
+          if(f&&o.social.canShowAchievements(id)){
+            const ids=Object.keys(f.achievements??{});
+            const listed=await Promise.all(ids.map(gid=>store.getGame(gid)));
+            for(let n=0;n<ids.length;n++)if(listed[n]?.live!=null&&!listed[n]?.unlisted)achievements+=Object.keys(f.achievements[ids[n]!]??{}).length;
+          }
+          return { id, name: f?.name ?? 'Gone', achievements };
         })),
       });
       if (is('GET', 'me')) return sendJson(res, 200, await mine(await players.myProfile(user)));
@@ -365,7 +400,9 @@ export function createApi(o: ApiOptions) {
       if (is('PUT', 'me')) return sendJson(res, 200, await mine(await players.setAvatar(user, (await readBody(req)).avatar)));
       if (is('POST', 'me/friends')) {
         const body = await readBody(req);
-        return sendJson(res, 200, await mine(await players.setFriend(user, String(body.id ?? '').trim(), body.remove !== true)));
+        const target=String(body.id??'').trim();
+        if(body.remove!==true&&o.social.blocked(user.id,target))throw new HttpError(404,'No player with that code');
+        return sendJson(res, 200, await mine(await players.setFriend(user, target, body.remove !== true)));
       }
     }
     if (head === 'games' && (sub === 'save' || sub === 'achievements')) {
@@ -452,6 +489,37 @@ export function createApi(o: ApiOptions) {
       // what landed since the page was last open; a slow network does not hold up the page
       await Promise.race([o.funding.settleAll(game.id), new Promise((r) => setTimeout(r, 3000))]);
       return sendJson(res, 200, { ...o.ledger.view(game.id), offers, usdc: await o.funding.networks() });
+    }
+
+    if (head === 'games' && sub === 'studio') {
+      // Private owner workflow: building membership and scoped API keys do not
+      // confer permission to read the project brief or approve background work.
+      if (byKey.has(req)) throw new HttpError(403, 'Keys cannot do that');
+      const { user, game } = await owned(req, arg ?? '');
+      if (is('GET', 'games/:/studio/brief')) return sendJson(res, 200, await readStudioBrief(game.id, user.id));
+      if (is('PUT', 'games/:/studio/brief')) return sendJson(res, 200, await saveStudioBrief(game.id, user.id, await readBody(req, 16 * 1024)));
+      if (is('GET', 'games/:/studio/roadmap')) return sendJson(res, 200, await o.roadmaps.list(game.id, user.id));
+      // Creating a draft is free and cannot approve it or start a model call.
+      if (is('POST', 'games/:/studio/roadmap')) return sendJson(res, 201, await o.roadmaps.create(game.id, user.id, await readBody(req)));
+      if (is('POST', 'games/:/studio/roadmap/:/action')) {
+        const body = await readBody(req, 4 * 1024);
+        const { action, revision } = body;
+        if (Object.keys(body).length !== 2 || typeof action !== 'string' ||
+            !['approve', 'advance', 'pause', 'resume', 'cancel'].includes(action) ||
+            typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+          throw new HttpError(400, 'A valid roadmap action and revision are required');
+        }
+        if (action === 'approve' || action === 'advance' || action === 'resume') {
+          mayWish(user);
+          // Never let a request body choose the address used by the daily and
+          // concurrency limits. Scheduled jobs later reuse this trusted address.
+          if (!isIP(ip)) throw new HttpError(400, 'A verified network address is required');
+        }
+        // A creator must always be able to pause/cancel, even if their account
+        // has since become ineligible to spend or the provider is unavailable.
+        return sendJson(res, 200, await o.roadmaps.action(game.id, user.id, parts[4]!, revision, action as StudioRoadmapAction, ip));
+      }
+      throw new HttpError(404, 'Not found');
     }
 
     if (head === 'games' && sub === 'builders') {
@@ -602,7 +670,10 @@ export function createApi(o: ApiOptions) {
         const game = await visible(gid, user);
         if (game.live === null) throw new HttpError(400, 'That game is not published');
         const on = (await readBody(req)).on !== false;
-        return sendJson(res, 200, { liked: on, likes: await store.like(game.id, user.id, on) });
+        const before=await store.hasLiked(game.id,user.id);
+        const likes=await store.like(game.id,user.id,on);
+        if(on&&!before&&!game.unlisted&&!byKey.has(req))o.social.recordActivity(game.id,user.id,'like');
+        return sendJson(res, 200, { liked: on, likes });
       }
       if (is('POST', 'games/:/played')) {
         const game = await visible(gid, viewer(req));

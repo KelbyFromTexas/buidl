@@ -2,9 +2,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { isIP, type AddressInfo } from 'node:net';
 import path from 'node:path';
-import { createApi } from './api.ts';
+import { createSocialPlatform } from './social/index.ts';
+import { createApi, assertMayWish } from './api.ts';
 import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
 import { gameData, closeGameData } from './game-data.ts';
@@ -26,6 +27,9 @@ import type { MakerOptions } from './make.ts';
 import { takeGenieRun } from './limits.ts';
 import { createWisher, loadGenieModule } from './wish.ts';
 import type { GenieLoader } from './wish.ts';
+import { createStudioRoadmaps } from './studio-roadmap.ts';
+import { HttpError } from './errors.ts';
+import { getGame } from './store.ts';
 
 export type ServerOptions = {
   /** Where tokens are launched on pump.fun, when that is not the usual places. */
@@ -104,6 +108,10 @@ export async function startServers(o: ServerOptions = {}) {
     privyKey: o.privyKey ?? env.PRIVY_VERIFICATION_KEY,
   });
   const wishers = o.wishers ?? (env.GENIE_WISHERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const wishPolicy = {
+    auth, wishers: wishers.length ? new Set(wishers) : null,
+    requireLoginToWish: o.requireLoginToWish ?? env.GENIE_REQUIRE_LOGIN === '1',
+  };
   const trustProxy = proxySecret ? true : o.trustProxy ?? env.TRUST_PROXY === '1';
   const proof = Buffer.from(proxySecret);
   function letIn(req: IncomingMessage): boolean {
@@ -124,6 +132,61 @@ export async function startServers(o: ServerOptions = {}) {
     concurrency: o.genieConcurrency ?? num(env.GENIE_CONCURRENCY, 4),
     timeoutMs: o.genieTimeoutMs ?? 21 * 60_000, // past the genie's own 20 minute limit, which says more
   }, ledger);
+  // The roadmap is a durable owner-approved scheduling record, not a saved
+  // session token. Re-fetch the game and current site eligibility on each run.
+  const studioOwner = async (gameId: string, ownerId: string, spending = false) => {
+    const game = await getGame(gameId);
+    if (!game) throw new HttpError(404, 'No such game');
+    if (game.ownerId !== ownerId) throw new HttpError(403, 'Only the owner can do that');
+    if (spending) assertMayWish(ownerId, wishPolicy);
+    return { game, user: { id: ownerId, name: 'Studio owner' } };
+  };
+  let stoppingStudio = false;
+  const roadmaps = createStudioRoadmaps({
+    getGame,
+    async authorize(gameId, ownerId) {
+      if (stoppingStudio) return false;
+      try { await studioOwner(gameId, ownerId, true); return true; }
+      catch (error) { if (error instanceof HttpError) return false; throw error; }
+    },
+    budget(gameId) {
+      const { on, free, usedToday, held, dayLimit, jobLimit } = ledger.view(gameId);
+      return { on, free, usedToday, held, dayLimit, jobLimit };
+    },
+    busy: gameId => wisher.isRunning(gameId),
+    async runDetached(job) {
+      if (stoppingStudio) throw new HttpError(503, 'Roadmap service is stopping');
+      if (!isIP(job.ip)) throw new HttpError(403, 'A verified network address is required to resume this roadmap');
+      const { game, user } = await studioOwner(job.gameId, job.ownerId, true);
+      // Closing may have begun while fetching the owner. There must be no new
+      // provider claim after abortAll() has run. No awaits follow this gate.
+      if (stoppingStudio) throw new HttpError(503, 'Roadmap service is stopping');
+      if (game.draft !== job.base) throw new HttpError(409, 'The draft changed. Review the roadmap before continuing.');
+      if (!ledger.view(game.id).on) throw new HttpError(402, 'Enable a funded game budget before continuing this roadmap');
+      // Cancel can arrive while owner/budget preflight is awaiting. Confirm
+      // the exact durable run is still authorized immediately before claim.
+      if (!job.canStart()) throw new HttpError(409, 'Roadmap stage was cancelled before dispatch');
+      // The ordinary detached wisher owns the funded hold, daily counters, IP
+      // concurrency, revision check, QA and receipt. No second metering path.
+      return wisher.runDetached(job.ip, user, game, job.text, {
+        runId: job.runId, base: job.base, review: false, context: [], constraints: job.constraints, mentor: job.mentor,
+        ...(job.studioStage.firstPlayable ? { intent: 'new-game' } : {}),
+      }, undefined, { studioStage: job.studioStage, studioBrief: job.brief });
+    },
+    async cancel(gameId, ownerId, runId) {
+      const { user } = await studioOwner(gameId, ownerId);
+      wisher.cancelRun(gameId, user, runId);
+    },
+    async getReceipt(gameId, ownerId, runId) {
+      try {
+        const { user } = await studioOwner(gameId, ownerId);
+        return wisher.runReceipt(gameId, user, runId);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  });
   const maker = createMaker({
     load: o.loadGenie ?? loadGenieModule,
     takeFree: (user, ip) => takeGenieRun(user, ip, o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50), o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50), o.globalDailyLimit ?? num(env.GENIE_GLOBAL_DAILY_LIMIT, 200)),
@@ -151,14 +214,15 @@ export async function startServers(o: ServerOptions = {}) {
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
 
+  const social = createSocialPlatform(rooms);
   const api = createApi({
-    rooms, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, appOrigin, gameOrigin, oldOrigins, allowedOrigins,
+    rooms, social, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, roadmaps, appOrigin, gameOrigin, oldOrigins, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
     trustProxy, live,
-    requireLoginToWish: o.requireLoginToWish ?? env.GENIE_REQUIRE_LOGIN === '1',
-    wishers: wishers.length ? new Set(wishers) : null,
+    requireLoginToWish: wishPolicy.requireLoginToWish,
+    wishers: wishPolicy.wishers,
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
   });
@@ -193,6 +257,8 @@ export async function startServers(o: ServerOptions = {}) {
     appOrigin, gameOrigin, port, gamePort,
     async close(): Promise<void> {
       clearInterval(collector);
+      stoppingStudio = true;
+      roadmaps.stop(); // no detached launch can race provider shutdown
       wisher.abortAll();
       maker.stop();
       await gamesRepo?.close();
@@ -202,6 +268,8 @@ export async function startServers(o: ServerOptions = {}) {
       appServer.closeAllConnections();
       gameServer.closeAllConnections();
       await Promise.all(closed);
+      await social.close();
+      await roadmaps.close();
       await wisher.closeRunLog();
       closeGameData(storage);
       setTimeout(() => ledger.close(), 0); // after the last runs have closed their accounts

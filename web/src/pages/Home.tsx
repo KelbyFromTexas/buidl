@@ -84,6 +84,10 @@ export function Home() {
           </section>
         )}
 
+        <section className="community-landing-link" aria-label="Multiplayer community">
+          <div><p className="landing-section-label">Play together</p><h2>Find a world with people in it.</h2><p>Live public player counts, persistent parties, creator updates and weekly community events.</p></div>
+          <Link href="/discover" className="button primary">Open community hub →</Link>
+        </section>
         <Building />
         <LandingShowcase game={featured} />
         <LandingStarters templates={templates} />
