@@ -402,6 +402,18 @@ These APIs are optional and do not change existing games. The asset library is f
 
 The `underground-facility` starting world demonstrates these pieces together with player movement, actual objectives and retry. It is a visual/functional reference slice, not a hardware performance certification, global illumination renderer or complete game generation guarantee.
 
+## Opt-in large worlds (up to 1,000 square miles)
+
+For explicit open-world requests, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
+
+- `world.bounds` is not needed: use `terrain.bounds`, `terrain.contains(x,z)`, `terrain.heightAt(x,z)`, `terrain.chunkAt(x,z)`, `terrain.describeChunk(cx,cz)`, `terrain.stats()`, `terrain.dispose()`. Height samples and collision work whether or not graphics are resident. Keep positions in absolute metres. Camera/world positions remain 64-bit JS; tile meshes are local and only a bounded neighborhood is drawn.
+- `terrain.regions` lazily supplies authored/scattered props. Use `register({id,at:[x,z],kind:'tree'|'rock'|'box'|'marker'|'curated',size:[w,h,d],asset,solid,persistent})`, `scatter({id,kind,count,size,scale,biomes})`, `patch(id,{removed,activated,value})`, `snapshot()`, `restore(data)`, `stats()`. Only near colliders and bounded local visual groups exist; explicitly save the sparse snapshot with the game's own save logic and validate shared changes. Distant props are not globally simulated.
+- Use `terrain.update([x,z])` after a safe deliberate fast travel; set player Y from `terrain.heightAt`, reset velocity, and choose destinations inside bounds. The runtime streams during traversal, primes regional colliders before motion, constrains the local character at finite edges, and disposes terrain and region resources on replacement. Explicit player/vehicle logic and non-player objects remain the game's responsibility.
+- `world.interest.configure({enabled:true,avatarDistance:300,thingDistance:250,hysteresis:.15})` filters local rendering of distant avatars and optionally decorative `world.thing` specs with `interest:'decorative'`. Does not suppress state, host ticks, commands, saves or room events. Global positions and the existing 24-seat room cap remain unchanged.
+- A bounded spatial index accelerates world AABB queries without changing ordered collision semantics. The legacy small-world Rapier terrain is a fixed local patch, so `physics:true` is not compatible with this streamed terrain today; use the analytic character controller and explicit local collision proxies.
+
+The [large-world terrain](../docs/PUMP-ENGINE-LARGE-WORLD-TERRAIN.md), [regions](../docs/PUMP-ENGINE-LARGE-WORLD-REGIONS.md), [spatial precision](../docs/LARGE-WORLD-SPATIAL.md), [local interest](../docs/PUMP-ENGINE-LARGE-WORLD-INTEREST.md) and [expedition](../docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) guides cover limits and examples.
+
 ## `world.fx`: rendering extras
 - `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle'|'embers'|'mist', { at, rate, color, size })` returns `{ at, stop() }`.

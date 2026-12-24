@@ -58,6 +58,14 @@ The latest gameplay tests distinguish successful rendering from actual actions a
 
 Use licensed, pinned industrial models and physically based surface maps from the curated library, modular interiors, motivated fixture lighting and opt-in adaptive rendering that preserves a consistent art direction. The underground facility template is a playable visual benchmark, not a claim of AAA hardware performance. Full-game AI builds require trusted gameplay and screenshot evidence; failed candidates retain the last working version. See the [engine API](engine/API.md) for capabilities and the [asset notices](THIRD_PARTY_NOTICES.md) for provenance. Before releasing Genie changes, run the [reliability gate](docs/GENIE-RELIABILITY-GATE.md): `npm run verify:genie` and `npm run verify:genie:browser`.
 
+### Large open-world foundations
+
+Optional seeded, finite chunk-streamed worlds support up to approximately 1,000 square miles (51 km square) with analytic character collision, local LODs, streamed regional props, bounded sparse state, and local multiplayer presentation interest. Try the playable Far Meridian starting world to travel between distant survey stations. The [large-world guide](docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) describes the current limits; this is not an unlimited world, a fully authored map or a larger player-cap claim.
+
+### Free game development academy
+
+The Docs route (/docs) is now a learning library: 48 original lessons across game design, engineering, art and audio, worlds/levels, player experience, and production/QA. Every lesson includes concepts, worked examples, hands-on practice, measurable acceptance criteria, a self-check, and further reading. The reading room indexes original primary-source links and their associated lessons. Learning progress is stored locally; reading, checking answers and copying an exercise prompt never submits an AI request. The previous engine reference remains at /docs?view=reference, including existing section anchors.
+
 ## Quick start (local development)
 
 Requirements: **Node.js 24 or newer**, npm, and Chrome or a compatible Chromium executable for automated browser testing. AI, external asset-generation providers, hosted accounts and blockchain services are optional.

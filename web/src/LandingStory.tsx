@@ -76,7 +76,7 @@ export function LandingStory() {
         <p className="landing-story-kicker"><span /> Built for iteration</p>
         <h2>A creative workspace,<br /> not a one-shot generator.</h2>
         <p>Good games take iteration. BUIDL gives you the tools to build, evaluate and refine your own work, with AI assistance where it is available.</p>
-        <Link className="landing-story-textlink" href="/docs">Explore the creator documentation <span aria-hidden="true">↗</span></Link>
+        <Link className="landing-story-textlink" href="/docs">Explore the game development academy <span aria-hidden="true">↗</span></Link>
       </div>
       <dl className="landing-story-quality-list">
         <div><dt><span aria-hidden="true">◇</span> Make real game systems</dt><dd>Movement, gameplay rules, shared objects and multiplayer building blocks give an idea room to grow.</dd></div>
@@ -91,11 +91,11 @@ export function LandingFooter() {
   return <footer className="landing-footer">
     <div className="landing-footer-cta">
       <div><p className="landing-story-kicker"><span /> Make your next move</p><h2>What world will you build?</h2><p>A new project is the first step. Start with your idea or explore the tools.</p></div>
-      <div className="landing-footer-actions"><Link className="button primary large" href="/create">Start building <span aria-hidden="true">↗</span></Link><Link className="button large" href="/docs">Read the docs</Link></div>
+      <div className="landing-footer-actions"><Link className="button primary large" href="/create">Start building <span aria-hidden="true">↗</span></Link><Link className="button large" href="/docs">Learn game development</Link></div>
     </div>
     <div className="landing-footer-bottom">
       <div><Link className="landing-footer-brand" href="/">BUIDL<span aria-hidden="true">.</span></Link><p>AI-assisted game creation.</p></div>
-      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/">Discover</Link><Link href="/packs">Packs</Link><Link href="/docs">Documentation</Link></nav>
+      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/">Discover</Link><Link href="/packs">Packs</Link><Link href="/docs">Learning library</Link></nav>
     </div>
   </footer>;
 }

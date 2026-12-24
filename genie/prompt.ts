@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { WishInput } from './types.ts';
 import { professionalGuidance } from './professional-skills.ts';
 import { genreModGuidance } from './genre-mods.ts';
+import { largeWorldGuidance } from './large-world-guidance.ts';
 import { ART_DIRECTION_GUIDANCE, artReferencePrompt, curatedCatalogGuidance } from './art-direction.ts';
 
 const API_DOC = path.join(import.meta.dirname, '..', 'engine', 'API.md');
@@ -155,6 +156,7 @@ export function wishPrompt(o: Pick<WishInput, 'code' | 'wish' | 'history' | 'mem
     history && `<earlier_wishes>\n${history}\n</earlier_wishes>`,
     artReferencePrompt(o.code),
     genreModGuidance(o.wish, o.code),
+    largeWorldGuidance(o.wish),
     o.requiredPremium && 'Complete game: verify the ordered start/progress/finish/retry slice and inspect opening and actual gameplay progress before accepting.',
     `<current_game_js>\n${o.code}\n</current_game_js>`,
     `<wish>\n${o.wish.slice(0, 2000)}\n</wish>`,

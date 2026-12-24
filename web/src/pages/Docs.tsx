@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import '../sitewide-docs-tools.css';
-import { Link } from '../router.tsx';
+import { Link, useSearch } from '../router.tsx';
+import { Academy } from '../learn/Academy.tsx';
 import { GenreModsCatalog } from '../GenreModsCatalog.tsx';
 
 const A = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
@@ -37,6 +38,10 @@ const PARTS: [string, string, ReactNode][] = [
     <p>Start with the <Link href="/create?template=underground-facility">underground facility</Link> to explore realistic interior materials, lighting and an actual playable objective. No AI request is needed to use a starter world.</p>
     <p>The built-in curated library includes openly licensed industrial models and damaged-concrete PBR maps. Game code can use <code>world.curated.list()</code> to inspect the available assets, and loads them only when they are requested. The runtime uses local, pinned asset files, not a paid asset-generation service.</p>
     <p>Use the same art direction and gameplay on every device, with adaptive rendering on weaker displays. Genie should match the requested genre and visual style rather than force photorealism into every game. New full-game builds receive a gameplay and visual QA pass; failed candidates keep the previous working game.</p>
+  </>],
+  ['large-worlds', 'Large playable worlds', <>
+    <p>The opt-in large-world terrain system supports up to 1,000 square miles of procedural geography. Existing compact games stay small. Play <Link href="/create?template=expedition-world">Far Meridian</Link> to travel between distant survey stations.</p>
+    <p>Only nearby terrain and region props stream into the scene. Coordinates remain absolute, collision is independent of graphics quality, and distant local visuals can be culled without losing room state. Large-world character movement is supported; full-map rigid-body terrain and larger multiplayer seat counts are not.</p>
   </>],
   ['studio', 'The studio', <>
     <dl>
@@ -132,7 +137,7 @@ const PARTS: [string, string, ReactNode][] = [
 
 // Group the existing section anchors without changing their names, order or URLs.
 const GROUPS = [
-  { label: 'Create & play', sections: ['start', 'account', 'genie', 'genre-mods', 'studio', 'multiplayer'] },
+  { label: 'Create & play', sections: ['start', 'account', 'genie', 'genre-mods', 'realistic-graphics', 'large-worlds', 'studio', 'multiplayer'] },
   { label: 'Tokens & rewards', sections: ['launch', 'market', 'fees', 'old', 'rewards'] },
   { label: 'Creator resources', sections: ['market-packs', 'agents'] },
   { label: 'Safety & answers', sections: ['safety', 'questions'] },
@@ -141,10 +146,21 @@ const wideToc = () => typeof window !== 'undefined' && window.matchMedia('(min-w
 const activeSection = () => typeof location !== 'undefined' ? location.hash.slice(1) : '';
 
 export function Docs() {
+  const search=useSearch();
+  const [hash,setHash]=useState(activeSection);
+  useEffect(()=>{
+    const sync=()=>setHash(activeSection());
+    window.addEventListener('hashchange',sync);window.addEventListener('popstate',sync);sync();
+    return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync);};
+  },[search]);
+  const reference=new URLSearchParams(search).get('view')==='reference' || PARTS.some(([id])=>id===hash);
+  return reference?<DocsReference/>:<Academy/>;
+}
+function DocsReference() {
   const [tocOpen, setTocOpen] = useState(wideToc);
   const [active, setActive] = useState(activeSection);
   useEffect(() => {
-    document.title = 'Docs · BUIDL';
+    document.title = 'Engine reference · Pump Engine';
     const hashChanged = () => setActive(activeSection());
     const media = window.matchMedia('(min-width: 920px)');
     const layoutChanged = (event: MediaQueryListEvent) => setTocOpen(event.matches);
@@ -172,6 +188,7 @@ export function Docs() {
       </nav>
       <article className="sitewide-docs-article">
         <header className="sitewide-guide-hero">
+          <Link className="button" href="/docs">← Learning library</Link>
           <p className="sitewide-guide-kicker"><span aria-hidden="true" /> BUIDL / Documentation</p>
           <h1>How BUIDL works</h1>
           <p className="sitewide-guide-lead">A guide to building worlds, playing together, publishing, outside tools and understanding tokens and safety.</p>

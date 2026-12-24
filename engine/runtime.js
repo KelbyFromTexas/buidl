@@ -14,6 +14,9 @@ import { installAssets } from './assets.js';
 import { installCuratedAssets } from './curated-assets.js';
 import { createInteriorLighting } from './interior-lighting.js';
 import { createFacilityKit } from './facility-kit.js';
+import { createLargeWorld } from './large-world.js';
+import { createLargeWorldSpatial } from './large-world-spatial.js';
+import { createLargeWorldInterest } from './large-world-interest.js';
 import { createWallet } from './wallet.js';
 import { installControls, LOOKING } from './controls.js';
 import { createGenreMods } from './genre-mods/runtime.js';
@@ -323,6 +326,27 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
   let groundFn = () => 0;
   const solids = new Map(); // mesh -> Box3
+  // Opt-in broadphase. The original Map remains authoritative; an incomplete
+  // index always falls back to the legacy ordered solver, not missed collisions.
+  let spatialIndex = null, spatialTerrain = null;
+  function largeSpatial() {
+    const terrain = world.largeWorld?.current ?? null;
+    if (!terrain) { spatialIndex?.clear(); spatialIndex = spatialTerrain = null; return null; }
+    if (terrain !== spatialTerrain) {
+      spatialTerrain = terrain;
+      spatialIndex = createLargeWorldSpatial();
+      spatialIndex.rebuild(solids);
+    }
+    return spatialIndex;
+  }
+  function dropSolid(mesh) { solids.delete(mesh); spatialIndex?.delete(mesh); }
+  function boxesNear(x,z,radius=0) {
+    const found=largeSpatial()?.queryAt(x,z,radius);
+    return found ? found.map(([,box])=>box) : solids.values();
+  }
+  function visitMovingBoxes(pos,radius,visit) {
+    if (!largeSpatial()?.visitMoving(pos,radius,(_mesh,box)=>visit(box))) for(const box of solids.values())visit(box);
+  }
   const handlers = new Map();
   const avatars = new Map(); // id -> {root, body, factory, phase, last}
   const input = createInput();
@@ -378,9 +402,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     add(obj) { scene.add(obj); return obj; },
     remove(obj) {
       if (!obj) return;
-      solids.delete(obj);
+      dropSolid(obj);
       // colliders nested inside it (a kit barn, a fence) go too
-      obj.traverse?.((o) => { solids.delete(o); });
+      obj.traverse?.((o) => { dropSolid(o); });
       obj.removeFromParent();
     },
     addSolid(mesh) {
@@ -390,12 +414,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       mesh.updateWorldMatrix(true, true);
       box.setFromObject(mesh);
       box.at = mesh.matrixWorld.clone();
+      largeSpatial()?.set(mesh,box);
       return mesh;
     },
-    removeSolid(mesh) { solids.delete(mesh); },
+    removeSolid(mesh) { dropSolid(mesh); },
     ground(g) {
+      const previous = groundFn;
       if (typeof g === 'function') groundFn = g;
       else groundFn = () => g;
+      return previous;
     },
     groundAt(x, z) {
       const y = groundFn(x, z);
@@ -915,7 +942,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
   function floorUnder(x, z, below) {
     let floor = world.groundAt(x, z);
-    for (const box of solids.values()) {
+    for (const box of boxesNear(x,z)) {
       if (x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z && box.max.y <= below && box.max.y > floor) floor = box.max.y;
     }
     return floor;
@@ -943,14 +970,14 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     s.vy -= 18 * dt;
     for (const [pos, vel] of [['x', 'vx'], ['z', 'vz']]) {
       s[pos] += s[vel] * dt;
-      for (const box of solids.values()) {
+      visitMovingBoxes(s,r,box=>{
         const bottom = s.y - thing.lift;
-        if (bottom >= box.max.y - 0.05 || bottom + r * 2 <= box.min.y) continue;
-        if (s.x + r <= box.min.x || s.x - r >= box.max.x || s.z + r <= box.min.z || s.z - r >= box.max.z) continue;
+        if (bottom >= box.max.y - 0.05 || bottom + r * 2 <= box.min.y) return;
+        if (s.x + r <= box.min.x || s.x - r >= box.max.x || s.z + r <= box.min.z || s.z - r >= box.max.z) return;
         const low = s[pos] < (box.min[pos] + box.max[pos]) / 2;
         s[pos] = low ? box.min[pos] - r : box.max[pos] + r;
         s[vel] = (low ? -1 : 1) * Math.abs(s[vel]) * bounce;
-      }
+      });
     }
     const before = s.y - thing.lift;
     s.y += s.vy * dt;
@@ -1016,7 +1043,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   function drawThing(thing, dt) {
     const { object: o, state: s } = thing;
     if (!o) return;
-    o.visible = !s.hidden;
+    o.visible = !s.hidden && (world.interest?.thingVisible(thing) ?? true);
     const holder = thing.spec.carry && s.by ? playerById(s.by) : null;
     if (!holder && !(num(s.x) && num(s.z))) return;
     if (holder) hands(holder, thing, spot);
@@ -1056,6 +1083,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       try { drawThing(thing, dt); } catch (e) { report(e); }
       if (thing.spec.carry && thing.state.by === me.id) world.holding = thing.id;
       try { thing.spec.draw?.(thing, dt, world); } catch (e) { report(e); }
+      // Only explicitly decorative things are presentation-filtered; never skip host ticks or callbacks.
+      if(thing.object && world.interest && !world.interest.thingVisible(thing))thing.object.visible=false;
     }
     for (const fn of frameHooks) {
       try { fn(dt, world); } catch (e) { report(e); }
@@ -1153,7 +1182,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function animateAvatar(player, dt, visible) {
     const a = ensureAvatar(player);
-    a.root.visible = visible;
+    a.root.visible = visible && (world.interest?.avatarVisible(player) ?? true);
     a.root.position.copy(player.pos);
     a.root.rotation.y = player.yaw;
     if (player !== me) {
@@ -1334,22 +1363,22 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     return x + RADIUS > box.min.x && x - RADIUS < box.max.x && z + RADIUS > box.min.z && z - RADIUS < box.max.z;
   }
   function pushOut(axis) {
-    for (const box of solids.values()) {
-      if (!overlaps(box, me.pos.x, me.pos.z)) continue;
-      if (me.pos.y >= box.max.y - 1e-3 || me.pos.y + HEIGHT <= box.min.y) continue;
+    visitMovingBoxes(me.pos,RADIUS,box=>{
+      if (!overlaps(box, me.pos.x, me.pos.z)) return;
+      if (me.pos.y >= box.max.y - 1e-3 || me.pos.y + HEIGHT <= box.min.y) return;
       if (box.max.y - me.pos.y <= STEP_UP && me.vel.y <= 0.01) {
         me.pos.y = box.max.y;
-        continue;
+        return;
       }
       const lo = box.min[axis];
       const hi = box.max[axis];
       me.pos[axis] = me.pos[axis] < (lo + hi) / 2 ? lo - RADIUS : hi + RADIUS;
       me.vel[axis] = 0;
-    }
+    });
   }
   function supportAt(prevY) {
     let support = world.groundAt(me.pos.x, me.pos.z);
-    for (const box of solids.values()) {
+    for (const box of boxesNear(me.pos.x,me.pos.z,RADIUS)) {
       if (overlaps(box, me.pos.x, me.pos.z) && box.max.y <= prevY + STEP_UP && box.max.y > support) support = box.max.y;
     }
     return support;
@@ -1359,6 +1388,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const before = me.pos[axis];
     const low = world.groundAt(me.pos.x, me.pos.z);
     me.pos[axis] += me.vel[axis] * h;
+    world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
     const high = world.groundAt(me.pos.x, me.pos.z);
     if (high - me.pos.y > STEP_UP && high - low > Math.max(STEP_UP, Math.abs(me.pos[axis] - before) * 2.5)) {
       me.pos[axis] = before;
@@ -1405,7 +1435,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       const prevY = me.pos.y;
       me.pos.y += me.vel.y * h;
       if (me.vel.y > 0) {
-        for (const box of solids.values()) {
+        for (const box of boxesNear(me.pos.x,me.pos.z,RADIUS)) {
           if (overlaps(box, me.pos.x, me.pos.z) && prevY + HEIGHT <= box.min.y + 1e-3 && me.pos.y + HEIGHT > box.min.y) {
             me.pos.y = box.min.y - HEIGHT;
             me.vel.y = 0;
@@ -1506,7 +1536,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         // shallow dips are fixed by lifting the camera below; only real hills shorten the view
         if (g - want.y > 1.2) { dist = Math.max(1.2, d - c.distance / 12); break; }
       }
-      for (const [mesh, solid] of solids) {
+      const cameraBoxes=largeSpatial()?.querySegment(eye.x,eye.z,eye.x+back.x*c.distance,eye.z+back.z*c.distance,.4) ?? solids;
+      for (const [mesh, solid] of cameraBoxes) {
         if (mesh.userData.camera === false) continue; // small props
         // a little margin so a wall beside the camera does not fill the screen
         if (nearBox.copy(solid).expandByScalar(0.4).containsPoint(eye)) nearBox.copy(solid);
@@ -1564,6 +1595,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     }
     shake = 0;
     shakeOffset.set(0, 0, 0);
+    world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
+    world.largeWorld?.update(me.pos);
     if (!preserveCamera) placeCamera(0);
     world.interiorLighting.step(0);
     const c = world.controller;
@@ -1615,8 +1648,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       mesh.updateWorldMatrix(false, true);
       box.setFromObject(mesh);
       box.at.copy(mesh.matrixWorld);
+      largeSpatial()?.set(mesh,box);
     }
+    world.largeWorld?.prepare(me.pos);
     move(dt);
+    world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
     emotes(dt);
 
     try {
@@ -1631,6 +1667,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       prompts();
     } finally {
       // runs even when update throws, so a broken game still shows and accepts input
+      world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
+      world.largeWorld?.update(me.pos);
       placeCamera(dt);
       if (shake > 0.001) {
         shakeOffset.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake);
@@ -1706,6 +1744,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   installAssets(world);
   installCuratedAssets(world);
   world.facility = createFacilityKit(world);
+  world.largeWorld = createLargeWorld(world);
+  world.interest = createLargeWorldInterest(world);
   const rides = installRides(world);
   const controls = installControls(world, { walk, pushOut, clamp, handling: rides.handling });
   return world;
