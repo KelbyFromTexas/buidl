@@ -46,10 +46,11 @@ export function tripo(o: { key: string; url?: string; creditUsd: number; pollMs:
 
   return {
     id: 'tripo', name: 'Tripo', makes: ['model', 'rig'],
+    handles: (_, o) => !o.more?.length && (o.triangles ?? 0) <= 20_000,
     price: (kind, _, fromPicture) => usd(kind === 'rig' ? CREDITS.rig + 2 * CREDITS.move : fromPicture ? CREDITS.picture : CREDITS.words),
     async run(job) {
       const { signal } = job;
-      const look = { model: MODEL, texture: true, pbr: true, texture_quality: 'standard', face_limit: 8000 };
+      const look = { model: MODEL, texture: true, pbr: true, texture_quality: 'standard', face_limit: Math.round(Math.max(300, job.options?.triangles ?? 8000)) };
       if (job.kind === 'model') {
         const made = job.source
           ? await task('generation/image-to-model', { input: await upload(job), ...look }, CREDITS.picture, job, 'Sculpting from the picture')

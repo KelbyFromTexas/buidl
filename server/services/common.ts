@@ -3,9 +3,14 @@ import type { Asset } from '../assets.ts';
 import { MAX_BYTES } from '../assets.ts';
 import { HttpError } from '../errors.ts';
 
-export const PAID = ['model', 'rig', 'voice', 'music', 'sound'] as const;
+export const PAID = ['model', 'rig', 'voice', 'music', 'sound', 'concept', 'texture'] as const;
 export type Paid = (typeof PAID)[number];
+/** What the Forge studio asks for beyond words: size, maps, and more pictures of the same thing. */
+export const VIEWS = ['front', 'back', 'left', 'right', 'three-quarter', 'top', 'bottom'] as const;
+export type View = (typeof VIEWS)[number];
+export type Options = { triangles?: number; pbr?: boolean; texture?: 2048 | 4096; pose?: 'a-pose' | 't-pose'; views?: View[]; more?: { asset: Asset; data: Buffer }[] };
 export type Order = {
+  options?: Options;
   kind: Paid; prompt: string;
   source: { asset: Asset; data: Buffer } | null;
   signal: AbortSignal;
@@ -18,7 +23,9 @@ export type Order = {
 export type Service = {
   id: string; name: string; makes: readonly Paid[];
   /** The most this can cost, in dollars: held before the work starts. */
-  price(kind: Paid, prompt: string, fromPicture: boolean): number;
+  price(kind: Paid, prompt: string, fromPicture: boolean, options?: Options): number;
+  /** False for a wish it has no way to meet. Without it: everything it makes. */
+  handles?(kind: Paid, options: Options): boolean;
   run(o: Order): Promise<void>;
 };
 
