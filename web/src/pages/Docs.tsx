@@ -33,6 +33,11 @@ const PARTS: [string, string, ReactNode][] = [
     <p>Her work is paid for from daily wishes or from the game’s own budget. Bigger wishes use more of a budget than small ones. Wishes are open to a limited group for now; everything you can do by hand is open to everybody.</p>
   </>],
   ['genre-mods', 'Genre mod library', <><p>Find all built-in gameplay foundations in the <Link href="/packs">Packs marketplace</Link>, choose a starter bundle, and bring it into Create.</p><GenreModsCatalog/></>],
+  ['realistic-graphics', 'Premium 3D graphics', <>
+    <p>Start with the <Link href="/create?template=underground-facility">underground facility</Link> to explore realistic interior materials, lighting and an actual playable objective. No AI request is needed to use a starter world.</p>
+    <p>The built-in curated library includes openly licensed industrial models and damaged-concrete PBR maps. Game code can use <code>world.curated.list()</code> to inspect the available assets, and loads them only when they are requested. The runtime uses local, pinned asset files, not a paid asset-generation service.</p>
+    <p>Use the same art direction and gameplay on every device, with adaptive rendering on weaker displays. Genie should match the requested genre and visual style rather than force photorealism into every game. New full-game builds receive a gameplay and visual QA pass; failed candidates keep the previous working game.</p>
+  </>],
   ['studio', 'The studio', <>
     <dl>
       <dt>Edit world</dt><dd>Place, move and change things by hand.</dd>
