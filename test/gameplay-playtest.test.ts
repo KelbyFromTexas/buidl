@@ -67,3 +67,12 @@ test('browser probe serializes bounded primitives and preserves explicitly reque
   assert.ok(s.hud.every(([,v])=>String(v).length<=200));
   assert.equal(vm.runInContext('called',context),0);
 });
+
+test('visual UI observations use explicit published fields without invoking UI methods',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(`window=globalThis; let called=0;window.__genie={world:{frame:1,time:1,controller:{mode:'none'},shared:{},ui:{fields:new Map([['ui:objective',{type:'text',text:'Reach the beacon'}],['ui:stat:0',{type:'text',text:'Beacons: 1/3'}]]),read(){called++;throw Error('not invoked')}}}}`,c);
+ vm.runInContext(GAMEPLAY_PROBE,c);
+ const result=parseGameplaySnapshot(vm.runInContext(`__gameplayProbe({shared:[],hud:['ui:objective','ui:stat:0']})`,c))!;
+ assert.deepEqual(result.hud,[['ui:objective','Reach the beacon'],['ui:stat:0','Beacons: 1/3']]);
+ assert.equal(vm.runInContext('called',c),0);
+});
