@@ -5,6 +5,7 @@ import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
 import { DraftHandoffFrame } from './DraftHandoffFrame.tsx';
+import type { GraphicsQuality } from './graphics-preferences.ts';
 import { forgetRoom, readRoomReceipt, rememberRoom, ROOM_RECONNECT_MS } from './room-session.ts';
 
 // where you stood in each draft, so an edit does not send you back to the start
@@ -23,6 +24,8 @@ export type HandoffState = { status: 'running' | 'preparing' | 'failed'; revisio
 export type GameFrameProps = {
   /** Settings to apply to the running game. */
   tweaks?: Record<string, unknown>;
+  /** Renderer-only preference; changing it must not reload a frame. */
+  graphicsQuality?: GraphicsQuality;
   /** A private room code, and whether to only watch. */
   room?: string;
   watch?: boolean;
@@ -141,7 +144,7 @@ function LegacyGameFrame(props: GameFrameProps) {
         const { player } = latest.current;
         heard = performance.now();
         setPhase('running');
-        post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save, at: version === 'draft' ? places.get(gameId) : firstInit ? at : undefined });
+        post({ type: 'init', player: { id: player.id, name: player.name, avatar }, save, graphicsQuality: latest.current.graphicsQuality ?? 'auto', at: version === 'draft' ? places.get(gameId) : firstInit ? at : undefined });
         firstInit = false;
       } catch {
         if (!closed) setPhase('save-error');
@@ -312,6 +315,10 @@ function LegacyGameFrame(props: GameFrameProps) {
     stop.current = (why) => { cleanup(); latest.current.onPlayers?.(0); setPhase(why); };
     return cleanup;
   }, [src, extra, attempt]);
+
+  useEffect(() => {
+    post({ type: 'graphics-quality', quality: props.graphicsQuality ?? 'auto' });
+  }, [props.graphicsQuality]);
 
   useEffect(() => {
     if (props.tweaks) post({ type: 'tweaks', tweaks: props.tweaks });
