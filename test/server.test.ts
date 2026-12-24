@@ -26,10 +26,14 @@ let release: (() => void) | null = null;
 const seen: { history: { wish: string; summary: string }[]; code: string }[] = [];
 const fakeGenie: GenieModule = {
   genieMode: () => 'api',
-  async grantWish({ wish, code, history, onEvent, signal }) {
+  async grantWish({ wish, researchWish, code, history, onEvent, signal }) {
     seen.push({ history, code });
     onEvent({ type: 'status', text: 'thinking' });
     onEvent({ type: 'done', summary: 'forged by the genie module' });
+    if (researchWish === 'Search the web for: test research') {
+      onEvent({ type:'say',text:'Source: https://example.org — fixture only' });
+      return { code, summary:'Research complete. No game changes.',researchOnly:true };
+    }
     if (wish.startsWith('fail')) throw new Error('could not make it work');
     if (wish.startsWith('slow')) {
       await new Promise<void>((resolve, reject) => {
@@ -441,6 +445,11 @@ describe('wishes', () => {
     assert.equal(await wishOn(srv, a, ga), 429);
     await srv.close();
 
+    srv = await day({ dailyLimit: 1, ipDailyLimit: 1, globalDailyLimit: 1, unlimited: [a.user.id] });
+    assert.deepEqual([await wishOn(srv, a, ga), await wishOn(srv, a, ga), await wishOn(srv, b, gb), await wishOn(srv, b, gb), await wishOn(srv, a, ga)],
+      [200, 200, 200, 429, 200], 'no limit for the named account, and it uses up nobody else\'s');
+    await srv.close();
+
     srv = await day({ globalDailyLimit: 1 });
     assert.deepEqual([await wishOn(srv, a, ga), await wishOn(srv, b, gb)], [200, 429]);
     await srv.close();
@@ -458,6 +467,20 @@ describe('wishes', () => {
     } finally {
       await off.close();
     }
+  });
+
+  test('research-only wishes journal sources and finish without a version or changed game', async () => {
+    const owner=await guest('researcher'), game=await newGame(owner.token);
+    const before=await store.readCode(game.id,'draft');
+    const runId=crypto.randomUUID();
+    const r=await api('/api/games/'+game.id+'/wish',{token:owner.token,body:{text:'Search the web for: test research',runId,base:1,review:true,context:[],constraints:''}});
+    assert.equal(r.status,200,r.text);
+    const stream=events(r.text);
+    assert.ok(stream.some(e=>e.type==='say'&&e.text.includes('https://example.org')));
+    const done=stream.find(e=>e.type==='done');
+    assert.ok(done&&!done.version);
+    assert.equal((await store.getGame(game.id))!.draft,1);
+    assert.equal(await store.readCode(game.id,'draft'),before);
   });
 
   test('wish board: pitch, one vote each, owner grants', async () => {
@@ -723,7 +746,8 @@ describe('abuse limits', () => {
 
   test('one wish at a time per address; a trusted proxy tells addresses apart', async () => {
     for (const trustProxy of [false, true]) {
-      const srv = await startServers(await options({ trustProxy }));
+      // This fixture isolates address/concurrency limits with a mocked provider.
+      const srv = await startServers(await options({ trustProxy, requireLoginToWish:false }));
       try {
         const wish = async (who: string, text: string) => {
           const { token } = await guest(who);
@@ -946,6 +970,27 @@ describe('publishing over the API', () => {
     await store.setCover(id, 1, Buffer.from('png'));
     const cover = await api(`${url}/cover`);
     assert.deepEqual([cover.status, cover.headers.get('content-type'), cover.text], [200, 'image/png', 'png']);
+
+    // the owner's own picture wins over the automatic one, also after another release
+    const png = Buffer.alloc(40);
+    png.writeUInt32BE(0x89504e47, 0); png.write('IHDR', 12, 'latin1'); png.writeUInt32BE(1280, 16); png.writeUInt32BE(720, 20);
+    const put = (body: Buffer, token?: string, method = 'PUT') => fetch(new URL(`${url}/cover`, s.appOrigin), { method, headers: token ? { authorization: `Bearer ${token}` } : {}, ...(method === 'PUT' ? { body: new Uint8Array(body) } : {}) });
+    const shown = async () => Buffer.from(await (await fetch(new URL(`${url}/cover`, s.appOrigin))).arrayBuffer());
+    assert.deepEqual([(await put(png)).status, (await put(png, fan.token)).status, (await put(png, fan.token, 'DELETE')).status], [401, 403, 403]);
+    assert.equal((await put(Buffer.from('<svg onload="x"/>'), owner.token)).status, 400);
+    assert.equal((await put(Buffer.concat([Buffer.from('OggS'), Buffer.alloc(40)]), owner.token)).status, 400, 'a sound is not a picture');
+    const tooBig = await new Promise<number>((done, fail) => { // refused by its announced size, before any of it is sent
+      const req = request(new URL(`${url}/cover`, s.appOrigin), { method: 'PUT', headers: { authorization: `Bearer ${owner.token}`, 'content-length': 4 * 1024 * 1024 + 1 } }, (res) => { done(res.statusCode!); req.destroy(); });
+      req.on('error', fail).flushHeaders();
+    });
+    assert.equal(tooBig, 413);
+    const mine = await (await put(png, owner.token)).json() as { picture: string };
+    assert.match(mine.picture, /^[0-9a-f]{16}\.png$/);
+    assert.deepEqual(await shown(), png);
+    await store.setCover(id, 1, Buffer.from('newer'));
+    assert.deepEqual(await shown(), png, 'a new automatic picture does not replace it');
+    assert.equal(((await (await put(png, owner.token, 'DELETE')).json()) as { picture?: string }).picture, undefined);
+    assert.equal((await shown()).toString(), 'newer', 'back to the automatic picture');
     await api(`${url}/unpublish`, { token: owner.token, body: {} });
     assert.deepEqual([(await api(`${url}/cover`)).status, (await api('/api/play/linked-world')).status], [404, 404]);
   });

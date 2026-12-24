@@ -114,6 +114,28 @@ test('edits survive new code around them, and the ones that lost their target ar
   assert.equal(two.stage.load({ moved: [{ k: 'tree', f: [77, 0, 77], x: 1, z: 1 }] }), 1);
 });
 
+test('a game whose code names a thing the owner deleted plays on, without the thing', () => {
+  let acts = 0;
+  const { world, stage } = build((w) => w.thing('crate', {
+    make: () => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()), state: { x: 4, z: 4, cool: 0 }, onAct: () => { acts++; },
+  }));
+  const at = world.things.get('crate').object;
+  stage.load(['crate', 'ball'].reduce((l, id) => (stage.load(l), stage.changed(stage.originals.find((o: any) => o.thing?.id === id).key, null)), {}));
+  stage.finish();
+  const errors: string[] = [];
+  const error = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  let seen = 0;
+  const game = { update: (w: any) => { for (const id of ['crate', 'ball']) if (w.things.get(id).state.hidden) seen++; w.act('crate', 'grab'); w.act('ball', '#pickup'); w.thing('crate', { state: {} }); } };
+  for (let i = 0; i < 3; i++) step(world, game, 1 / 60);
+  console.error = error;
+  assert.deepEqual([errors, seen, acts, world.holding], [[], 6, 0, null]);
+  assert.deepEqual([world.things.has('crate'), [...world.things.keys()], at.parent], [false, [], null], 'gone from the room and every list');
+  assert.equal(world.things.get('never made'), undefined);
+  stage.load({});
+  assert.deepEqual([world.things.has('crate'), world.things.get('crate').state.hidden, !!at.parent], [true, undefined, true], 'undo brings it back whole');
+});
+
 test('zones, the start point, prefabs and deleted things work in play', () => {
   const { world, stage } = build((w) => w.prefab('gem', () => ({ object: new THREE.Mesh(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial()) })));
   let l = stage.changed(key(stage, 'ball'), null);

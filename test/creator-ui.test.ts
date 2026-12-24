@@ -49,17 +49,17 @@ test('owner-authored discovery metadata is strict, optional and never inferred',
 
 test('first-run entry defaults to an actionable no-AI starter and explicit entry links preserve private drafts',()=>{
   const store=memory();
-  assert.deepEqual(launchEntry('one','',true,store),{mode:'template',template:'field',title:'',text:''});
-  assert.deepEqual(launchEntry('one','',false,store),{mode:'prompt',template:'blank',title:'',text:''});
+  assert.deepEqual(launchEntry('one','',true,store),{mode:'manual',template:'open-world',title:'',text:''});
+  assert.deepEqual(launchEntry('one','',false,store),{mode:'prompt',template:'open-world',title:'',text:''});
   writeLaunch('one',{mode:'manual',template:'blank',title:'Mine',text:'My unsent idea'},store);
   assert.equal(launchEntry('one','',false,store).mode,'manual');
-  assert.deepEqual(launchEntry('one','?template=colossus',true,store),{mode:'template',template:'colossus',title:'Mine',text:'My unsent idea'});
+  assert.deepEqual(launchEntry('one','?template=colossus',true,store),{mode:'manual',template:'open-world',title:'Mine',text:'My unsent idea'});
   assert.equal(launchEntry('one','?mode=prompt',true,store).mode,'prompt');
-  assert.equal(launchEntry('one','?mode=unknown&template=../secrets',true,store).template,'blank');
+  assert.equal(launchEntry('one','?mode=unknown&template=../secrets',true,store).template,'open-world');
   assert.equal(launchEntry('two','',true,store).text,'');
-  assert.equal(launchEntry('two','?mode=template',false,store).template,'field');
+  assert.equal(launchEntry('two','?mode=template',false,store).template,'open-world');
   writeLaunch('two',{mode:'prompt',template:'blank',title:'Test',text:'Still my idea'},store);
-  assert.equal(launchEntry('two','',true,store).mode,'template');
+  assert.equal(launchEntry('two','',true,store).mode,'manual');
   assert.equal(launchEntry('two','',true,store).text,'Still my idea');
   assert.ok(launchIdeas.every(i=>i.title.length>0&&i.text.length>40&&i.text.length<2000));
 });

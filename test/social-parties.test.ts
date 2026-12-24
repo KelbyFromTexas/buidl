@@ -122,3 +122,25 @@ test('party cap and no duplicate or expired invitations',async()=>{
     await denied(call(service,'a','invite',{userId:'i'}),409);
   }finally{db.close();}
 });
+
+
+test('disabling contact hides and revokes pending invitations, including stale acceptance attempts',async()=>{
+  const db=new DatabaseSync(':memory:');try{
+    const {service}=harness(db);await create(service);
+    const first=await invite(service);
+    contactable.delete('b');
+    assert.equal((await call(service,'b')).invites.length,0);
+    assert.equal(Number(db.prepare('SELECT count(*) n FROM social_party_invites WHERE invitee=?').get('b')?.n),0);
+    await denied(call(service,'b','accept',{inviteId:first}),409);
+    await denied(call(service,'a','invite',{userId:'b'}),409);
+    contactable.add('b');assert.equal((await call(service,'b')).invites.length,0);
+    const second=await invite(service);
+    assert.notEqual(second,first);
+    contactable.delete('b');
+    // The recipient can have a cached old page without fetching state.
+    await denied(call(service,'b','accept',{inviteId:second}),409);
+    contactable.add('b');
+    assert.equal((await call(service,'b')).invites.length,0);
+    await denied(call(service,'b','accept',{inviteId:second}),404);
+  }finally{contactable.add('b');db.close();}
+});

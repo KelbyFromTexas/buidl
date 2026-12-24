@@ -1,4 +1,5 @@
 // Paying USDC into a game's budget: only the payment that was asked for counts, once, when it has landed.
+import { pick } from './studio-menu.ts';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -96,7 +97,7 @@ test('an owner adds USDC, in the browser and over the API', { skip: hasValidator
 
     // in the browser
     await page.goto(`${s.appOrigin}/g/${g}`);
-    await page.getByLabel('Project tools').selectOption('budget');
+    await pick(page, 'Budget');
     await page.getByLabel('USDC to add').fill('10');
     if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'f1.png') });
     await page.getByRole('button', { name: /^Add USDC/ }).click();

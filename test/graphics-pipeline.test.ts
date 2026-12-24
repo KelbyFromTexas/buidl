@@ -58,3 +58,47 @@ test('only kit shadow targets are resized and released on a tier transition', ()
   assert.ok(user.shadow.mapSize.equals(originalUserSize));
   syncKitShadows(scene,0); assert.equal(freed,1);
 });
+
+test('contact occlusion is opt-in, bounded by depth-buffer/sample budgets, disabled on low/staged/unsupported contexts',()=>{
+  const g=createGraphics(),d=graphicsDriver(g);
+  d.bind('high',()=>{});
+  assert.equal(g.get().occlusionRequested,false);
+  assert.equal(g.get().ambientOcclusion,false);
+  d.viewport(3840,2160,2,false);
+  g.configure({ambientOcclusion:true,occlusionRadius:100,occlusionStrength:100});
+  assert.equal(g.get().ambientOcclusion,true);
+  assert.equal(g.get().occlusionTaps,12);
+  assert.equal(g.get().occlusionRadius,2.5);
+  assert.equal(g.get().occlusionStrength,.7);
+  assert.ok(3840*2160*g.get().pixelRatio**2<=g.get().diagnostics.limits.bufferPixels+1);
+  assert.equal(g.get().diagnostics.limits.bufferPixels,3_145_728);
+  assert.equal(g.get().occlusionActive,false);
+  d.occlusionRendered(true);assert.equal(g.get().occlusionActive,true);
+  d.setPlayer('balanced');assert.equal(g.get().occlusionTaps,6);
+  assert.equal(g.get().diagnostics.limits.bufferPixels,1_572_864);
+  d.setPlayer('low');assert.equal(g.get().ambientOcclusion,false);assert.equal(g.get().occlusionActive,false);
+  assert.equal(g.get().occlusionRequested,true);
+  d.setPlayer('high');assert.equal(g.get().ambientOcclusion,true);
+  d.viewport(800,480,2,true);assert.equal(g.get().ambientOcclusion,false);
+  d.viewport(800,480,2,false);assert.equal(g.get().ambientOcclusion,true);
+  d.bind('high',()=>{},false);assert.equal(g.get().ambientOcclusion,false);
+  assert.equal(g.get().occlusionRequested,true);
+  g.configure({ambientOcclusion:'false',occlusionRadius:NaN,occlusionStrength:-20});
+  assert.equal(g.get().occlusionRequested,true);assert.equal(g.get().occlusionStrength,0);
+  d.bind('high',()=>{},true);
+  assert.equal(g.get().ambientOcclusion,false);
+  assert.equal(g.get().diagnostics.limits.bufferPixels,5_242_880);
+});
+
+test('sustained pressure can degrade and restore an opted-in occlusion pass without touching exposure',()=>{
+  const g=createGraphics(),d=graphicsDriver(g);
+  d.bind('high',()=>{}); g.configure({ambientOcclusion:true,exposure:1.37});
+  for(let i=0;i<60;i++)d.sample(30);
+  assert.equal(g.tier,'balanced');assert.equal(g.get().occlusionTaps,6);
+  for(let i=0;i<60;i++)d.sample(30);
+  assert.equal(g.tier,'low');assert.equal(g.get().ambientOcclusion,false);
+  assert.equal(g.get().exposure,1.37);
+  for(let i=0;i<480;i++)d.sample(16);
+  assert.equal(g.tier,'balanced');assert.equal(g.get().ambientOcclusion,true);
+  assert.equal(g.get().exposure,1.37);
+});

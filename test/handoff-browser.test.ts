@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { launchChrome } from '../genie/browser.ts';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { openMenu, pick } from './studio-menu.ts';
 import { startServers } from '../server/app.ts';
 import type { Browser, Page, Route } from 'playwright-core';
 
@@ -115,7 +116,7 @@ test('actual studio browser preserves a player, skateboard, ball, time and socke
   assert.match(await progressed.innerText(), /tricks=5/);
   // Let the host send its state before the trusted parent requests resync.
   await page.waitForTimeout(350);
-  await page.getByRole('button', { name: 'Code', exact: true }).click();
+  await pick(page, 'Code');
   const edit = page.getByLabel('Game code'); await edit.waitFor();
   await edit.fill(code('NEW'));
   const hold = await holdCandidate(page, game.id, revision + 1);
@@ -145,14 +146,14 @@ test('actual studio browser preserves a player, skateboard, ball, time and socke
 
   // The inspector's settings-only path uses a real saved revision and a
   // correlated tweak ACK, but must not replace the code iframe or room socket.
-  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
+  await pick(page, 'Inspect');
   const gravity = page.getByLabel(/^Gravity/); await gravity.waitFor();
   await gravity.focus(); await gravity.press('ArrowRight');
   await page.getByText(new RegExp(`^Playing v${revision + 2} \\(live edits on code v${revision + 1}\\)\\.$`)).waitFor({ timeout: 20_000 });
   assert.equal(await nextHandle.evaluate(el => el.isConnected && el.getAttribute('data-game-frame') === 'active'), true);
   await nextFrame.getByText(/NEW score=17 shared=29 board=7 ball=-6 pos=4,3 tick=.*gravity=22\.5/).waitFor({ timeout: 10_000 });
   assert.equal(gameSockets.length, 1);
-  await page.getByRole('button', { name: 'Code', exact: true }).click(); await edit.waitFor();
+  await pick(page, 'Code'); await edit.waitFor();
 
   await edit.fill(code('BROKEN', true));
   const failing = await holdCandidate(page, game.id, revision + 3);
@@ -165,7 +166,7 @@ test('actual studio browser preserves a player, skateboard, ball, time and socke
   await page.locator(candidate(revision + 3)).waitFor({ state: 'detached', timeout: 30_000 });
   assert.equal(await nextHandle.evaluate(el => el.isConnected && el.getAttribute('data-game-frame') === 'active'), true);
   await preserved.waitFor({ timeout: 10_000 });
-  assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).isEnabled(), false);
+  assert.equal(await (await openMenu(page)).getByRole('button', { name: 'Publish', exact: true }).isEnabled(), false);
   assert.equal(gameSockets.length, 1); assert.equal(sends.filter(x => x === 'hello').length, 1);
   await context.close();
 });

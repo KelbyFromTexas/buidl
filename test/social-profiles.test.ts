@@ -7,7 +7,9 @@ import path from 'node:path';
 import { createProfiles } from '../server/social/profiles.ts';
 import { myProfile, award, setAvatar, setFriend } from '../server/players.ts';
 import type { SocialDeps, SocialRequest } from '../server/social/contracts.ts';
-import type { Game } from '../server/store.ts';
+import { createGame,publish,type Game } from '../server/store.ts';
+import { withLock } from '../server/files.ts';
+import { defaultProfileCustomization } from '../sdk/profile-customization.ts';
 import type { User } from '../server/auth.ts';
 import { HttpError } from '../server/errors.ts';
 
@@ -148,4 +150,82 @@ test('bounded exact lookup, privacy shape, directory and ally actions',()=>fixtu
  assert.equal((await call('GET','',null,{}, {search:'Directory'})).players.length,24);
  db.prepare('UPDATE social_profiles SET discoverable=0 WHERE id=?').run('g_many_00');
  assert.ok(!(await call('GET','',null,{}, {search:'Directory-0'})).players.some((p:any)=>p.id==='g_many_00'));
+}));
+
+test('contact opt-out removes pending party invitations in the same transaction even if re-enabled before visiting parties',()=>fixture(async({profiles,db,games,call})=>{
+  const {createParties}=await import('../server/social/parties.ts');
+  const deps:SocialDeps={db,getGame:async id=>games.get(id)??null,listGames:async()=>[...games.values()],
+    snapshot:()=>[] as never,publicActivity:()=>new Map(),recentActivity:()=>new Map(),recordActivity:()=>{},
+    blocked:profiles.blocked,contactable:profiles.contactable};
+  const parties=createParties(deps);
+  const partyCall=async(method:string,route:string,user:User,body:Record<string,unknown>={})=>
+    (await parties.handle({method,parts:route?[route]:[],query:new URLSearchParams(),user,body:async()=>body})).body as any;
+  await call('PUT','me',two,PUBLIC);
+  await partyCall('POST','create',one);
+  await partyCall('POST','invite',one,{userId:two.id});
+  const original=(await partyCall('GET','',two)).invites[0].id;
+  await call('PUT','me',two,{...PUBLIC,allowContact:false});
+  // No GET of party state while disabled; a stale invite cannot resurrect.
+  await call('PUT','me',two,PUBLIC);
+  assert.equal((await partyCall('GET','',two)).invites.length,0);
+  await assert.rejects(partyCall('POST','accept',two,{inviteId:original}),status(404));
+  await partyCall('POST','invite',one,{userId:two.id});
+  const current=(await partyCall('GET','',two)).invites[0].id;
+  assert.notEqual(current,original);
+  await call('PUT','me',two,PRIVATE);
+  await call('PUT','me',two,PUBLIC);
+  assert.equal((await partyCall('GET','',two)).invites.length,0);
+}));
+
+
+test('in-flight public showcase reads cannot escape a concurrent privacy, block or section-opt-out update',{timeout:10_000},t=>fixture(async({call,db})=>{
+  const game=await createGame({ownerId:one.id,title:'Projection race',template:'blank'});
+  await publish(game.id);await call('PUT','me',one,PUBLIC);
+  const appearance={...defaultProfileCustomization(),showGames:true};
+  await call('PUT','me/customization',one,appearance);
+  await call('PUT','me/showcase',one,{pins:[game.id]});
+  const code={code:one.id};
+  assert.equal((await call('GET','player/showcase',two,{},code)).pinned[0].id,game.id);
+
+  // The real projection is locked while a game is being read. Observe the
+  // actual pin lookup to know the request has passed its first privacy gate.
+  // Only then revoke access before the game source can finish loading.
+  const originalPrepare=db.prepare.bind(db);
+  let enteredProjection=()=>{};
+  t.mock.method(db,'prepare',(sql:string)=>{
+    if(sql==='SELECT pins FROM social_profile_showcase WHERE owner=?')enteredProjection();
+    return originalPrepare(sql);
+  });
+  async function readDuring(revoke:()=>Promise<unknown>,restore:()=>Promise<unknown>){
+    let release=()=>{},locked=()=>{};
+    const gate=new Promise<void>(resolve=>release=resolve);
+    const reachedLock=new Promise<void>(resolve=>locked=resolve);
+    const held=withLock('game:'+game.id,async()=>{locked();await gate;});
+    await reachedLock;
+    const projected=new Promise<void>(resolve=>enteredProjection=resolve);
+    const read=call('GET','player/showcase',two,{},code);
+    const denied=assert.rejects(read,status(404));
+    // Never leave the real game lock stuck if an earlier assertion fails.
+    try{
+      await projected;
+      await revoke();
+    }finally{release();await held;}
+    await denied;
+    await restore();
+    assert.equal((await call('GET','player/showcase',two,{},code)).pinned[0].id,game.id);
+  }
+  await readDuring(
+    ()=>call('PUT','me/customization',one,{...appearance,showGames:false}),
+    ()=>call('PUT','me/customization',one,appearance),
+  );
+  await readDuring(
+    ()=>call('PUT','me',one,PRIVATE),
+    ()=>call('PUT','me',one,PUBLIC),
+  );
+  for(const [blocker,target] of [[one,two],[two,one]]){
+    await readDuring(
+      ()=>call('POST','block',blocker,{target:target.id}),
+      ()=>call('DELETE','block',blocker,{target:target.id}),
+    );
+  }
 }));

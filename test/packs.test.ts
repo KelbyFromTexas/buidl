@@ -26,8 +26,8 @@ before(async () => {
   tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'packs-test-'));
   process.env.DATA_DIR = path.join(tmp, 'data');
   process.env.TEMPLATES_DIR = path.join(tmp, 'templates');
-  await mkdir(path.join(tmp, 'templates', 'field'), { recursive: true });
-  await writeFile(path.join(tmp, 'templates', 'field', 'game.js'), "export default { title: 'field', setup() {}, update() {} };\n");
+  await mkdir(path.join(tmp, 'templates', 'open-world'), { recursive: true });
+  await writeFile(path.join(tmp, 'templates', 'open-world', 'game.js'), "export default { title: 'field', setup() {}, update() {} };\n");
   s = await startServers({
     port: 0, gamePort: 0, host: '127.0.0.1', webDir: tmp, writesPerMinute: 10_000, guestsPerMinute: 10_000,
     loadGenie: async () => ({
@@ -144,6 +144,103 @@ test('packs together never take more than half', async () => {
   await api(`games/${game}/publish`, bob.token, {});
   const { parts } = (await api(`games/${game}/shares`, bob.token)).json;
   assert.ok(parts[0].percent >= 50 && Math.abs(parts.reduce((n: number, p: any) => n + p.percent, 0) - 100) < 1e-9);
+});
+
+test('remix history keeps noncommercial terms through removal, rollback and a second-generation remix', async () => {
+  const [author, original, child, grandchild] = await Promise.all(['Author', 'Original', 'Child', 'Grandchild'].map(guest));
+  await keep(author.user.id, [addon('inherited-orbit')]);
+  const unused = await sound(author.token, 'unused');
+  const made = await api('packs', author.token, { ...terms, title: 'Orbit kit', license: 'CC-BY-NC-4.0', share: 12, assets: [unused], addons: ['inherited-orbit'] });
+  assert.equal(made.status, 201, made.text);
+  const source = await newGame(original.token);
+  assert.equal((await api(`packs/${made.json.id}/get`, original.token, { game: source })).status, 200);
+  const published = await api(`games/${source}/publish`, original.token, {});
+  assert.deepEqual(published.json.uses[0].items, ['inherited-orbit'], 'unreferenced pack assets do not leak into release credits');
+  assert.equal((await api(`social/creator/${source}/remix`, original.token, { allowed: true }, 'PUT')).status, 200);
+  const copy = (await api(`games/${source}/remix`, child.token, {})).json.id;
+  const first = await api(`games/${copy}/publish`, child.token, {});
+  assert.deepEqual(first.json.uses.map((u: any) => [u.title, u.license, u.share]), [['Orbit kit', 'CC-BY-NC-4.0', 12]]);
+  assert.equal(first.json.packHistory, undefined);
+  assert.equal(first.json.packRelease, undefined);
+  const clean = 'export default { title:"No pack", setup(){}, update(){} };';
+  const edit = await api(`games/${copy}/code`, child.token, { code: clean, base: 1 }, 'PUT');
+  assert.equal(edit.status, 200, edit.text);
+  assert.deepEqual((await api(`games/${copy}/publish`, child.token, {})).json.uses, []);
+  assert.deepEqual((await api(`games/${copy}/shares`, child.token)).json.notForSale, []);
+  assert.equal((await api(`packs/${made.json.id}`, author.token, undefined, 'DELETE')).status, 200);
+  const rollback = await api(`games/${copy}/publish`, child.token, { version: 1 });
+  assert.equal(rollback.json.live, 1);
+  assert.equal(rollback.json.draft, 2, 'release rollback need not change the draft');
+  assert.deepEqual(rollback.json.uses, first.json.uses);
+  const split = (await api(`games/${copy}/shares`, child.token)).json;
+  assert.deepEqual(split.notForSale, ['Orbit kit']);
+  assert.deepEqual(split.parts.map((p: any) => p.percent), [88, 12]);
+  assert.equal((await api(`social/creator/${copy}/remix`, child.token, { allowed: true }, 'PUT')).status, 200);
+  const next = (await api(`games/${copy}/remix`, grandchild.token, {})).json.id;
+  assert.match(await store.readCode(next, 'draft'), /addon_inherited_orbit/);
+  await api(`games/${next}/publish`, grandchild.token, {});
+  assert.deepEqual((await api(`games/${next}/shares`, grandchild.token)).json.notForSale, ['Orbit kit']);
+  await api(`games/${next}/code`, grandchild.token, { code: clean, base: 1 }, 'PUT');
+  assert.deepEqual((await api(`games/${next}/publish`, grandchild.token, {})).json.uses, []);
+  assert.deepEqual((await api(`games/${next}/publish`, grandchild.token, { version: 1 })).json.uses, first.json.uses);
+});
+
+test('legacy remix credit recovery uses old records and exact copied items even when the source is in trash', async () => {
+  const [author, original, child] = await Promise.all(['Legacy author', 'Legacy original', 'Legacy child'].map(guest));
+  await keep(author.user.id, [addon('legacy-moon')]);
+  const made = await api('packs', author.token, { ...terms, title: 'Legacy moon', license: 'CC-BY-NC-4.0', share: 8, addons: ['legacy-moon'] });
+  const source = await newGame(original.token);
+  await api(`packs/${made.json.id}/get`, original.token, { game: source });
+  await api(`games/${source}/publish`, original.token, {});
+  await api(`social/creator/${source}/remix`, original.token, { allowed: true }, 'PUT');
+  const copy = (await api(`games/${source}/remix`, child.token, {})).json.id;
+  const noPack = 'export default { title:"Removed pack", setup(){}, update(){} };';
+  await api(`games/${copy}/code`, child.token, { code: noPack, base: 1 }, 'PUT');
+  await api(`games/${copy}/publish`, child.token, {});
+  // Simulate the old release after the inherited uses have vanished: neither
+  // sidecar exists and the current published code contains no pack at all.
+  const gameDir = path.join(tmp, 'data', 'games', copy);
+  await rm(path.join(gameDir, 'pack-history.json'));
+  await rm(path.join(gameDir, 'pack-release.json'));
+  assert.deepEqual((await store.getGame(copy))?.uses ?? [], []);
+  await api(`games/${source}/code`, original.token, { code: noPack, base: 2 }, 'PUT');
+  await api(`games/${source}/publish`, original.token, {});
+  assert.deepEqual((await store.getGame(source))?.uses, []);
+  await store.deleteGame(source);
+  await api(`packs/${made.json.id}`, author.token, { ...terms, title: 'Later terms', license: 'CC0-1.0', share: 0, addons: ['legacy-moon'] }, 'PUT');
+  const rollback = await api(`games/${copy}/publish`, child.token, { version: 1 });
+  assert.equal(rollback.status, 200, rollback.text);
+  assert.deepEqual(rollback.json.uses.map((u: any) => [u.title, u.license, u.share]), [['Legacy moon', 'CC-BY-NC-4.0', 8]]);
+  assert.deepEqual((await api(`games/${copy}/shares`, child.token)).json.notForSale, ['Legacy moon']);
+  assert.equal((await store.readPackHistory(copy))?.length, 1);
+});
+
+test('transitive remixes retain different terms for different items of the same pack', async () => {
+  const [author, original, child, grandchild] = await Promise.all(['Mixed author', 'Mixed original', 'Mixed child', 'Mixed grandchild'].map(guest));
+  await keep(author.user.id, [addon('restricted-item'), addon('open-item')]);
+  const pack = (await api('packs', author.token, { ...terms, title: 'Mixed pack', license: 'CC-BY-NC-4.0', share: 12, addons: ['restricted-item'] })).json.id;
+  const source = await newGame(original.token);
+  await api(`packs/${pack}/get`, original.token, { game: source });
+  await api(`games/${source}/publish`, original.token, {});
+  await api(`social/creator/${source}/remix`, original.token, { allowed: true }, 'PUT');
+  const copy = (await api(`games/${source}/remix`, child.token, {})).json.id;
+  // The pack changes its terms and contents; only the new item is acquired by
+  // this owner. Those terms do not replace the inherited restricted item.
+  assert.equal((await api(`packs/${pack}`, author.token, { ...terms, title: 'Mixed pack', share: 3, addons: ['open-item'] }, 'PUT')).status, 200);
+  assert.equal((await api(`packs/${pack}/get`, child.token, { game: copy })).status, 200);
+  const both = await api(`games/${copy}/publish`, child.token, {});
+  assert.equal(both.json.uses[0].license, 'CC-BY-NC-4.0');
+  assert.equal(both.json.uses[0].share, 12, 'the pack share is counted once, not 15 percent');
+  await api(`social/creator/${copy}/remix`, child.token, { allowed: true }, 'PUT');
+  const next = (await api(`games/${copy}/remix`, grandchild.token, {})).json.id;
+  const onlyOpen = `export default {title:'Open',setup(){},update(){}};\n${block('open-item')}`;
+  const edited = await api(`games/${next}/code`, grandchild.token, { code: onlyOpen, base: 1 }, 'PUT');
+  assert.equal(edited.status, 200, edited.text);
+  const open = await api(`games/${next}/publish`, grandchild.token, {});
+  assert.deepEqual(open.json.uses.map((u: any) => [u.license, u.share, u.items]), [['CC-BY-4.0', 3, ['open-item']]]);
+  assert.deepEqual((await api(`games/${next}/shares`, grandchild.token)).json.notForSale, []);
+  const rollback = await api(`games/${next}/publish`, grandchild.token, { version: 1 });
+  assert.deepEqual(rollback.json.uses, both.json.uses);
 });
 
 test('what cannot be shared, taken or changed', async () => {

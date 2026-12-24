@@ -69,7 +69,12 @@ test('real browser community navigation, discovery, privacy, parties, chat, even
   await page.getByRole('button',{name:'Search',exact:true}).click();
   await page.getByRole('link',{name:/Phone player/}).first().click();
   await page.getByRole('heading',{name:'Player profile'}).waitFor();
-  await page.getByRole('button',{name:'Request ally'}).click();await page.getByText('Request pending',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Request ally'}).click();
+  // Shown in both places: on the opened profile, and in the list of allies and requests.
+  const pending=(name:string)=>page.getByRole('region',{name,exact:true}).getByText('Request pending',{exact:true});
+  await pending('Player profile').waitFor();await pending('Allies and requests').waitFor();
+  assert.equal(await page.getByText('Request pending',{exact:true}).count(),2);
+  assert.equal(await page.getByRole('button',{name:'Request ally'}).count(),0,'a second request cannot be sent');
   await capture(page,'players-desktop');say('opt-in profile and ally request');
   await nav(page,'Parties');await page.getByRole('button',{name:'Create party'}).click();
   await page.getByRole('heading',{name:'Your party'}).waitFor();

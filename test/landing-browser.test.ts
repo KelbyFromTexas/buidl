@@ -173,7 +173,7 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
 
     // Template links and logged-in project links still enter the original routes.
     await desktop.goto(s.appOrigin); await readyHome(desktop);
-    const template = desktop.locator('.landing-starters a[href^="/create?template="]').first();
+    const template = desktop.locator('.landing-starters a[href^="/create?mode=manual"]').first();
     await template.waitFor(); const templateHref = await template.getAttribute('href'); assert.ok(templateHref);
     await template.click(); await desktop.waitForURL(u => u.pathname + u.search === templateHref); await desktop.locator('main.create').waitFor();
     await desktop.evaluate(session => localStorage.setItem('genie.session', JSON.stringify(session)), { mode: 'guest', token: owner.token, user: owner.user });

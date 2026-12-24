@@ -19,8 +19,8 @@ before(async () => {
   tmp = await mkdtemp(path.join(root, 'data', 'scratch', 'chain-test-'));
   process.env.DATA_DIR = path.join(tmp, 'data');
   process.env.TEMPLATES_DIR = path.join(tmp, 'templates');
-  await mkdir(path.join(tmp, 'templates', 'field'), { recursive: true });
-  await writeFile(path.join(tmp, 'templates', 'field', 'game.js'), 'export default { setup() {} };\n');
+  await mkdir(path.join(tmp, 'templates', 'open-world'), { recursive: true });
+  await writeFile(path.join(tmp, 'templates', 'open-world', 'game.js'), 'export default { setup() {} };\n');
   if (hasValidator) v = await startValidator();
   s = await startServers({
     port: 0, gamePort: 0, host: '127.0.0.1', webDir: tmp, writesPerMinute: 10_000, guestsPerMinute: 10_000,

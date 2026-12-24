@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { launchChrome } from '../genie/browser.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { openMenu, pick } from './studio-menu.ts';
 import { startServers } from '../server/app.ts';
 
 // a real lock in an automated browser would hold the mouse of whoever sits at this machine
@@ -74,7 +75,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await page.getByRole('button', { name: 'Play as guest' }).click();
   };
   const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-  const toggleBuilders=async(page:Page)=>{const menu=page.getByLabel('Project tools');if(await menu.inputValue()==='builders')await page.locator('.creator-inspector').getByRole('button',{name:'Close',exact:true}).click();else await menu.selectOption('builders');};
+  const toggleBuilders=async(page:Page)=>{const open=page.locator('.creator-inspector[aria-label=Builders]');if(await open.count())await open.getByRole('button',{name:'Close',exact:true}).click();else await pick(page,'Builders');};
   const trees = (page: Page, n: number) => page.waitForFunction((want) => [...document.querySelectorAll('.tree details')].filter(d=>d.querySelector('summary')?.textContent?.startsWith('Added')).reduce((total,d)=>total+d.querySelectorAll('li').length,0)===want, n);
   try {
     const [olive, sam] = await Promise.all([person('Olive'), person('Sam')]);
@@ -92,12 +93,15 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await sam.goto(link);
     await button(sam, 'Sign in and join').click();
     await signIn(sam, 'Sam');
-    await button(sam, 'Edit world').waitFor();
-    for (const hidden of ['token', 'budget', 'details']) assert.equal(await sam.getByLabel('Project tools').locator(`option[value="${hidden}"]`).count(),0,hidden);
+    const tools = await openMenu(sam);
+    await tools.getByRole('button', { name: 'Edit world', exact: true }).waitFor();
+    for (const hidden of ['Token', 'Budget', 'Details']) assert.equal(await button(sam,hidden).count(),0,hidden);
     assert.equal(await button(sam,'Publish').count(),0,'Publish');
+    await sam.keyboard.press('Escape');
     await olive.locator('.team-panel li', { hasText: 'Sam' }).waitFor();
     if (withLive) {
-      await olive.getByLabel('Building with you: Sam').waitFor();
+      await (await openMenu(olive)).getByLabel('Building with you: Sam').waitFor();
+      await olive.keyboard.press('Escape');
       await toggleBuilders(sam);
       await sam.getByLabel('Chat message').fill('hello <b>lamp</b>');
       await button(sam, 'Send').click();
@@ -106,7 +110,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await shot(olive, `b1-${withLive}`);
 
     // both arrange at the same moment, and both end up with both trees, without a restart
-    await Promise.all([olive, sam].map((p) => button(p, 'Edit world').click()));
+    await Promise.all([olive, sam].map((p) => pick(p, 'Edit world')));
     await Promise.all([olive, sam].map((p) => button(p, 'tree').waitFor()));
     const socketsAtEdit = [roomSockets.get(olive),roomSockets.get(sam)];
     await Promise.all([button(olive, 'tree').click(), button(sam, 'rock').click()]);
@@ -121,7 +125,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await shot(sam, `b2-${withLive}`);
 
     // new code is offered, not forced
-    await button(sam, 'Play').click();
+    await pick(sam, 'Play');
     const head = { Authorization: `Bearer ${token}` };
     const now = await (await fetch(`${s.appOrigin}/api/games/${g.id}/code`, { headers: head })).json() as any;
     await fetch(`${s.appOrigin}/api/games/${g.id}/code`, { method: 'PUT', headers: head, body: JSON.stringify({ code: `${now.code}\n// new`, base: now.version }) });
@@ -141,17 +145,22 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     await olive.getByLabel('Builders can make wishes, paid by this game').check();
     await olive.locator('.team-panel').getByRole('button', { name: 'Save' }).click();
     await olive.getByText('Builders cannot wish yet').waitFor();
+    // Olive's studio hears of the new budget and of Sam's version in one answer: she must still be asked before her game changes
+    let tellOlive = () => {};
+    const later = new Promise<void>((done) => { tellOlive = done; });
+    await olive.route('**/builders/news*', async (route) => { await later; await route.continue(); });
     await say('budget', 'PUT', { on: true, dayLimit: '5', jobLimit: '1' });
-    await button(sam, 'Wish').waitFor();
+    await sam.getByPlaceholder('I wish…').waitFor();
     await sam.getByLabel('Your wish').fill('a boss');
     await button(sam, 'Wish').click();
-    await button(sam,'Review changes').click();
-    await button(sam,'Apply candidate').click();
     await sam.getByText('A boss is here').first().waitFor();
+    tellOlive();
     await olive.getByText('Sam saved a newer version').waitFor();
+    await olive.unroute('**/builders/news*');
     await toggleBuilders(olive);
     await toggleBuilders(olive);
     await olive.getByText('$0.5 of $1 used today').waitFor();
+    assert.equal(await olive.getByText('Sam saved a newer version').isVisible(), true, 'the offer stays until she takes it');
     await shot(olive, `b4-${withLive}`);
     await toggleBuilders(sam);
     await sam.getByText('Used today: $0.5 of $1').waitFor();

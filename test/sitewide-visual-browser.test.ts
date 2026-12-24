@@ -56,7 +56,7 @@ test('sitewide brand: real application routes, account/invite/keys, docs and ref
     assert.ok(d.scroll<=d.client+2,`${label}: horizontal overflow ${JSON.stringify(d)}`);
     assert.equal(await p.locator('header.shell.landing-shell').isVisible(),true,`${label}: brand header missing`);
     assert.equal(await p.locator('#root > main:visible').count(),1);
-    assert.equal(await p.locator('header.shell nav[aria-label="Main"] a').count(),5);
+    assert.equal(await p.locator('header.shell nav[aria-label="Main"] a').count(),6);
   }
   const ready=async(p:Page,href:string,heading:string)=>{
     await p.goto(s.appOrigin+href);
@@ -104,7 +104,7 @@ test('sitewide brand: real application routes, account/invite/keys, docs and ref
         if(route.name==='docs'){
           const link=page.locator('main.docs a[href="#studio"]').first();
           if(await link.count()){
-            if(!await link.isVisible()) await page.locator('main.docs details summary').click();
+            if(!await link.isVisible()) await page.locator('main.docs details summary').first().click();
             await link.click();await page.waitForURL(/#studio$/);assert.ok(await page.locator('#studio').isVisible());
           }
         }

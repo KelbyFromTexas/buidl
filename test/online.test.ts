@@ -12,7 +12,7 @@ const root = path.resolve(import.meta.dirname, '..'), SECRET = 'x'.repeat(40);
 let tmp: string, s: Awaited<ReturnType<typeof startServers>>;
 const wishers: string[] = [];
 const genie = { genieMode: () => 'api', plan: async (_: string, __: unknown, p: any) => { p?.spend(0.1); return ['one']; }, grantWish: async ({ code, wish, purse }: any) => { purse?.spend(0.4); return { code: `${code}\n// ${wish}`, summary: 'done' }; } } as any;
-const start = (more: object) => startServers({ port: 0, gamePort: 0, host: '127.0.0.1', webDir: tmp, writesPerMinute: 10_000, guestsPerMinute: 10_000, testCredits: true, loadGenie: async () => genie, chain: { networks: [] } as any, ...more });
+const start = (more: object) => startServers({ port: 0, gamePort: 0, host: '127.0.0.1', webDir: tmp, writesPerMinute: 10_000, guestsPerMinute: 10_000, testCredits: true, requireLoginToWish: false, loadGenie: async () => genie, chain: { networks: [] } as any, ...more });
 const front = (ip = '1.2.3.4') => ({ 'x-genie-proxy': SECRET, 'x-genie-ip': ip });
 async function call(port: number, p: string, o: { token?: string; body?: unknown; method?: string; headers?: Record<string, string> } = {}) {
   const res = await fetch(`http://127.0.0.1:${port}${p}`, { method: o.method ?? (o.body ? 'POST' : 'GET'), redirect: 'manual', headers: { ...o.headers, ...(o.token && { Authorization: `Bearer ${o.token}` }) }, body: o.body ? JSON.stringify(o.body) : undefined });

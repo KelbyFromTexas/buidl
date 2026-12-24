@@ -14,6 +14,6 @@ test('mod links carry only bounded public IDs; draft text is preserved and expli
   assert.equal(appendModWish('a'.repeat(1999),wish),undefined);
   const m=new Map<string,string>();const storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v)},removeItem:(k:string)=>{m.delete(k)}};
   writeLaunch('person',{mode:'manual',template:'field',title:'Keep',text:'My private idea'},storage);
-  assert.deepEqual(launchEntry('person',url.search,false,storage),{mode:'prompt',template:'field',title:'Keep',text:'My private idea'});
-  assert.deepEqual(launchEntry('person',url.search,true,storage),{mode:'template',template:'field',title:'Keep',text:'My private idea'});
+  assert.deepEqual(launchEntry('person',url.search,false,storage),{mode:'prompt',template:'open-world',title:'Keep',text:'My private idea'});
+  assert.deepEqual(launchEntry('person',url.search,true,storage),{mode:'manual',template:'open-world',title:'Keep',text:'My private idea'});
 });

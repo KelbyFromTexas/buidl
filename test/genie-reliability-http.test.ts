@@ -14,6 +14,7 @@ test('wish HTTP integrity: ignored cancellation releases lock; late provider out
   const cancelledProviderStarted=new Promise<void>(r=>{started=r;});
   const cancelledProviderFinished=new Promise<void>(r=>{providerFinished=r;});
   let calls=0;
+  const detailedReason='A careful explanation. '+'The requested change needs a different approach. '.repeat(12)+'Try changing the goal.';
   // Fake provider intentionally ignores abort and may incorrectly claim a pass.
   // This tests the durable-server boundary, not a paid model or actual renderer.
   const fake:GenieModule={genieMode:()=> 'api',async grantWish(o){
@@ -25,6 +26,7 @@ test('wish HTTP integrity: ignored cancellation releases lock; late provider out
       providerFinished();
       return {code:o.code+'\n// LATE_PROVIDER_CODE',summary:'late success'};
     }
+    if(o.wish==='long refusal')throw Error(detailedReason);
     if(o.wish==='invalid output'){
       o.onEvent({type:'test',ok:true,errors:[]});
       return {code:'export default { broken: ',summary:'fake claims syntax passed'};
@@ -87,4 +89,10 @@ test('wish HTTP integrity: ignored cancellation releases lock; late provider out
   assert.match(await legacy.text(),/"type":"error"/);
   assert.equal((await current()).draft,2);assert.equal(await code(),goodCode);
   assert.equal(calls,5);
+  const refused=req('long refusal',2);
+  assert.ok(detailedReason.length>500 && detailedReason.length<700);
+  const refusal=await call(base+'/wish',token,refused);
+  assert.ok((await refusal.text()).includes(detailedReason));
+  assert.ok(JSON.stringify((await history()).find((r:any)=>r.id===refused.runId)).includes(detailedReason));
+  assert.equal((await current()).draft,2);
 });

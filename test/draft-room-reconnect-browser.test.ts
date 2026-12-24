@@ -84,6 +84,7 @@ test('real Studio pauses authority until reconnect welcome, keeps the exact old 
   const hud=frame.getByText(/score=17 shared=29 tick=/);
   await hud.waitFor();
   const before=(await hud.innerText());assert.match(before,/pos=4,3/);
+  await page.waitForTimeout(1500); // the host sends shared state a few times a second; let the score reach the room
   await page.evaluate(()=>{const w=window as any; w.__draftTestHold=true;w.__draftTestWire.close(1000,'Test disconnect');});
   await page.getByText('Reconnecting… preview paused',{exact:true}).waitFor({timeout:20_000});
   await page.waitForFunction(()=>typeof (window as any).__draftTestRelease==='function',undefined,{timeout:20_000});

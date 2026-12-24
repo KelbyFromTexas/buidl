@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchChrome } from '../genie/browser.ts';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { pick } from './studio-menu.ts';
 import { startServers } from '../server/app.ts';
 import type { Browser } from 'playwright-core';
 const root=path.resolve(import.meta.dirname,'..');
@@ -34,7 +35,7 @@ test('actual Studio content workspace imports a mixed batch, searches and retain
   stage('fixture guest and draft created');
   await page.goto(`${s.appOrigin}/g/${game.id}`,{waitUntil:'domcontentloaded'});stage('Studio navigation committed');
   const panel=page.locator('.asset-content');
-  const open=async()=>{if(!await panel.isVisible()){const entry=page.getByRole('button',{name:/^(Library|Content|Assets)$/}).first();await entry.click({timeout:30000});}await panel.waitFor({state:'visible',timeout:30000});};
+  const open=async()=>{if(!await panel.isVisible()){await pick(page,'Library');}await panel.waitFor({state:'visible',timeout:30000});};
   await open();await panel.getByRole('button',{name:/Personal library/}).waitFor();stage('content tray open');
   await panel.locator('input[type=file]').setInputFiles([{name:'fern.png',mimeType:'image/png',buffer:png},{name:'triangle.glb',mimeType:'model/gltf-binary',buffer:triangleGlb()},{name:'broken.png',mimeType:'image/png',buffer:Buffer.from('bad')},{name:'unsupported.txt',mimeType:'text/plain',buffer:Buffer.from('not supported')}]);
   await panel.getByText('Choose GLB, PNG, JPEG, WebP, MP3, OGG or WAV.').waitFor();stage('mixed queue staged and preflight invalid file identified');
@@ -51,7 +52,7 @@ test('actual Studio content workspace imports a mixed batch, searches and retain
   await page.reload({waitUntil:'domcontentloaded'});await open();await panel.getByLabel('Search content').fill('forest');await panel.getByRole('button',{name:/^fern picture/}).waitFor();assert.equal(await panel.getByRole('button',{name:'Favorite fern'}).getAttribute('aria-pressed'),'true');stage('reload persisted tag and favorite');
   await panel.getByLabel('Search content').fill('triangle');await panel.getByRole('button',{name:/^triangle model/}).click();await panel.getByRole('button',{name:'Open 3D preview'}).click();stage('model preview requested');await panel.locator('.content-model-canvas canvas').waitFor({timeout:45000});await panel.getByRole('button',{name:'Rotate left'}).waitFor();await panel.getByRole('button',{name:'Rotate left'}).click();await panel.getByRole('button',{name:'Close 3D preview'}).click();assert.equal(await panel.locator('.content-model-canvas canvas').count(),0);stage('interactive GLB rendered and preview disposed');
   await panel.getByRole('button',{name:'Make',exact:true}).click();assert.equal(await panel.getByRole('button',{name:'Start generation'}).isDisabled(),true);await panel.getByRole('button',{name:'Close',exact:true}).click();stage('unavailable generation stayed disabled');
-  await panel.getByRole('button',{name:'Templates',exact:true}).click();await panel.getByRole('button',{name:'Create new project'}).first().waitFor();
+  await panel.getByRole('button',{name:'New world',exact:true}).click();await panel.getByRole('button',{name:'Create new project'}).first().waitFor();
   stage('template catalog loaded');await panel.getByRole('button',{name:'Marketplace',exact:true}).click();await panel.getByRole('searchbox',{name:'Search packs'}).waitFor();
   await panel.getByRole('button',{name:'Health & credits',exact:true}).click();await panel.getByRole('heading',{name:'Library capacity'}).waitFor();assert.ok((await panel.innerText()).includes('2 / 300 files'));
   assert.equal(paidCalls,0);assert.deepEqual(makeRequests,[]);stage('marketplace, health and zero paid calls verified');

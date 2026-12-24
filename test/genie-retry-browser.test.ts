@@ -7,6 +7,7 @@ import path from 'node:path';
 import {launchChrome} from '../genie/browser.ts';
 import {startServers} from '../server/app.ts';
 import {NO_POINTER_LOCK} from '../genie/test-game.ts';
+import {pick} from './studio-menu.ts';
 import {TEST_REFINING} from '../web/src/run-status.ts';
 
 test('Studio keeps active repairs professional while preserving work log and terminal failure',{timeout:120_000},async t=>{
@@ -31,13 +32,13 @@ test('Studio keeps active repairs professional while preserving work log and ter
  await page.goto(s.appOrigin+'/g/'+game.id);
  await page.getByLabel('Your wish').fill('Change the background color');
  await page.getByRole('button',{name:'Wish',exact:true}).click();
- const speech=page.locator('.creator-composer .said').first();
- await page.locator('.creator-composer .said').filter({hasText:TEST_REFINING}).waitFor({timeout:20000});
+ const speech=page.frameLocator('iframe[data-game-frame="active"]').locator('#genie');
+ await speech.filter({hasText:TEST_REFINING}).waitFor({timeout:20000});
  assert.doesNotMatch(await speech.innerText(),/broke|trying again|fixture diagnostic/i);
+ await pick(page,'Wishes');
  const log=page.getByRole('region',{name:'Genie run timeline'});
  await log.getByText(/fixture diagnostic: missing objective/).first().waitFor({timeout:15000});
- resume();await page.locator('.creator-composer .said').filter({hasText:terminal}).waitFor({timeout:20000});
- assert.equal(await speech.evaluate(el=>el.classList.contains('bad')),true);
+ resume();await page.locator('.wish-trouble').filter({hasText:terminal}).waitFor({timeout:20000}); // the reason, whole, on the page
  const current=await fetch(s.appOrigin+'/api/games/'+game.id,{headers:{Authorization:'Bearer '+owner.token}}).then(r=>r.json());
  assert.equal(current.draft,1);assert.deepEqual(errors,[]);
  await ctx.close();
