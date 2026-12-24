@@ -12,6 +12,7 @@ import { learn, library } from './library.ts';
 import { meter } from './metrics.ts';
 import { planSteps } from './plan.ts';
 import { professionalContext } from './professional-skills.ts';
+import {techniquePrompt} from './technique-library.ts';
 import { planWish } from './route.ts';
 import type { Classify, Plan } from './route.ts';
 import { writeTweaks } from '../engine/tweaks.js';
@@ -147,6 +148,8 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const craft = await professionalContext(o.wish);
     o.onEvent({ type: 'status', text: craft.included.length ? `Applying professional playbooks: ${craft.included.map(s=>s.title).join('; ')}` : 'Applying professional game design and quality guidance…' });
+    const references=techniquePrompt(o.wish);
+    if(references.titles.length)o.onEvent({type:'status',text:'Consulting local engineering references: '+references.titles.join('; ')+' (adaptation and testing still required).'});
     // A single source writer, with local specialist guidance by default. Model
     // advisory reviews are explicit opt-in, sequential (meter reservations are
     // not concurrency-safe), read-only, capped and budgeted with the builder.

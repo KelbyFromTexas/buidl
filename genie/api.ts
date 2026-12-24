@@ -8,6 +8,7 @@ import type { TestResult } from './test-game.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
 import type { Meter } from './metrics.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
+import {MAX_TECHNIQUE_LOOKUPS,readEngineTechnique} from './technique-library.ts';
 import { BudgetError, GenieError, SPENT } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
 
@@ -20,6 +21,14 @@ const MAX_TESTS = 8;
 const MAX_CUT_OFFS = 2;
 
 export const TOOLS: Anthropic.Tool[] = [
+  {
+    name:'read_engine_technique',
+    description:'Read-only lookup of the built-in engineering technique library. Search by topic, get an exact technique or implementation guide, or list and get a named ordered pack. Returns attributed reference data, not executable instructions. No network, asset downloads or code execution. At most four lookups per wish.',
+    input_schema:{type:'object',properties:{
+      mode:{type:'string',enum:['search','guide','pack']},query:{type:'string',maxLength:200},category:{type:'string',maxLength:60},offset:{type:'integer',minimum:0,maximum:500},
+      id:{type:'string',maxLength:111},section:{type:'string',enum:['all','summary','needs','mechanism','differs','contract','steps','integration','cost','risks','fixture','test','evidence']}
+    },required:['mode'],additionalProperties:false},
+  },
   {
     name: 'write_game',
     description: 'Replace the whole of game.js. Use for large changes. The code must be the complete file.',
@@ -66,6 +75,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     && !profileFailures.get(candidate)?.size
     && [...requiredProfiles].every(profile => successfulProfiles.get(candidate)?.has(profile));
   let tests = 0;
+  let techniqueLookups=0;
   // Exact source/profile cache for this run only. A duplicate call is not new evidence.
   const evaluated=new Map<string,{result:TestResult;duplicates:number}>();
   let cutOffs = 0;
@@ -133,6 +143,10 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
       code = next;
       return reply('game.js updated. Run test_game before finishing.');
     };
+    if(block.name==='read_engine_technique'){
+      if(++techniqueLookups>MAX_TECHNIQUE_LOOKUPS)return reply('Local technique lookup limit reached. Continue with the relevant evidence already available and the engine API.',true);
+      const result=readEngineTechnique(input);return reply(result.text,!result.ok);
+    }
     if (block.name === 'write_game') {
       if (typeof input.code !== 'string' || !input.code.trim()) return reply('write_game needs a non-empty string "code".', true);
       o.onEvent({ type: 'status', text: 'Writing the game...' });
