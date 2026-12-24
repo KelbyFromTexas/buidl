@@ -4,7 +4,7 @@ import {Link} from './router.tsx';
 import {modStarterPath,modStarterWish} from './mod-launch.ts';
 import './genre-mods.css';
 
-export function GenreModsCatalog({standalone=false}:{standalone?:boolean}={}){
+export function GenreModsCatalog({standalone=false,packShelf=false}:{standalone?:boolean;packShelf?:boolean}={}){
   const [catalog,setCatalog]=useState<GenreCatalog|null>(null);
   const [error,setError]=useState(''),[retry,setRetry]=useState(0);
   const [genre,setGenre]=useState(standalone?'all':'platformer'),[query,setQuery]=useState('');
@@ -29,14 +29,20 @@ export function GenreModsCatalog({standalone=false}:{standalone?:boolean}={}){
   }
   return <section className="genre-mods" aria-label="Built-in genre mods">
     <div className="genre-mods-intro"><p className="genre-mods-kicker">PUMP ENGINE / GAMEPLAY FOUNDATIONS</p>
-      <h3>Start from proven building blocks</h3><p>Combine rule modules with your own models, controls, level design and UI. These are reusable game-state systems, not full games or a ranked backend.</p></div>
+      <h3>{packShelf ? "Official gameplay packs" : "Start from proven building blocks"}</h3><p>Combine rule modules with your own models, controls, level design and UI. These are reusable game-state systems, not full games or a ranked backend.</p></div>
     {error&&<p role="alert">{error} <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
     {!catalog&&!error&&<p role="status">Loading built-in mod catalog…</p>}
     {catalog&&<>
-      {standalone&&<div className="genre-mods-quick" aria-label="Filter by genre">{[['all','All genres'],...Object.entries(catalog.genres)].map(([id,title])=><button key={id} type="button" aria-pressed={genre===id} onClick={()=>chooseGenre(id!)}>{title}<small>{id==='all'?catalog.mods.length:catalog.mods.filter(m=>m.genre===id).length}</small></button>)}</div>}
+      {packShelf&&<div className="genre-pack-shelf" aria-label="Official genre packs">
+        {Object.entries(catalog.genres).map(([id,title])=><button key={id} type="button" aria-pressed={genre===id} onClick={()=>{chooseGenre(id);setQuery('');}}>
+          <span className="genre-pack-icon" aria-hidden="true">{({platformer:'↗',shooter:'◎',fighting:'✦',racing:'»',rpg:'⚔',survival:'△',strategy:'▦',tycoon:'▥',cards:'♠',puzzle:'◇',sports:'◉',roguelike:'⟳'} as Record<string,string>)[id]??'◇'}</span>
+          <span className="genre-pack-title">{title} pack</span><small>{catalog.mods.filter(m=>m.genre===id).length} mods · Built-in</small>
+        </button>)}
+      </div>}
+      {standalone&&!packShelf&&<div className="genre-mods-quick" aria-label="Filter by genre">{[['all','All genres'],...Object.entries(catalog.genres)].map(([id,title])=><button key={id} type="button" aria-pressed={genre===id} onClick={()=>chooseGenre(id!)}>{title}<small>{id==='all'?catalog.mods.length:catalog.mods.filter(m=>m.genre===id).length}</small></button>)}</div>}
       <div className="genre-mods-toolbar">
         <label>Genre <select aria-label="Genre" value={genre} onChange={e=>chooseGenre(e.target.value)}><option value="all">All genres</option>{Object.entries(catalog.genres).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label>
-        <label>Search <input type="search" aria-label="Search" value={query} maxLength={100} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Search mechanics or IDs"/></label>
+        <label>{packShelf?"Search built-in mods":"Search"} <input type="search" aria-label={packShelf?"Search built-in mods":"Search"} value={query} maxLength={100} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Search mechanics or IDs"/></label>
         <span className="genre-mods-count" role="status">{standalone&&rows.length>24?String(activePage*24+1)+'–'+String(Math.min(rows.length,(activePage+1)*24))+' of '+rows.length:rows.length+' displayed'} · {catalog.mods.length} available</span>
       </div>
       <div className="genre-mods-selection">

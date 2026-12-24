@@ -29,3 +29,15 @@
 .mods-page .genre-mods-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
 @media(max-width:760px){.mods-page-hero{grid-template-columns:1fr;gap:1rem}.mods-hero-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.mods-hero-stats>div{padding:.6rem;overflow-wrap:break-word}.mods-hero-stats span{font-size:.7rem}.mods-page-content{scroll-margin-top:20px}}
 @media(max-width:430px){.mods-hero-actions .button{width:100%}.genre-mods-quick button{width:calc(50% - .23rem);justify-content:space-between;text-align:start;padding:.45rem .6rem}.mods-page-hero{padding:1rem}}
+
+/* Official engine-owned gameplay packs inside the creator marketplace. */
+.market-built-in-packs,.market-community-packs{scroll-margin-top:110px}
+.genre-pack-shelf{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:.75rem;margin:1rem 0 1.25rem}
+.genre-pack-shelf button{display:flex;text-align:start;flex-direction:column;align-items:flex-start;gap:.55rem;padding:1rem;min-width:0;border:1px solid var(--gm-line);border-radius:.75rem;background:linear-gradient(145deg,#182d31,#101a20);color:var(--gm-ink);overflow-wrap:anywhere}
+.genre-pack-shelf button[aria-pressed=true]{background:#193e3a;border-color:var(--gm-accent);box-shadow:inset 0 0 0 1px var(--gm-accent)}
+.genre-pack-icon{display:grid;place-items:center;width:2.5rem;height:2.5rem;font-size:1.35rem;border:1px solid var(--gm-line);border-radius:.65rem;color:var(--gm-accent);background:#102124}
+.genre-pack-title{font-weight:700;line-height:1.3}.genre-pack-shelf small{color:var(--gm-muted);font-size:.75rem}
+.market-built-in-packs .genre-mods-card>small{color:var(--gm-muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em}
+.market-page .market-heading-callout .row{gap:.75rem;margin-top:.65rem}
+@media(max-width:760px){.market-built-in-packs,.market-community-packs{scroll-margin-top:20px}}
+@media(max-width:430px){.genre-pack-shelf{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.genre-pack-shelf button{padding:.75rem}}
