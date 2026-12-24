@@ -264,3 +264,7 @@
 
 .sitewide-create .sitewide-creator-heading>p.muted{font-size:1rem;line-height:1.6;margin:10px 0 0;max-width:62ch}
 @media(max-width:540px){.sitewide-create .sitewide-creator-heading>p.muted{font-size:.93rem;margin-top:8px}}
+
+/* A single landscape foundation, not a selectable grid of starter areas. */
+.open-world-preview { background: linear-gradient(180deg,#509bce 0%,#d8ead0 53%,#8cae63 54%,#52794a 100%); }
+.open-world-preview img { width:100%;height:100%;object-fit:cover; }

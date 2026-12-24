@@ -290,3 +290,72 @@ main.profile.account-profile {
 @media (prefers-reduced-motion: reduce) {
   .account-profile *, .account-entry *, .account-dialog *, .account-provider-handoff * { animation: none !important; transition: none !important; }
 }
+
+/* Player headquarters: coherent cover, account navigation and section cards. */
+.profile-v2 .profile-v2-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(120deg, #0c1824 0%, #16313a 56%, #15252e 100%);
+  border-color: #3b626a;
+  box-shadow: 0 18px 55px #02070e50;
+}
+.profile-v2-hero::before {
+  content: ""; position:absolute; inset:0; pointer-events:none;
+  background-image: linear-gradient(90deg, transparent 95%, #95dec516 95%),linear-gradient(0deg,transparent 95%,#95dec516 95%);
+  background-size: 36px 36px; mask-image:linear-gradient(to left,black,transparent 65%);
+}
+.profile-v2-hero > * { position:relative; }
+.profile-v2 .account-profile-intro { align-items: center; }
+.profile-v2 .profile-v2-hero-avatar {
+  width:clamp(76px,12vw,142px); height:clamp(100px,15vw,176px);
+  padding:6px 10px 0;
+  border:1px solid #5f837d;
+  background: radial-gradient(ellipse at 50% 52%,#43746f55,#12212b 82%);
+}
+.profile-avatar-drawing { display:block; width:100%; height:100%; max-width:100%; max-height:100%; }
+.profile-v2-hero-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.profile-v2-hero-actions a { min-height:44px; white-space:normal; text-align:center; display:inline-flex; align-items:center; justify-content:center; }
+.profile-v2-nav,.sp-profile-nav {
+  display:flex; flex-wrap:wrap; gap:6px; padding:8px;
+  border:1px solid var(--border-control); border-radius:var(--radius-lg);
+  background:var(--background-secondary);
+}
+.profile-v2-nav a,.sp-profile-nav a {
+  min-height:44px; padding:10px 15px; display:flex; align-items:center;
+  border-radius:var(--radius-md); border:1px solid transparent; font-weight:650; font-size:.9rem;
+  text-decoration:none!important;
+}
+.profile-v2-nav a:is(:hover,:focus-visible),.sp-profile-nav a:is(:hover,:focus-visible) { color:var(--brand-primary); border-color:var(--border-active); background:var(--background-interactive); }
+.profile-v2-grid .profile-v2-section { min-width:0; scroll-margin-top:90px; }
+.profile-v2-grid > :is(#profile-identity,#profile-worlds,#profile-awards,#profile-teams,#profile-friends) {grid-column:1/-1;}
+.profile-v2-status {border:1px solid var(--border-active); border-radius:var(--radius-md); padding:12px;color:var(--text-primary); background:#15382e;}
+.profile-v2-avatar-editor { display:grid; grid-template-columns:minmax(0,1fr) minmax(135px,.7fr); gap:14px; }
+.profile-v2-avatar-stage {
+  min-height:236px; display:grid; place-items:center; padding:12px;
+  border:1px solid var(--border-control); border-radius:var(--radius-lg);
+  background:radial-gradient(ellipse at 50% 32%, #244844, #101e28 70%);
+}
+.profile-v2-avatar-stage svg { max-height:190px; max-width:160px; }
+.profile-v2-avatar-stage small {text-align:center;}
+.profile-v2-presets {display:grid;gap:6px;align-content:start;min-width:0;}
+.profile-v2-preset {display:flex;gap:10px;align-items:center;text-align:left;white-space:normal;}
+.profile-v2-preset > span {display:block;width:24px;height:24px;border:1px solid #adbcbe70;border-radius:6px;flex:none;}
+.profile-v2-custom-color {display:flex;align-items:center;gap:6px;font-size:.75rem;color:var(--text-secondary);}
+.profile-v2-custom-color input[type=color] {height:44px;width:44px;min-width:44px;border:1px solid var(--border-control);padding:5px;cursor:pointer;border-radius:8px;}
+.profile-v2-save {display:flex;gap:8px;flex-wrap:wrap;margin-top:5px;}
+.profile-v2-save > button {flex:1;min-width:124px;}
+.profile-v2 :is(a,button,input):focus-visible { outline:2px solid var(--focus-ring);outline-offset:2px; }
+@media(max-width:600px){
+  .profile-v2-nav {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:4px;}
+  .profile-v2-nav a {justify-content:center;padding:8px 5px;}
+  .profile-v2 .account-profile-intro {display:grid;grid-template-columns:72px minmax(0,1fr);}
+  .profile-v2 .profile-v2-hero-avatar {width:72px;height:100px;}
+  .profile-v2-hero-actions a{flex:1 1 100%;}
+}
+@media(max-width:355px){
+  .profile-v2-avatar-editor {grid-template-columns:1fr;}
+  .profile-v2-presets {grid-template-columns:1fr 1fr;}
+  .profile-v2-presets > .account-kicker{grid-column:1/-1;}
+  .profile-v2 .account-profile-intro {grid-template-columns:1fr;}
+}

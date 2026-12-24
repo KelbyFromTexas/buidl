@@ -10,7 +10,7 @@ export function art(id: string) {
   return { background: `radial-gradient(circle at 30% 85%, hsl(${h} 62% 38%), transparent 62%), radial-gradient(circle at 82% 12%, hsl(${(h + 80) % 360} 55% 30%), #0c131c 72%)` };
 }
 
-export const coverUrl = (g: Game) => (g.live !== null && g.cover ? `/api/games/${g.id}/cover?v=${g.cover}` : null);
+export const coverUrl = (g: Game) => (g.live !== null && (g.picture || g.cover) ? `/api/games/${g.id}/cover?v=${g.picture ?? g.cover}` : null);
 export const count = (n = 0, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 export function GameCards({ games, mine, list, projectOwner, actions }: { games: Game[]; mine?: boolean; list?: boolean; projectOwner?: string; actions?: boolean }) {

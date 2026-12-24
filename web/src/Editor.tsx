@@ -240,7 +240,7 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
       <section className="authoring-group">
         <h3>Insert objects and assets</h3>
         <input type="search" value={assetFilter} placeholder="Search primitives, prefabs, assets" aria-label="Search insertable assets" onChange={e=>{setAssetFilter(e.target.value);setAssetPage(0);}} />
-        <div className="asset-grid">{assets.slice(assetPage * 48,(assetPage+1)*48).map(a=><button key={a.what} onClick={()=>a.asset ? addMine(a.asset) : send({do:'add',what:a.what})}>{a.label}</button>)}</div>
+        <div className="asset-grid">{assets.slice(assetPage * 48,(assetPage+1)*48).map(a=><button key={a.what} data-tour={a.what==='sheep'?'sheep':undefined} onClick={()=>a.asset ? addMine(a.asset) : send({do:'add',what:a.what})}>{a.label}</button>)}</div>
         <div className="row wrap"><button onClick={()=>send({do:'add',what:'zone'})}>+ Zone</button><button onClick={()=>send({do:'add',what:'spawn'})}>+ Start point</button><button disabled={assetPage===0} onClick={()=>setAssetPage(p=>p-1)}>Previous</button><button disabled={(assetPage+1)*48>=assets.length} onClick={()=>setAssetPage(p=>p+1)}>Next</button><small>{assets.length} insertable</small></div>
       </section>
       {scene.land && (

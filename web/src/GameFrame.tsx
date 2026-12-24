@@ -3,6 +3,7 @@ import { auth, type User } from './auth.ts';
 import { api } from './api.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
+import { publicDataBridge } from './public-data.ts';
 import { parseFrameMessage, type Inspection, type Place, type SceneInfo } from './protocol.ts';
 import { DraftHandoffFrame } from './DraftHandoffFrame.tsx';
 import type { GraphicsQuality } from './graphics-preferences.ts';
@@ -50,7 +51,8 @@ export type GameFrameProps = {
   onPlayers?: (count: number) => void;
   onRoomSeat?: (seat: number) => void;
   /** What the genie in the world is saying and doing. */
-  genie?: { text: string; mood: 'idle' | 'work' | 'happy' | 'sad' };
+  /** `about`: the wish being worked on. `foot`: pixels at the bottom of the game that the page covers with its own typing line. */
+  genie?: { text: string; mood: 'idle' | 'work' | 'happy' | 'sad'; about?: string; foot?: number };
   /** Set while the visual editor is open. Must stay the same object. */
   edit?: EditLink;
   /** Set while the inspector is open; the game reports only then. */
@@ -99,6 +101,7 @@ function LegacyGameFrame(props: GameFrameProps) {
   useLayoutEffect(() => {
     let socket: WebSocket | null = null;
     let closed = false;
+    const dataBridge = publicDataBridge();
     let retry = 0;
     let retries = 0;
     let hello = '';
@@ -258,6 +261,10 @@ function LegacyGameFrame(props: GameFrameProps) {
           clearTimeout(badgeTimer);
           badgeTimer = window.setTimeout(() => setBadge(''), 4000);
         }
+      } else if (message.type === 'public-data') {
+        const target = event.source;
+        const result = dataBridge.request({ game: gameId, version: pin ?? version, ...(version === 'live' && draftKey ? { playKey: draftKey } : {}) }, message);
+        if (result) void result.then(answer => { if (!closed && frame.current?.contentWindow === target) post({ type: 'public-data', id: message.id, answer }); });
       } else if (message.type === 'wallet') {
         void askWallet(gameId, message.ask).then((answer) => { if (!closed) post({ type: 'wallet', id: message.id, answer }); });
       } else if (message.type === 'summon') {
@@ -288,6 +295,7 @@ function LegacyGameFrame(props: GameFrameProps) {
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      dataBridge.close();
       leaveGame(gameId);
       clearInterval(watchdog);
       kept.flush();

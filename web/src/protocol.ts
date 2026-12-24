@@ -46,7 +46,10 @@ export type WalletAsk =
   | { do: 'session'; to: string; amount: string; mint: string; minutes: number; note: string }
   | { do: 'spend'; amount: string };
 
+import { parseDataRequest, type DataRequest } from '../../engine/public-data.js';
+
 export type FrameMessage =
+  | ({ type: 'public-data'; id: number } & DataRequest)
   | { type: 'wallet'; id: number; ask: WalletAsk | null }
   | { type: 'scene'; data: SceneInfo }
   | { type: 'layout'; layout: Record<string, unknown> }
@@ -132,6 +135,11 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
     const at = data.at;
     if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
     return { type: 'where', at: { x: at.x, y: at.y, z: at.z, yaw: at.yaw } as Place };
+  }
+  if (data.type === 'public-data') {
+    if (!handoffEnvelope(data, ['genie', 'type', 'id', 'source', 'params']) || !Number.isSafeInteger(data.id) || Number(data.id) <= 0) return null;
+    const request = parseDataRequest(data.source, data.params);
+    return request ? { type: 'public-data', id: data.id as number, ...request } : null;
   }
   if (data.type === 'wallet') return Number.isSafeInteger(data.id) ? { type: 'wallet', id: data.id as number, ask: parseAsk(data.ask) } : null;
   if (data.type === 'layout') return { type: 'layout', layout: cleanLayout(data.layout) };

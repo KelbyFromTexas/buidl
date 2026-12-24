@@ -45,7 +45,9 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
       <fieldset>
         <legend>Launch a token for this game</legend>
         {given && <Filled />}
-        {v.networks[0]!.coin === 'PUMP'
+        {v.main && net && !net.test
+          ? <p className="muted">This is BUIDL’s main token, a pump.fun coin that people buy and sell for $PUMP. Each trade pays 1%, and all of it pays for free wishes on BUIDL. Nothing goes to you, to BUIDL or to a reward pot. pump.fun takes a fee of its own on top.</p>
+          : v.networks[0]!.coin === 'PUMP'
           ? <p className="muted">It becomes a pump.fun coin that people buy and sell for $PUMP. Each trade pays 1%: 0.25% pays for this game’s genie, 0.25% goes to its reward pot, 0.3% to you and 0.2% to BUIDL. pump.fun takes a fee of its own on top. You are paid in $PUMP.</p>
           : <p className="muted">People buy and sell it for USDC. Each trade pays 2.5%: 1% pays for this game’s genie, 0.5% goes to its reward pot, 0.25% to you, 0.25% to BUIDL and 0.5% to Meteora, which runs the market.</p>}
         <label>Name<input value={f.name} maxLength={32} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
@@ -58,7 +60,7 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
             <select value={from} onChange={(e) => setF({ ...f, from: e.target.value })}>{wallets.map((w) => <option key={w.address} value={w.address}>{short(w.address)}</option>)}</select>
           </label>
         )}
-        {net && !net.test && <p className="bad"><strong>This is real money.</strong> The token is real, on {net.name}, and people pay real {v.networks[0]!.coin === 'PUMP' ? '$PUMP' : 'USDC'} for it. A launch cannot be undone. The reward pot fills, but it cannot pay players on this network yet.</p>}
+        {net && !net.test && <p className="bad"><strong>This is real money.</strong> The token is real, on {net.name}, and people pay real {v.networks[0]!.coin === 'PUMP' ? '$PUMP' : 'USDC'} for it. A launch cannot be undone. {!v.main && 'The reward pot fills, but it cannot pay players on this network yet.'}</p>}
         {said}
         {!wallets.length && <p className="muted">Add your wallet first, further down.</p>}
         <button type="button" className="primary" disabled={busy || !net || !from || !f.name.trim() || !f.symbol.trim()} onClick={() => act(async () => {
@@ -80,15 +82,15 @@ export function LaunchPanel({ gameId, wallets, hasToken, onLaunched }: { gameId:
           {fees && (
             <dl className="sums">
               <dt>Fees waiting</dt><dd>{l.coin === 'PUMP' ? `${coins(fees.waiting)} (${usd(fees.waitingDollars ?? 0)})` : usd(fees.waiting)}</dd>
-              <dt>Paid to the genie</dt><dd>{usd(fees.inference)}</dd>
-              <dt>Paid to the reward pot</dt><dd>{usd(fees.rewards)}</dd>
-              <dt>Paid to you</dt><dd>{l.coin === 'PUMP' ? coins(fees.creatorCoins) : usd(fees.creator)}</dd>
+              <dt>{l.main ? 'Paid into free wishes' : 'Paid to the genie'}</dt><dd>{usd(fees.inference)}</dd>
+              {!l.main && <><dt>Paid to the reward pot</dt><dd>{usd(fees.rewards)}</dd>
+              <dt>Paid to you</dt><dd>{l.coin === 'PUMP' ? coins(fees.creatorCoins) : usd(fees.creator)}</dd></>}
             </dl>
           )}
           {said}
           <button type="button" disabled={busy || !fees || Number(fees.waitingDollars ?? fees.waiting) < 1} onClick={() => act(async () => {
             const { collected, coin } = await api.collectFees(gameId);
-            return collected ? `${coin === 'PUMP' ? coins(collected) : usd(collected)} collected and shared out.` : 'Nothing was collected. Look again in a minute.';
+            return collected ? `${coin === 'PUMP' ? coins(collected) : usd(collected)} collected and ${l.main ? 'paid into free wishes' : 'shared out'}.` : 'Nothing was collected. Look again in a minute.';
           })}>Collect now</button>
           <p className="muted">Fees are collected by themselves every few minutes, once there is a dollar.</p>
         </>

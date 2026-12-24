@@ -1,9 +1,10 @@
+import { OPEN_WORLD_TEMPLATE } from '../../sdk/starting-world.ts';
 import type { Game } from './api.ts';
 import { discoveryParams, matchesDiscovery, noDiscoveryFilters, parseDiscoveryFilters, type DiscoveryFilters } from '../../sdk/discovery.ts';
 
 /** Creator route shared values, independent of lazily loaded page modules. */
 export const justDeleted: { current: { id: string; title: string } | null } = { current: null };
-export const TEMPLATE_ART: Record<string, string> = { blank: '/art/skyship.webp', colossus: '/art/maker.webp', field: '/art/isles.webp' };
+export const TEMPLATE_ART: Record<string, string> = { [OPEN_WORLD_TEMPLATE]: '/art/open-field-preview.png' }; // new worlds share one actual terrain preview
 
 export type ProjectStatus = 'draft' | 'changes' | 'unlisted' | 'published';
 export const projectStatus = (g: Game): ProjectStatus => g.live === null ? 'draft' : g.live !== g.draft ? 'changes' : g.unlisted ? 'unlisted' : 'published';
@@ -59,23 +60,19 @@ export type LaunchMode = 'prompt' | 'template' | 'manual';
 export type LaunchDraft = { mode: LaunchMode; template: string; title: string; text: string };
 export function readLaunch(user: string, storage = session()): LaunchDraft {
   const v = object(load(storage,key(user,'launch')));
-  return { mode: v.mode === 'template' || v.mode === 'manual' ? v.mode : 'prompt', template: typeof v.template === 'string' && /^[a-z0-9-]{1,40}$/.test(v.template) ? v.template : 'blank', title: typeof v.title === 'string' ? v.title.slice(0,60) : '', text: typeof v.text === 'string' ? v.text.slice(0,2000) : '' };
+  return { mode: v.mode === 'template' || v.mode === 'manual' ? 'manual' : 'prompt', template: OPEN_WORLD_TEMPLATE, title: typeof v.title === 'string' ? v.title.slice(0,60) : '', text: typeof v.text === 'string' ? v.text.slice(0,2000) : '' };
 }
-/** Explicit entry links override only the method/world, never someone's saved idea.
- * A freshly opened form without AI starts on a playable starter, not a blocked button. */
+/** Old starter links remain useful as direct open-field entry links; never
+ * resurrect an old area selection or overwrite a creator's saved idea. */
 export function launchEntry(user: string, search: string, off: boolean, storage = session()): LaunchDraft {
-  const saved = load(storage, key(user,'launch'));
-  const hasDraft = !!saved && typeof saved === 'object' && !Array.isArray(saved);
-  const draft = hasDraft
-    ? readLaunch(user, storage)
-    : { mode: off ? 'template' as const : 'prompt' as const, template: off ? 'field' : 'blank', title:'', text:'' };
-  const query = new URLSearchParams(search);
-  const selected = query.get('template');
-  if (selected && /^[a-z0-9-]{1,40}$/.test(selected)) return { ...draft, mode:'template', template:selected };
-  if (query.get('mods')) return { ...draft, mode:off?'template':'prompt' };
-  const mode = query.get('mode');
-  if (mode === 'prompt' || mode === 'template' || mode === 'manual') return { ...draft, mode, template: mode==='template'&&!hasDraft?'field':draft.template };
-  return off&&draft.mode==='prompt'?{...draft,mode:'template'}:draft;
+  const draft=readLaunch(user,storage);
+  const query=new URLSearchParams(search);
+  const selected=query.get('template');
+  const requested=query.get('mode');
+  if(query.get('mods'))return {...draft,mode:off?'manual':'prompt'};
+  if(requested==='prompt')return {...draft,mode:'prompt'};
+  if(requested==='template'||requested==='manual'||(selected&&/^[a-z0-9-]{1,40}$/.test(selected)))return {...draft,mode:'manual'};
+  return off&&draft.mode==='prompt'?{...draft,mode:'manual'}:draft;
 }
 /** Tracked launch runs also work on non-secure HTTP hosts, where randomUUID
  * can be unavailable but cryptographic random bytes are still supported. */
@@ -88,10 +85,10 @@ export function launchRunId(random: Crypto = globalThis.crypto): string {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 export const launchIdeas = [
-  { title:'Neon checkpoint race', template:'field', text:'Create a night-time racing game on a neon track. Players race through eight numbered checkpoints in order, with a timer, best time and restart button. Use simple steering, visible arrows and a satisfying finish.' },
-  { title:'Floating island treasure hunt', template:'blank', text:'Create a floating-island platforming adventure. Players jump and climb to collect five visible treasures, unlock a final gate and return to a safe spawn if they fall. Include clear controls, collectible feedback and a win screen.' },
-  { title:'Co-op colossus', template:'colossus', text:'Build a cooperative giant boss encounter. Players dodge clearly telegraphed attacks, climb to reach a glowing weak point, and defeat the boss together. Show shared boss health, readable warnings, a victory state and a replay option.' },
-  { title:'Firefly forest', template:'field', text:'Build a twilight exploration game in a magical forest. Find ten fireflies before sunrise, with a readable count and timer, gentle sound cues, paths back home, and clear success or retry screens. Use a cohesive warm-gold and deep-blue palette.' },
+  { title:'Neon checkpoint race', template:OPEN_WORLD_TEMPLATE, text:'Create a night-time racing game on a neon track. Players race through eight numbered checkpoints in order, with a timer, best time and restart button. Use simple steering, visible arrows and a satisfying finish.' },
+  { title:'Floating island treasure hunt', template:OPEN_WORLD_TEMPLATE, text:'Create a floating-island platforming adventure. Players jump and climb to collect five visible treasures, unlock a final gate and return to a safe spawn if they fall. Include clear controls, collectible feedback and a win screen.' },
+  { title:'Co-op colossus', template:OPEN_WORLD_TEMPLATE, text:'Build a cooperative giant boss encounter. Players dodge clearly telegraphed attacks, climb to reach a glowing weak point, and defeat the boss together. Show shared boss health, readable warnings, a victory state and a replay option.' },
+  { title:'Firefly forest', template:OPEN_WORLD_TEMPLATE, text:'Build a twilight exploration game in a magical forest. Find ten fireflies before sunrise, with a readable count and timer, gentle sound cues, paths back home, and clear success or retry screens. Use a cohesive warm-gold and deep-blue palette.' },
 ] as const;
 export function writeLaunch(user: string, draft: LaunchDraft, storage = session()) { save(storage,key(user,'launch'),draft); }
 export function clearLaunch(user: string, storage = session()) { try { storage?.removeItem(key(user,'launch')); } catch {} }

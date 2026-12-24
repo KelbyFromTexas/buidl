@@ -5,6 +5,7 @@ import { CommandPalette } from './CommandPalette.tsx';
 import { Cubes } from './Cubes.tsx';
 import { Link, usePath } from './router.tsx';
 import { Notice, SignInDialog } from './ui.tsx';
+import { offersTour, tour } from './tour-state.ts';
 import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
 import './creator.css';
@@ -12,6 +13,7 @@ import './landing-shell.css';
 import './sitewide.css';
 import './social/community.css';
 
+const Tour = lazy(() => import('./Tour.tsx'));
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 // Download the current route only. The creator's edit/hosting/token panels
 // are not dependencies of someone browsing or playing a public world.
@@ -27,6 +29,7 @@ const PlayNamed = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.
 const Profile = lazy(() => import('./pages/Profile.tsx').then(m => ({ default: m.Profile })));
 const Studio = lazy(() => import('./pages/Studio.tsx').then(m => ({ default: m.Studio })));
 const Tools = lazy(() => import('./pages/Tools.tsx').then(m => ({ default: m.Tools })));
+const Forge = lazy(() => import('./pages/Forge.tsx').then(m => ({ default: m.Forge })));
 const Docs = lazy(() => import('./pages/Docs.tsx').then(m => ({ default: m.Docs })));
 const SocialDiscovery = lazy(()=>import('./social/Discovery.tsx').then(m=>({default:m.SocialDiscovery})));
 const SocialProfiles = lazy(()=>import('./social/Profiles.tsx').then(m=>({default:m.SocialProfiles})));
@@ -42,6 +45,13 @@ class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean
   render() {
     return this.state.failed ? <main className="center sitewide-state"><div className="sitewide-state-card"><Cubes size={62} state="sad" /><p className="sitewide-kicker">Page unavailable</p><h1>Try again.</h1><Notice bad>This page could not load. Your saved games are still on the server.</Notice><button className="primary" onClick={() => location.reload()}>Reload page</button></div></main> : this.props.children;
   }
+}
+
+/** The tour is a helper: if it breaks, the page goes on without it. */
+class TourBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? null : this.props.children; }
 }
 
 class PrivyBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -113,7 +123,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/discover', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
+const NAV = [['/discover', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/forge', 'Forge'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -121,6 +131,7 @@ export function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
   const [palette, setPalette] = useState(false);
+  const guide = tour.use();
   const prevPath = useRef(path);
   useEffect(() => {
     // Focus only after a deliberate route change, never on first load or on query-only edits.
@@ -164,7 +175,7 @@ export function App() {
         </Link>
         <nav aria-label="Main">
           {NAV.map(([to, label]) => (
-            <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined}>{label}</Link>
+            <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined} data-tour={to === '/create' ? 'create' : undefined}>{label}</Link>
           ))}
         </nav>
         <span className="spacer" />
@@ -219,6 +230,9 @@ export function App() {
         <Mods />
       ) : path === '/packs' ? (
         <Packs key={session} gameOrigin={config.gameOrigin} />
+      ) : path === '/forge' ? (
+        // not keyed by session: signing in halfway must not throw an unsaved model away
+        <Forge config={config} />
       ) : path === '/docs' ? (
         <Docs />
       ) : path === '/tools' ? (
@@ -242,6 +256,7 @@ export function App() {
       )}
       </Suspense></RouteBoundary>
       {config && <CommandPalette open={palette} onOpen={setPalette} context={inStudio || path === '/games' || path === '/create' ? 'creator' : 'discover'} />}
+      {config && !restoring && (guide.status === 'on' || offersTour(guide, path, user?.id)) && <TourBoundary><Suspense fallback={null}><Tour config={config} /></Suspense></TourBoundary>}
       <WalletDesk />
       {asking && <SignInDialog privy={!!config?.privyAppId} />}
       {privyWanted && config?.privyAppId && (

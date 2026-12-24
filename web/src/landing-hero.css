@@ -165,5 +165,12 @@
 @media (prefers-reduced-motion: reduce) {
   .landing-hero *, .landing-hero *::before, .landing-hero *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.landing-hero-tour { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--brand-gold); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.landing-hero-tour:hover { color: var(--brand-gold-light); }
 .landing-hero-note .landing-hero-starter{color:var(--brand-primary);text-decoration:underline;text-underline-offset:3px;font-weight:600}
 .landing-hero-note .landing-hero-starter:hover{color:var(--text-primary)}
+
+.landing-hero-coin { display:inline-flex; justify-self:start; width:fit-content; align-items:center; gap:10px; max-width:100%; box-sizing:border-box; margin-top:16px; padding:6px 6px 6px 14px; border:1px solid var(--border-active); border-radius:10px; font-size:.82rem; }
+.landing-hero-coin>span { color:var(--text-secondary); font-weight:700; }
+.landing-hero-coin code { min-width:0; color:var(--text-primary); overflow-wrap:anywhere; user-select:all; }
+.landing-hero-coin button { flex:none; min-width:76px; min-height:36px; }

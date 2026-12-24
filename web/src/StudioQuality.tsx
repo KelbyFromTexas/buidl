@@ -117,26 +117,43 @@ export function RevisionExplorer({game,versions,playing,busy,onRestored}:{game:G
   </section>;
 }
 export function ReleaseDesk({game,owner,playing,ready,busy,onChanged}:{game:Game;owner:boolean;playing?:number;ready:boolean;busy:boolean;onChanged():void}){
-  const evidence=useEvidence(game),[rooms,setRooms]=useState<Multiplayer|null>(null),[roomError,setRoomError]=useState(''),[checkedAt,setCheckedAt]=useState<number|null>(null),[error,setError]=useState(''),[working,setWorking]=useState(false),[confirmed,setConfirmed]=useState(false);
+  const evidence=useEvidence(game),[rooms,setRooms]=useState<Multiplayer|null>(null),[roomError,setRoomError]=useState(''),[checkedAt,setCheckedAt]=useState<number|null>(null),[error,setError]=useState(''),[working,setWorking]=useState(false),[testing,setTesting]=useState<Mode|null>(null);
+  const run=useRef<AbortController|null>(null);
+  useEffect(()=>()=>run.current?.abort(),[game.id]);
   useEffect(()=>{let gone=false;setRooms(null);setRoomError('');void api.multiplayer(game.id).then(r=>{if(!gone){setRooms(r);setCheckedAt(Date.now());}},e=>{if(!gone)setRoomError(readable(e));});return()=>{gone=true;};},[game.id,game.live]);
-  useEffect(()=>setConfirmed(false),[game.id,game.draft,game.live,playing,ready]);
   const summary=evidence.summary;
   const exact=summary?.revision===game.draft?summary.receipts.filter(r=>r.version===game.draft&&r.digest===summary.digest):[];
   const passed=exact.some(r=>r.status==='passed')&&!exact.some(r=>r.status!=='passed');
-  const blockers=[!owner?'Only the owner may publish':null,!ready||playing!==game.draft?'Exact draft is not ready on screen':null,!passed?'Run a passing test for this exact revision and resolve any failed/skipped modes':null].filter(Boolean);
+  const blockers=[!owner?'Only the owner may publish':null,!ready||playing!==game.draft?'Exact draft is not ready on screen':null].filter(Boolean);
   async function publish(){
-    if(!summary||blockers.length||busy||!confirmed)return;
-    if(!confirm('Publish tested revision '+game.draft+' for new players? Existing live sessions are not hot-swapped.'))return;
-    setWorking(true);setError('');try{await quality<Game>(game.id,'publish',{version:game.draft,verifiedDigest:summary.digest});onChanged();}catch(e){setError(readable(e));evidence.refresh();}finally{setConfirmed(false);setWorking(false);}
+    if(!summary||blockers.length||busy||working)return;
+    if(!confirm('Publish v'+game.draft+' for new players?'+(passed?'':' It is tested first, which takes up to a minute.')+' People already playing keep their version.'))return;
+    const c=new AbortController(),version=game.draft;run.current=c;setWorking(true);setError('');
+    try{
+      let digest=summary.digest;
+      // The server only publishes a revision with a passing test, so run what is missing or did not pass.
+      const again=exact.filter(r=>r.status!=='passed').map(r=>r.mode);
+      for(const mode of passed?[]:again.length?again:['solo' as const]){
+        setTesting(mode);
+        const result=await quality<Result>(game.id,'quality-test',{version,mode,seed:1},c.signal);
+        window.dispatchEvent(new CustomEvent('buidl:test-receipt',{detail:game.id}));
+        if(result.status!=='passed')throw new Error('Not published. The test '+(result.status==='failed'?'found a problem':'could not run')+': '+(result.errors.slice(0,3).map(writeDiagnostic).join(' · ')||'no details')+(result.status==='failed'?' Ask Genie to fix it, then publish again.':' Try again in a moment.'));
+        digest=result.digest;
+      }
+      setTesting(null);
+      await quality<Game>(game.id,'publish',{version,verifiedDigest:digest});onChanged();
+    }catch(e){if(!c.signal.aborted){setError(readable(e));evidence.refresh();}}
+    finally{if(run.current===c)run.current=null;setTesting(null);setWorking(false);}
   }
   async function offline(){if(!owner||!confirm('Unpublish the live game? New players will no longer be able to join.'))return;setWorking(true);setError('');try{await api.unpublish(game.id);onChanged();}catch(e){setError(readable(e));}finally{setWorking(false);}}
-  return <section className="quality-panel">
+  return <section className="quality-panel" data-tour-release={testing?'running':error&&game.live!==game.draft?'failed':'none'}>
     <header><h3>Release & Share</h3><span>{game.live===null?'Not published':'Live v'+game.live}</span></header>
     <dl className="quality-meta"><dt>Draft</dt><dd>v{game.draft}</dd><dt>On screen</dt><dd>{playing===undefined?'Unavailable':'v'+playing}</dd><dt>Test digest</dt><dd>{summary?.digest.slice(0,16)??'Unavailable'}</dd><dt>Gate</dt><dd>{passed?'Passing browser evidence':'Not verified'}</dd></dl>{summary?.note&&<article className="quality-card"><h4>Revision note</h4><p>{writeDiagnostic(summary.note)}</p></article>}
     {blockers.length>0&&<ul>{blockers.map(b=><li key={b}>{b}</li>)}</ul>}
     {evidence.error&&<p className="bad">{evidence.error}</p>}{error&&<p className="bad" role="alert">{error}</p>}
-    {owner&&<><label className="check"><input type="checkbox" checked={confirmed} disabled={!!blockers.length||busy||working||game.live===game.draft} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed this exact playable revision.</label><button className="primary" disabled={!!blockers.length||busy||working||!confirmed||game.live===game.draft} onClick={()=>void publish()}>Publish v{game.draft}</button></>}
-    {game.live!==null&&<article className="quality-card"><h4>Player link</h4><ShareLink path={playPath(game)}/><p>{game.unlisted?'Link-only listing':'Listed publicly'} · {game.hosting?.access==='invite'?'Invite-only rooms':'Open rooms'}</p><p>{rooms?rooms.online+' in published-version rooms · checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown'):roomError?'Room activity unavailable':'Loading real room activity…'}</p><small>Connected rooms stay on their release and may reconnect during the 30-second grace period. New players use the current release; finish your session before switching.</small>{owner&&<button className="bad" disabled={working||busy} onClick={()=>void offline()}>Take offline</button>}</article>}
+    {owner&&<button className="primary" data-tour="go" disabled={!!blockers.length||!summary||busy||working||game.live===game.draft} onClick={()=>void publish()}>{testing?'Testing v'+game.draft+'…':working?'Publishing…':game.live===game.draft?'v'+game.draft+' is published':(passed?'Publish v':'Test and publish v')+game.draft}</button>}
+    {testing&&<p role="status">A bot is playing v{game.draft} ({title[testing].toLowerCase()}). It is published as soon as it passes. Keep this panel open.</p>}
+    {game.live!==null&&<article className="quality-card" data-tour="share"><h4>Player link</h4><ShareLink path={playPath(game)}/><p>{game.unlisted?'Link-only listing':'Listed publicly'} · {game.hosting?.access==='invite'?'Invite-only rooms':'Open rooms'}</p><p>{rooms?rooms.online+' in published-version rooms · checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown'):roomError?'Room activity unavailable':'Loading real room activity…'}</p><small>Connected rooms stay on their release and may reconnect during the 30-second grace period. New players use the current release; finish your session before switching.</small>{owner&&<button className="bad" disabled={working||busy} onClick={()=>void offline()}>Take offline</button>}</article>}
     <p className="muted">To roll back, restore a known-good version as a new checkpoint in History, preview and test it, then publish it. No draft hot-handoff is applied to public players.</p>
     <p className="muted">Private draft preview is for authorized builders only. Play-only draft invitations are not available yet.</p>
   </section>;

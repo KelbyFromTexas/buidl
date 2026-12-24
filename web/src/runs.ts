@@ -16,7 +16,7 @@ export type Run = {
 
 export const idle: Run = { running: false, status: '', items: [], finished: 0 };
 export const runs = createStore<Record<string, Run>>({});
-let key = 0;
+let key_ = 0;
 const polls = new Map<string,number>();
 
 // Closing the tab drops the stream, and the server then cancels the wish.
@@ -38,7 +38,7 @@ export function consumeLive(gameId: string, live: NonNullable<Run['live']>) {
   if (runs.get()[key]?.live === live) update(key, () => ({ live: undefined }));
 }
 const add = (gameId: string, kind: ChatItem['kind'], text: string, ok?: boolean) =>
-  update(gameId, (r) => ({ items: [...r.items, { key: ++key, kind, text, ok }].slice(-100) }));
+  update(gameId, (r) => ({ items: [...r.items, { key: ++key_, kind, text, ok }].slice(-100) }));
 
 export async function syncWishRuns(gameId: string): Promise<boolean> {
   const key = runKey(gameId), session = auth.get().session;
@@ -53,7 +53,10 @@ export async function syncWishRuns(gameId: string): Promise<boolean> {
     const running = !!active || (r.running && (!r.tracked || !known));
     const completed = r.tracked && r.running && terminal && !active;
     const done = known?.events.findLast((e) => e.event.type === 'done')?.event;
-    return { receipts: list, running, ...(active ? { tracked: true, requestId: active.id, status: recordedProgress(active) } : {}),
+    // a run that ended while nobody was listening still says why
+    const failed = known?.events.findLast((e) => e.event.type === 'error')?.event;
+    const why = completed && failed?.type === 'error' && !r.items.some((i) => i.kind === 'error' && i.text === failed.message) ? failed.message : '';
+    return { ...(why && { items: [...r.items, { key: ++key_, kind: 'error' as const, text: why }].slice(-100) }), receipts: list, running, ...(active ? { tracked: true, requestId: active.id, status: recordedProgress(active) } : {}),
       ...(completed ? { finished: r.finished + 1, status: '', ...(done?.type === 'done' && done.version && done.tweaks ? { live: { version: done.version, tweaks: done.tweaks } } : {}) } : {}) };
   });
   return !!runs.get()[key]?.running;

@@ -18,50 +18,11 @@ main.studio.sitewide-studio {
 
 /* Project identity: the running revision, editing revision and published
    revision are separate real states. Accents reflect existing state only. */
-main.studio.sitewide-studio .creator-top {
-  background: linear-gradient(112deg, #0e1b25 0%, var(--studio-panel) 49%, #0b141e 100%);
-  border-color: var(--studio-edge);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
-}
-main.studio.sitewide-studio .creator-identity { gap: 7px; }
-main.studio.sitewide-studio .creator-identity::before { content: ''; width: 3px; height: 22px; flex: 0 0 3px; border-radius: 2px; background: var(--studio-gold); }
-main.studio.sitewide-studio .creator-identity a { color: var(--text-secondary); font-size: .82rem; font-weight: 600; text-decoration: none; }
-main.studio.sitewide-studio .creator-identity a:hover { color: var(--studio-accent); text-decoration: underline; }
-main.studio.sitewide-studio .creator-identity > span { color: var(--text-tertiary); font-size: .82rem; }
-main.studio.sitewide-studio .creator-identity strong { color: var(--text-primary); font: 700 1.18rem/1.2 var(--display); letter-spacing: -.025em; }
-main.studio.sitewide-studio .creator-revisions { gap: 5px; }
-main.studio.sitewide-studio .creator-revisions span {
-  background: var(--studio-inset); border: 1px solid var(--studio-edge); border-radius: 6px;
-  font: 500 .75rem/1.4 'Geist',system-ui,sans-serif; font-variant-numeric: tabular-nums; color: var(--text-secondary);
-  padding: 4px 7px;
-}
-main.studio.sitewide-studio .creator-revisions .studio-revision-playing[data-ready='true'] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--border-active); }
-main.studio.sitewide-studio .creator-revisions .studio-revision-published[data-published='true'] { color: var(--studio-gold); background: var(--studio-soft-gold); border-color: #795e2e; }
-main.studio.sitewide-studio .studio-presence { display:inline-flex; align-items:center; gap:5px; font-size:.79rem; white-space:nowrap; }
-main.studio.sitewide-studio .studio-presence::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--studio-accent); flex:none; }
-main.studio.sitewide-studio .creator-top-actions { gap: 5px; }
-main.studio.sitewide-studio .creator-top-actions > button:not(.primary) { background: var(--studio-inset); border-color: var(--studio-control); min-width: 55px; color: var(--text-secondary); }
-main.studio.sitewide-studio .creator-top-actions > button[aria-pressed=true] { background: var(--studio-soft-teal); color: var(--brand-highlight); border-color: var(--border-active); }
-main.studio.sitewide-studio .creator-top-actions > button.primary, main.studio.sitewide-studio .creator-panel button.primary {
+main.studio.sitewide-studio .creator-panel button.primary {
   color: var(--on-brand); background: var(--studio-accent); border-color: var(--studio-accent); font-weight: 700;
   box-shadow: 0 4px 14px rgba(53,243,218,.08);
 }
-main.studio.sitewide-studio .creator-top-actions > button.primary:hover:not(:disabled), main.studio.sitewide-studio .creator-panel button.primary:hover:not(:disabled) { background: var(--brand-highlight); border-color: var(--brand-highlight); }
-
-/* Tools are compact, command-like controls rather than oversized marketing
-   buttons. SVGs disappear on constrained widths without changing names. */
-main.studio.sitewide-studio .creator-toolbar { background: var(--studio-panel); border-color: var(--studio-edge); gap: 7px; }
-main.studio.sitewide-studio .creator-toolbar-group { padding-right: 8px; gap: 5px; border-color: var(--studio-edge); }
-main.studio.sitewide-studio .creator-toolbar button {
-  color: var(--text-secondary); background: var(--studio-raised); border-color: var(--studio-control);
-  border-radius: 7px; font-weight: 550; gap: 5px; padding-inline: 9px;
-}
-main.studio.sitewide-studio .studio-tool-icon { flex: 0 0 15px; opacity: .85; }
-main.studio.sitewide-studio .creator-toolbar button:hover:not(:disabled), main.studio.sitewide-studio .creator-top-actions > button:not(.primary):hover:not(:disabled) { color: var(--text-primary); background: var(--background-interactive); border-color: var(--border-active); }
-main.studio.sitewide-studio .creator-toolbar button[aria-pressed=true] { color: var(--brand-highlight); background: var(--studio-soft-teal); border-color: var(--studio-accent); box-shadow: inset 0 -2px 0 var(--studio-accent); }
-main.studio.sitewide-studio .creator-project-menu { gap: 6px; }
-main.studio.sitewide-studio .creator-project-menu > span { color: var(--text-tertiary); font: 600 .73rem/1.4 var(--display); text-transform: uppercase; letter-spacing: .08em; }
-main.studio.sitewide-studio .creator-project-menu select { background: var(--studio-inset); color: var(--text-primary); border-color: var(--studio-control); border-radius: 7px; }
+main.studio.sitewide-studio .creator-panel button.primary:hover:not(:disabled) { background: var(--brand-highlight); border-color: var(--brand-highlight); }
 
 /* Keep the onboarding and live-state strip deliberately shallow so the game
    remains the primary surface, especially on a narrow touch device. */
@@ -82,9 +43,6 @@ main.studio.sitewide-studio .studio-preview-status.is-failed::before { backgroun
 
 /* No overlay, transform, pointer handling, iframe selectors, or grid sizing
    changes: the actual running viewport and authoring frame stay untouched. */
-main.studio.sitewide-studio .creator-grid { background: var(--studio-base); }
-main.studio.sitewide-studio .creator-viewport { background: var(--studio-base); }
-main.studio.sitewide-studio .creator-viewport-hint { background: var(--studio-inset); color: var(--text-secondary); border-color: var(--studio-edge); border-radius: 6px; padding: 4px 8px; }
 main.studio.sitewide-studio .creator-viewport .errors { border-color: var(--danger); }
 
 /* Unified inspector, content tray and Genie. Borders and elevation, not blur
@@ -96,7 +54,6 @@ main.studio.sitewide-studio .creator-panel-head {
 }
 main.studio.sitewide-studio .creator-panel-head strong { color: var(--text-primary); font-family: var(--display); font-size: .83rem; font-weight: 700; letter-spacing: .075em; }
 main.studio.sitewide-studio .creator-panel-head strong::before { content:''; display:inline-block; width:7px; height:7px; border-radius:2px; background:var(--studio-accent); margin-inline-end:8px; vertical-align:1px; }
-main.studio.sitewide-studio .creator-genie .creator-panel-head strong::before { background: var(--studio-gold); }
 main.studio.sitewide-studio .creator-panel-head button { color: var(--text-secondary); background: var(--studio-inset); border-color: var(--studio-control); padding-inline: 9px; border-radius: 6px; font-size: .83rem; }
 main.studio.sitewide-studio .creator-panel-head button:hover:not(:disabled) { color: var(--brand-highlight); border-color: var(--border-active); }
 main.studio.sitewide-studio .creator-panel-body { scrollbar-color: #3c5263 var(--studio-panel); }
@@ -169,10 +126,6 @@ main.studio.sitewide-studio .creator-provider { border: 1px solid var(--studio-e
 main.studio.sitewide-studio .creator-provider b { color: var(--brand-highlight); }
 main.studio.sitewide-studio .creator-provider[data-provider='off'] b { color: var(--studio-gold); }
 main.studio.sitewide-studio .creator-provider button { color: var(--text-secondary); padding: 4px 6px; }
-main.studio.sitewide-studio .creator-composer .line { background: var(--studio-inset); border: 1px solid var(--studio-control); border-radius: 11px; padding: 7px; }
-main.studio.sitewide-studio .creator-composer .line:focus-within { border-color: var(--studio-accent); }
-main.studio.sitewide-studio .creator-composer .line textarea { background: transparent; color: var(--text-primary); border: 0; border-radius: 6px; padding: 7px; font-size: .98rem; }
-main.studio.sitewide-studio .creator-composer .line textarea:focus-visible { outline-offset: -2px; }
 main.studio.sitewide-studio .creator-field { color: var(--text-secondary); font-size: .81rem; }
 main.studio.sitewide-studio .creator-field textarea { font-size: .86rem; }
 main.studio.sitewide-studio .creator-checkbox { background: var(--studio-inset); border: 1px solid var(--studio-edge); border-radius: 8px; padding: 6px 8px; }
@@ -187,34 +140,20 @@ main.studio.sitewide-studio :is(.creator-run-item,.creator-candidate) pre { back
 
 /* Preserve compact header height and the previously verified stacked panel
    document flow. Keep labels readable and skin-only icons out of the way. */
-@media (max-width: 1100px) {
-  main.studio.sitewide-studio .studio-tool-icon { display: none; }
-}
 @media (max-width: 700px), (max-height: 540px) {
-  main.studio.sitewide-studio .creator-top { gap: 4px 8px; }
-  main.studio.sitewide-studio .creator-identity { gap: 5px; }
-  main.studio.sitewide-studio .creator-identity strong { font-size: 1.05rem; }
-  main.studio.sitewide-studio .creator-revisions { gap: 4px; }
-  main.studio.sitewide-studio .creator-revisions span { font-size: .72rem; padding: 3px 5px; }
-  main.studio.sitewide-studio .creator-top-actions { gap: 4px; }
-  main.studio.sitewide-studio .creator-toolbar { gap: 5px; }
-  main.studio.sitewide-studio .creator-toolbar-group { gap: 4px; padding-right: 0; border: 0; }
-  main.studio.sitewide-studio .creator-toolbar button { padding-inline: 8px; min-height: var(--control-min,44px); }
-  main.studio.sitewide-studio .creator-project-menu > span { font-size: .72rem; }
   main.studio.sitewide-studio .creator-panel-head strong { font-size: .77rem; letter-spacing: .06em; }
   main.studio.sitewide-studio .creator-panel-body { padding: 10px; }
   main.studio.sitewide-studio .creator-panel-body .quality-meta { grid-template-columns: minmax(70px,auto) minmax(0,1fr); }
 }
 @media (hover: none), (pointer: coarse) {
-  main.studio.sitewide-studio .creator-toolbar button,
-  main.studio.sitewide-studio .creator-top-actions button,
   main.studio.sitewide-studio .creator-panel-head button,
   main.studio.sitewide-studio .creator-panel-body button,
-  main.studio.sitewide-studio .creator-panel-body .button,
-  main.studio.sitewide-studio .creator-project-menu select { min-height: 44px; }
+  main.studio.sitewide-studio .creator-panel-body .button { min-height: 44px; }
   main.studio.sitewide-studio .asset-content .content-star { min-width: 44px; min-height: 44px !important; }
   main.studio.sitewide-studio .creator-context-preview summary { min-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   main.studio.sitewide-studio *, main.studio.sitewide-studio *::before, main.studio.sitewide-studio *::after { animation: none !important; transition: none !important; }
 }
+
+/* Collapsed top bar: only the row with the game's name stays. Updates that are loading or failed still show. */

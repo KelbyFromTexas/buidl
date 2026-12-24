@@ -22,7 +22,7 @@
 .tag.is-changes { color:var(--warning); }
 .tag.is-unlisted { color:var(--information); }
 .creator-public-tags { display:block; color:var(--muted); }
-.creator-metadata { display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); margin-top:12px; }
+.creator-metadata { display:grid; gap:8px; padding:12px; border-top:1px solid var(--line); margin-top:12px; }
 .creator-metadata label:not(.check) { display:grid; gap:4px; }
 .creator-metadata fieldset { border:1px solid var(--line); border-radius:8px; display:grid; gap:6px; }
 .creator-dashboard .rows .project-tile .card { border-bottom:0; }

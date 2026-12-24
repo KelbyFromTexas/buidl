@@ -45,7 +45,7 @@ export function SignInDialog({ privy }: { privy: boolean }) {
         </label>
         <p className="muted">A guest's games are remembered in this browser only.</p>
         {(error || privyError) && <p className="bad" role="alert">{error || privyError}</p>}
-        <button className="primary" disabled={busy || !name.trim()}>
+        <button className="primary" data-tour="guest" disabled={busy || !name.trim()}>
           Play as guest
         </button>
         {privy && (

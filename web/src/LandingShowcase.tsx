@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { playPath, type Game, type Template } from './api.ts';
+import { playPath, type Game } from './api.ts';
 import { art, coverUrl } from './GameCards.tsx';
+import { OPEN_WORLD_TEMPLATE } from '../../sdk/starting-world.ts';
 import { TEMPLATE_ART } from './creator-state.ts';
 import { Link } from './router.tsx';
 import './landing-showcase.css';
@@ -67,54 +68,21 @@ export function LandingShowcase({ game }: { game?: Game }) {
   );
 }
 
-/** Only render starter cards actually returned by the templates API. An empty
- * array can mean a pending request or no templates; keep creation available. */
-export function LandingStarters({ templates }: { templates: Template[] }) {
-  const label = useId();
-  return (
-    <section className="landing-starters" aria-labelledby={label}>
-      <div className="landing-starters__heading">
-        <div>
-          <span className="landing-starters__eyebrow">Creator starting points</span>
-          <h2 id={label}>Playable starting worlds</h2>
-          <p>Choose a template to open the create form. Selecting it does not send an AI request.</p>
-          <p className="landing-starters__art-note">Starter images are concept illustrations, not gameplay captures.</p>
-        </div>
-        <Link className="button landing-starters__custom" href="/create">
-          Describe your own <Arrow />
-        </Link>
+
+/** Every new creator begins in one neutral, streamed field. */
+export function LandingStarters() {
+  const label=useId();
+  return <section className="landing-starters" aria-labelledby={label}>
+    <div className="landing-starters__heading">
+      <div><span className="landing-starters__eyebrow">One world. Endless ideas.</span><h2 id={label}>Start in the open field.</h2><p>About 1,000 square miles of expandable terrain, streamed as you move. Build the game you wish existed, with or without Genie.</p></div>
+      <Link className="button landing-starters__custom" href="/create">Create a world <Arrow /></Link>
+    </div>
+    <Link className="landing-starter landing-open-field" href="/create?mode=manual">
+      <div className="landing-starter__art open-world-preview">
+        {TEMPLATE_ART[OPEN_WORLD_TEMPLATE]&&<img src={TEMPLATE_ART[OPEN_WORLD_TEMPLATE]} alt="Actual open field gameplay" loading="lazy" />}
+        <span className="landing-starter__glyph" aria-hidden="true"><Arrow diagonal /></span>
       </div>
-      {templates.length ? (
-        <ul className="landing-starters__grid">
-          {templates.map(template => (
-            <li key={template.name}>
-              <Link className="landing-starter" href={`/create?template=${encodeURIComponent(template.name)}`}>
-                <div className="landing-starter__art" style={art(template.name)}>
-                  {Object.hasOwn(TEMPLATE_ART, template.name) && (
-                    <>
-                      <img src={TEMPLATE_ART[template.name]} alt="" width="640" height="360" loading="lazy" decoding="async" />
-                      <span className="landing-starter__concept">Concept art</span>
-                    </>
-                  )}
-                  <span className="landing-starter__glyph" aria-hidden="true"><Arrow diagonal /></span>
-                </div>
-                <div className="landing-starter__body">
-                  <h3>{template.title}</h3>
-                  {template.blurb && <p>{template.blurb}</p>}
-                  <span className="landing-starter__action">Choose starter <Arrow /></span>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="landing-starters__empty" role="status">
-          <svg viewBox="0 0 32 32" fill="none" width="42" height="42" aria-hidden="true" focusable="false">
-            <path d="m16 3 12 7v12l-12 7-12-7V10l12-7Zm0 14 12-7M16 17 4 10m12 7v12" />
-          </svg>
-          <div><strong>Starting worlds will appear here when available.</strong><p>You can still describe an original idea to begin.</p></div>
-        </div>
-      )}
-    </section>
-  );
+      <div className="landing-starter__body"><h3>Open field</h3><p>One shared starting foundation. No predefined arena, course or mission.</p><span className="landing-starter__action">Start building <Arrow /></span></div>
+    </Link>
+  </section>;
 }

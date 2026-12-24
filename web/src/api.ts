@@ -18,6 +18,7 @@ export type Game = {
   discovery?: DiscoveryMetadata;
   unlisted?: boolean;
   cover?: number;
+  picture?: string; // the owner's own, shown instead of the cover
   likes?: number;
   plays?: number;
   hosting?: { maxPlayers: number; access: 'open' | 'invite' };
@@ -46,11 +47,11 @@ export type News = {
 };
 export type Wish = {
   id: string;
-  userId: string;
   name: string;
   text: string;
   votes: number;
   voted: boolean;
+  canVote: boolean;
   grantedVersion?: number;
 };
 
@@ -86,7 +87,9 @@ export type Coin = 'PUMP' | 'USDC';
 /** The token a game launched itself, and how it is doing. `fees` is for its owner only. */
 export type Launched = {
   networks: { id: string; name: string; coin: Coin }[];
-  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin: Coin };
+  /** This game's token is the site's main one: all it earns pays for free wishes. */
+  main?: boolean;
+  launch: null | { main?: boolean; network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin: Coin };
   market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
   /** For a pump.fun coin `waiting` counts $PUMP, and `creatorCoins` is what its creator was paid in it. */
   fees?: { waiting: string; waitingDollars?: number; creatorCoins: string; times: number; total: string; inference: string; rewards: string; creator: string; platform: string };
@@ -103,6 +106,10 @@ export type TokenSettings = {
 export type Shop = Omit<TokenSettings, 'door' | 'rewardsPerDay'> & { owned: Record<string, number>; open: Record<string, boolean> };
 export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; totals: { sold: number; burned: number; rewards: number } };
 
+/** What the site's main token earned for free wishes, in dollars. `day` is what one person may use of it in a day, `mine` what the visitor has used today. */
+/** `all`: everybody may wish here, whether or not the pool has anything in it. */
+export type Pool = { all: boolean; open: boolean; left: string; filled: string; used: string; wishes: number; day: string; mine: string | null; coin: { game: string; mint: string; symbol: string } | null; wallet: string | null };
+
 export type Budget = {
   on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
   /** USDC that was sent and has not landed yet, and the networks it can be sent on. */
@@ -117,8 +124,8 @@ export type Pack = {
 };
 /** dayLimit and usedToday are dollars of game budgets. */
 export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number; dayLimit: string; usedToday: string };
-export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
-export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
+export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound' | 'concept' | 'texture' | 'sculpt' | 'adjust' | 'motion';
+export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[]; result?: Record<string, any> };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
 /** Something a paid service can make here, and the most it costs in dollars. */
 export type Offer = { kind: Make; service: string; name: string; price: number; fromPicture: number };
@@ -161,6 +168,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  pool: () => get<Pool | null>('/api/pool'),
   moveCode: () => post<{ code: string }>('/api/move/code', {}),
   move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
@@ -188,7 +196,9 @@ export const api = {
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
   library: () => get<Library>('/api/assets'),
   upload: async (file: File) => (await send(`/api/assets?name=${encodeURIComponent(file.name)}`, file)).json() as Promise<Asset>,
-  make: (kind: Make, o: { prompt?: string; from?: string; game?: string; service?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  make: (kind: Make, o: { prompt?: string; from?: string; game?: string; service?: string; options?: Record<string, unknown>; recipe?: unknown; select?: string[]; model?: unknown; rig?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  /** What that would cost at most, in dollars. Starts nothing. */
+  quote: (kind: Make, o: { prompt?: string; from?: string; options?: Record<string, unknown> }) => post<{ price: number; service: string | null }>('/api/assets/make', { kind, ...o, quote: true }),
   renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
   removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
   addons: () => get<{ name: string; title: string }[]>('/api/addons'),
@@ -251,6 +261,8 @@ export const api = {
   publish: (id: string, version?: number) => post<Game>(`${g(id)}/publish`, { version }),
   unpublish: (id: string) => post<Game>(`${g(id)}/unpublish`),
   details: async (id: string, d: Partial<Game>) => (await send(g(id), d, 'PATCH')).json() as Promise<Game>,
+  setPicture: async (id: string, picture: Blob) => (await send(`${g(id)}/cover`, picture, 'PUT')).json() as Promise<Game>,
+  removePicture: async (id: string) => (await send(`${g(id)}/cover`, undefined, 'DELETE')).json() as Promise<Game>,
   discover: (q: string, sort: string, filters?:DiscoveryFilters) => get<Game[]>(`/api/games?${new URLSearchParams({ q, sort,...(filters?discoveryParams(filters):{}) })}`),
   bySlug: (slug: string) => get<Game>(`/api/play/${encodeURIComponent(slug)}`),
   liked: (id: string) => get<{ liked: boolean }>(`${g(id)}/like`),

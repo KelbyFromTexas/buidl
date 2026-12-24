@@ -4,6 +4,7 @@ import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
 import { DraftRoomReconnect, type DraftRoomStatus } from './draft-room-reconnect.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
+import { publicDataBridge } from './public-data.ts';
 import { parseFrameMessage, type Place } from './protocol.ts';
 import { AuthoringFrame } from './AuthoringFrame.tsx';
 
@@ -46,6 +47,7 @@ export function DraftHandoffFrame(props: Props) {
 
   useLayoutEffect(() => {
     let closed = false, active: Slot | null = null, pending: Pending | null = null;
+    const dataBridge = publicDataBridge();
     let desired = requested(latest.current), failed: Want | null = null;
     let socket: WebSocket | null = null, helloSent = false, hello = '';
     const room = new DraftRoomReconnect();
@@ -143,7 +145,7 @@ export function DraftHandoffFrame(props: Props) {
     }
     const maybeCapture = () => {
       const h = pending;
-      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || tweakFlight || !room.joined || socket?.readyState !== WebSocket.OPEN) return;
+      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || dataBridge.pending || tweakFlight || !room.joined || socket?.readyState !== WebSocket.OPEN) return;
       h.phase = 'capture';
       h.wasFocused = document.activeElement === nodes.current.get(active.id);
       h.frozen = true; // start buffering before the old frame receives capture
@@ -383,6 +385,7 @@ export function DraftHandoffFrame(props: Props) {
       if (frozen()) {
         // A wallet question already in the old frame's message queue cannot
         // open a modal now; resolve it only in its original renderer.
+        if (message.type === 'public-data') post(slot, { type: 'public-data', id: message.id, answer: { ok: false, error: 'unavailable' } });
         if (message.type === 'wallet') post(slot, { type: 'wallet', id: message.id, answer: { ok: false, error: 'Draft handoff in progress; try again.' } });
         return;
       }
@@ -395,6 +398,13 @@ export function DraftHandoffFrame(props: Props) {
           setBadge('Achievement: ' + message.title);
           clearTimeout(badgeTimer); badgeTimer = window.setTimeout(() => setBadge(''), 4000);
         }
+      } else if (message.type === 'public-data') {
+        if (!slot.initialized) return;
+        // A prepared successor cannot be starved indefinitely by fresh data polls.
+        // Existing requests settle before capture; new ones get a recoverable answer.
+        if (h?.slot.prepared) { post(slot, {type:'public-data', id:message.id, answer:{ok:false,error:'unavailable'}}); return; }
+        const result = dataBridge.request({game: gameId, version: slot.revision}, message);
+        if (result) void result.then(answer => { if (!closed && active === slot && !frozen()) post(slot, {type:'public-data', id:message.id, answer}); }).finally(maybeCapture);
       } else if (message.type === 'wallet') {
         // A pending wallet request cannot outlive this renderer's authority.
         walletPending++;
@@ -408,6 +418,7 @@ export function DraftHandoffFrame(props: Props) {
     const release = () => {
       if (closed) return;
       closed = true;
+      dataBridge.close();
       clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(handshakeTimer); clearTimeout(resyncTimer);
       if (pending) clearTimeout(pending.timer);
       if (tweakFlight) clearTimeout(tweakFlight.timer);
@@ -498,7 +509,7 @@ export function DraftHandoffFrame(props: Props) {
           'Reconnecting… preview paused'}
       </div>}
       {handoff?.revision && handoff.status !== 'running' && phase === 'running' ? (
-        <div className="frame-badge" role="status" title={handoff.error} style={{ zIndex: 2, left: 'auto', right: 8, maxWidth: '80%' }}>
+        <div className="frame-badge handoff" role="status" title={handoff.error} style={{ zIndex: 2, left: 'auto', right: 8, maxWidth: '80%' }}>
           {handoff.status === 'preparing' ? `Preparing v${handoff.requested}…` : `Update failed · still on v${handoff.revision}`}
         </div>
       ) : null}
