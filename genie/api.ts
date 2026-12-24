@@ -52,7 +52,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
 
   let code = o.code;
   const quality = deps.quality ?? createCandidateQualityGate(o.code);
-  if (requiresVisualReview(o.wish)) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
+  if ((o.requiredPremium === true || requiresVisualReview(o.wish))) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
   if (o.requiredGameplay) quality.requireContract();
   let passing: string | null = null; // the latest changed version that passed testing
   const successfulProfiles = new Map<string, Set<string>>();
@@ -75,7 +75,7 @@ export async function runApiWish(o: WishInput, deps: ApiDeps): Promise<WishResul
     if (++tests > MAX_TESTS) throw new Exhausted();
     o.onEvent({ type: 'status', text: 'Trying the game out...' });
     const tested = code;
-    const play = () => deps.test(tested, { signal: o.signal, gameplay: true, visual: requiresVisualReview(o.wish), quick: false, ...(profile === 'compact' ? { viewport: { width: 390, height: 844 } } : profile === 'extended' ? { bot: 8, seed } : {}) });
+    const play = () => deps.test(tested, { signal: o.signal, gameplay: true, visual: (o.requiredPremium === true || requiresVisualReview(o.wish)), quick: false, ...(profile === 'compact' ? { viewport: { width: 390, height: 844 } } : profile === 'extended' ? { bot: 8, seed } : {}) });
     const result = quality.check(tested, await (deps.meter ? deps.meter.time('test', play) : play()));
     o.signal?.throwIfAborted();
     o.onEvent({ type: 'test', ok: result.ok, errors: result.errors });

@@ -71,15 +71,18 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
-    if (requiresVisualReview(o.wish)) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
-    const requiredGameplay = o.requiredGameplay === true || requiresGameplayContract(o.wish);
+    // The incoming flag is set by Studio's tracked new-game creation flow.
+    // The derived gameplay flag below also covers objective-only edits, which must not get the full-game gate.
+    const premium = o.requiredPremium === true || o.requiredGameplay === true || requiresVisualReview(o.wish);
+    if (premium) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
+    const requiredGameplay = premium || requiresGameplayContract(o.wish);
     if (requiredGameplay) quality.requireContract();
     // Cached and reusable code still has to work with the current runtime and assets.
     // Run the same local gameplay gate; it never calls or charges a model.
     async function verifyReuse(candidate: string) {
       o.onEvent({ type: 'status', text: 'Checking the reusable game code before applying...' });
       signal.throwIfAborted();
-      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) })));
+      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual: premium })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
@@ -97,7 +100,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return known;
     }
     const { code, layoutDescription, assemble } = gameSource(o.code);
-    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics };
+    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics, requiredPremium: premium };
     const client = mode === 'api' ? deps.client ?? new Anthropic({ maxRetries: 0 }) : null;
     const router = SMALL_MODEL();
     // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
@@ -131,6 +134,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       o.onEvent({ type: 'route', route: run.m.route });
     }
     input.requiredGameplay = requiredGameplay;
+    input.requiredPremium = premium;
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const craft = await professionalContext(o.wish);
     o.onEvent({ type: 'status', text: craft.included.length ? `Applying professional playbooks: ${craft.included.map(s=>s.title).join('; ')}` : 'Applying professional game design and quality guidance…' });
@@ -143,7 +147,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
         let assembled: string;
         try { assembled = assemble(candidate); }
         catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) });
+        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true, visual: premium });
         if (checked.ok) testedSources.add(assembled);
         return checked;
       };
@@ -151,7 +155,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return runCliWish(input, {
         test, meter: run, model: m, quality,
         // Complete-game builds get one bounded visual review; other wishes require opt-in.
-        review: requiresVisualReview(o.wish) || (!m && process.env.GENIE_REVIEW === '1'),
+        review: premium || (!m && process.env.GENIE_REVIEW === '1'),
       });
     }
     let result;
@@ -172,7 +176,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     signal.throwIfAborted();
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
-      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) })));
+      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual: premium })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
