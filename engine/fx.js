@@ -1,6 +1,7 @@
 // Rendering extras on world.fx: water, emitters, lights, level of detail, instancing, pixel
 // sprites and tile maps. No DOM and no files, so everything also builds headless.
 
+import { describe } from './materials.js';
 import { createParticleFx } from './particle-fx.js';
 const MAX_INSTANCES = 4000;
 
@@ -11,44 +12,27 @@ export function createFx(world) {
 
   const surfaces = new Set();
 
-  function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82 } = {}) {
+  const waterTime = { get value() { return world.graphics?.reducedMotion ? 0 : world.time; } };
+  /**
+   * The waves run on the graphics card. `realistic` adds small ripples, a glossy surface and the sky's colour where the
+   * water is seen at a low angle; each can also be set by itself.
+   */
+  function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82, realistic = false,
+    ripples = realistic ? 0.8 : 0, mirror = realistic ? 0.85 : 0, sky } = {}) {
     const edges = world.graphics?.tier === 'low' ? 24 : 48;
     const geometry = new THREE.PlaneGeometry(size, size, edges, edges).rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({
-      color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd,
-    }));
+    const material = realistic ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: 0.12, metalness: 0 })
+      : new THREE.MeshPhongMaterial({ color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd });
+    const over = world.skyMesh?.material.uniforms;
+    const above = sky !== undefined || !over ? new THREE.Color(sky ?? 0xa9cde8) : over.horizon.value.clone().lerp(over.top.value, 0.4);
+    describe(material, 'water', { wave: { value: num(wave, 0.18) }, time: waterTime, ripples: { value: num(ripples, 0) }, mirror: { value: num(mirror, 0) }, sky: { value: above } });
+    const mesh = new THREE.Mesh(geometry, material);
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), size * Math.SQRT1_2 + Math.abs(num(wave, 0.18)));
     mesh.position.copy(vec(at)); mesh.receiveShadow = true;
-    const p = geometry.attributes.position, normal = geometry.attributes.normal;
-    p.setUsage(THREE.DynamicDrawUsage); normal.setUsage(THREE.DynamicDrawUsage);
-    const side = edges+1, heights = new Float32Array(side), slopes = new Float32Array(side);
-    let still = false;
-    function update() {
-      const reduced = !!world.graphics?.reducedMotion;
-      if (still && (reduced || !wave)) return;
-      still = reduced || !wave;
-      const t = reduced ? 0 : world.time, amp = wave*.5;
-      // Separable waves: evaluate each row and column just once. Analytic normals
-      // move the specular glint with the same crest without a face-normal rebuild.
-      for (let x=0; x<side; x++) {
-        const phase = p.getX(x)*.6+t*1.7;
-        heights[x]=Math.sin(phase)*amp; slopes[x]=-Math.cos(phase)*amp*.6;
-      }
-      for (let z=0; z<side; z++) {
-        const phase = p.getZ(z*side)*.8+t*1.3;
-        const height = Math.cos(phase)*amp, slope = Math.sin(phase)*amp*.8;
-        for (let x=0; x<side; x++) {
-          const i=z*side+x, nx=slopes[x], k=1/Math.sqrt(1+nx*nx+slope*slope);
-          p.setY(i,heights[x]+height); normal.setXYZ(i,nx*k,k,slope*k);
-        }
-      }
-      p.needsUpdate = normal.needsUpdate = true;
-    }
-    update();
-    const cancel = world.every(.05, update);
     world.add(mesh);
     const stop = () => {
       if (!surfaces.delete(stop)) return;
-      cancel(); world.remove(mesh); geometry.dispose(); mesh.material.dispose();
+      world.remove(mesh); geometry.dispose(); mesh.material.dispose();
     };
     surfaces.add(stop);
     return Object.assign(mesh, { stop });

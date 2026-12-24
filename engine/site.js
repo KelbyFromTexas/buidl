@@ -1,6 +1,7 @@
 // Something to watch and do while a wish is being written: a building site near the player, block by block.
-// Glowing blocks lie around; walk into one to pick it up and carry it to the site to build faster.
-// Only a pastime: it says nothing about how far the wish is, and lives in its own scene, drawn over the
+// Glowing blocks lie around; walk into one to pick it up and carry it to the site, which then grows quicker.
+// Only a pastime: the wish is made no sooner for it, and it says nothing about how far the wish is.
+// It lives in its own scene, drawn over the
 // game's, so the game can neither collide with it nor save it. No keys either: every key belongs to the game.
 import * as THREE from 'three';
 
@@ -9,7 +10,7 @@ const PACE = 0.42; // seconds for each block the site lays by itself
 const WORTH = 4; // blocks laid for each one the player brings
 const HANDS = 3, LOOSE = 5, SITES = 3, MAX = 900, WAIT = 1.2;
 const NEXT = 24; // how many places to come are shown
-const HELP = 15; // seconds the sign that asks for help stays, unless a block is brought sooner
+const HELP = 15; // seconds the inviting sign stays, unless a block is brought sooner
 const OUT = 1.8; // seconds to clear the site away
 const C = { stone: 0x9aa3ad, dark: 0x6b7480, wood: 0x9c6b3f, plank: 0xc99a5b, leaf: 0x4fa64f, lime: 0x7cc552, red: 0xd9503f, white: 0xf1ede2, glass: 0x8fdcf2, gold: 0xffc62e, sand: 0xe3cf93, lava: 0xff7a1f, black: 0x30343c };
 
@@ -100,7 +101,7 @@ function skin() {
   return t;
 }
 
-/** `sign` is the line of text on the screen, `help` the sign that asks the player to join in; `calm` leaves out the flying. */
+/** `sign` is the line of text on the screen, `help` the sign that invites the player to join in; `calm` leaves out the flying. */
 export function createSite(world, sign, { calm = false, rand = Math.random, help = null } = {}) {
   const scene = new THREE.Scene();
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.2);
@@ -223,7 +224,7 @@ export function createSite(world, sign, { calm = false, rand = Math.random, help
   }
 
   function tell() {
-    // only where the player can walk, and so can help
+    // only where the player can walk, and so can join in
     if (help) help.hidden = !(state === 'on' && !brought && clock - since < WAIT + HELP && walking());
     if (!sign) return;
     const s = state === 'on' && site();

@@ -1,17 +1,19 @@
 // Browser half of the engine: renderer, keyboard/mouse/touch, HUD, sound and the
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
-import { graphicsDriver, rendererDevice, syncKitShadows, validQuality } from './graphics.js';
+import { deviceTier, graphicsDriver, rendererDevice, syncKitShadows, validQuality } from './graphics.js';
 import { contactOcclusionPass, attachContactDepth } from './contact-occlusion.js';
 import { spatialUpscalePass,directSpatialUpscaler } from './spatial-upscale.js';
 import { withAddons } from './addons.js';
 import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
+import { createTouchInput } from './touch-input.js';
 import { createGenie } from './genie.js';
 import { createSite } from './site.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
+import { createModeKeeper, offered } from './watching.js';
 import { assetUrl, isAsset } from './assets.js';
 import { addedSince, createForming } from './forming.js';
 import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
@@ -163,6 +165,15 @@ export function createFrameHandoff({ post, healthy, release, pendingWallet, capt
   return control;
 }
 
+// Whether the red box with the game's raw errors is on screen. It is for whoever is making the game: a
+// player of the published one is told by the page around it instead (`quiet`), and the studio's visual
+// editor shows errors itself. null: the app has not said which this is yet, so the lines wait.
+export function showsRawErrors({ framed, quiet = false, editorOnly = false, initialised = false, overdue = false }) {
+  if (!framed) return true;
+  if (initialised) return !quiet && !editorOnly;
+  return overdue ? true : null; // a page that never starts does not stay silent
+}
+
 export async function boot({ appOrigin, gameUrl }) {
   const status = window.__genie;
   const test = new URLSearchParams(location.search).get('test') === '1';
@@ -176,6 +187,13 @@ export async function boot({ appOrigin, gameUrl }) {
     window.parent.postMessage({ genie: 1, type, ...extra }, appOrigin === 'null' ? '*' : appOrigin);
   };
 
+  let quiet = false, initialised = false, overdue = false;
+  const placeErrors = () => {
+    const box = document.getElementById('errors');
+    if (box) box.hidden = !box.childElementCount || showsRawErrors({ framed, quiet, editorOnly, initialised, overdue }) !== true;
+  };
+  if (framed) setTimeout(() => { overdue = true; placeErrors(); }, 4000);
+
   const seen = new Set();
   let reportCount = 0, lastReportedMessage = '';
   const report = (e) => {
@@ -188,6 +206,7 @@ export async function boot({ appOrigin, gameUrl }) {
     seen.add(message);
     status.errors.push(message);
     showError(message);
+    placeErrors();
     post('error', { message, stack });
   };
   status.report = report;
@@ -197,6 +216,7 @@ export async function boot({ appOrigin, gameUrl }) {
 
   // ---- app messages ----
   let world = null, qualityDriver = null, playerQuality = 'auto';
+  const comfort = { sound: 1, look: 1 }; // the player's own loudness and look speed, which the game never sets
   let started = false;
   let game, ui;
   let player = null;
@@ -280,12 +300,20 @@ export async function boot({ appOrigin, gameUrl }) {
         if (validQuality(m.graphicsQuality)) playerQuality = m.graphicsQuality;
         editorOnly = m.editorOnly === true;
         if (editorOnly) editing = true;
+        quiet = m.quiet === true;
+        initialised = true;
+        placeErrors();
         handoff.begin(editorOnly || m.staged === true);
         onInit((player = p));
       } else if (started && handoff.active) hello(); // the app reconnected its socket
     } else if (m.type === 'graphics-quality' && validQuality(m.quality)) {
       playerQuality = m.quality;
       qualityDriver?.setPlayer(playerQuality);
+    } else if (m.type === 'player-settings') {
+      const clean = (v, min, max) => (Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : 1);
+      comfort.sound = clean(m.sound, 0, 1);
+      comfort.look = clean(m.look, 0.25, 3);
+      ui?.applySound();
     } else if (m.type === 'net' && m.msg) {
       if (editorOnly) return;
       if (started) handoff.receive(m.msg);
@@ -294,7 +322,7 @@ export async function boot({ appOrigin, gameUrl }) {
       else report(new Error('Too many room messages before setup'));
     } else if (m.type === 'genie') {
       // The page may lay its typing line over the bottom of the game: the HUD, buttons and bubble stay above it.
-      foot = Math.max(0, Math.min(160, Number(m.foot) || 0));
+      foot = Math.max(0, Math.min(Math.max(160, innerHeight * 0.55), Number(m.foot) || 0)); // taller while her whole answer is open
       document.documentElement.style.setProperty('--foot', foot + 'px');
       words = [String(m.text ?? '').slice(0, 240), ['work', 'happy', 'sad'].includes(m.mood) ? m.mood : 'idle'];
       about = String(m.about ?? '').slice(0, 300);
@@ -350,6 +378,11 @@ export async function boot({ appOrigin, gameUrl }) {
   });
   const hello = () => post('net', { msg: { t: 'hello', name: player.name, avatar: player.avatar } });
 
+  // The page's import map decides which build of Three this is. Its device opens here, before any message needs a world.
+  const canvas = document.getElementById('view');
+  const gpu = THREE.WebGPURenderer ? await (await import('./webgpu.js')).createGpu({ THREE, canvas }) : null;
+  status.renderer = gpu ? (gpu.native ? 'webgpu' : 'webgpu-on-webgl2') : 'webgl';
+
   if (framed) {
     post('ready');
     // The parent owns retries. Starting without its reply would lose both the save and the room.
@@ -358,8 +391,8 @@ export async function boot({ appOrigin, gameUrl }) {
   const online = framed && !!player && !editorOnly;
 
   // ---- renderer ----
-  const canvas = document.getElementById('view');
-  let renderer = null;
+  let renderer = gpu?.renderer ?? null;
+  const contextLost = () => (gpu ? gpu.lost : renderer.getContext().isContextLost());
   let composer = null;
   let bloomPass = null, aaPass = null, aoPass = null, upscalePass = null, allowBloom = false, allowOcclusion = false, allowUpscale=false, stagedDisplay = handoff.candidate;
   let composerKey = '';
@@ -367,12 +400,12 @@ export async function boot({ appOrigin, gameUrl }) {
   let shadowSize = -1, bufferW = 0, bufferH = 0, currentRatio = 0, displayRatio=0, exposure = null, disposed = false;
   const dropComposer = () => {
     if (!composer) return;
-    for (const pass of composer.passes) pass.dispose?.();
+    for (const pass of composer.passes ?? []) pass.dispose?.();
     composer.dispose(); composer=bloomPass=aaPass=aoPass=upscalePass=null;composerKey='';
     qualityDriver?.occlusionRendered(false);qualityDriver?.upscaleRendered(false);
     if(displayRatio!==currentRatio){renderer.setDrawingBufferSize(bufferW,bufferH,currentRatio);displayRatio=currentRatio;}
   };
-  try {
+  if (!gpu) try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -403,6 +436,9 @@ export async function boot({ appOrigin, gameUrl }) {
     const counts = curatedStatus();
     return { ready: counts.ready, loading: counts.loading, failed: counts.failed, headless: counts.headless };
   };
+  // Nobody sees a watcher's emotes (keys 1 to 4), so none is made.
+  const emote = world.emote;
+  world.emote = (name) => { if (name === null || !world.spectating) emote(name); };
   // friends arrive side by side, not inside each other
   if (online) {
     const a = Math.random() * Math.PI * 2;
@@ -420,25 +456,29 @@ export async function boot({ appOrigin, gameUrl }) {
     const inputChanged=ratio!==currentRatio,wChanged=w!==bufferW||h!==bufferH;
     bufferW=w;bufferH=h;currentRatio=ratio;displayRatio=display;
     renderer.setDrawingBufferSize(w,h,display);
-    if(inputChanged)composer?.setPixelRatio(ratio);
-    if(inputChanged||wChanged)composer?.setSize(w,h);
+    if(inputChanged)composer?.setPixelRatio?.(ratio);
+    if(inputChanged||wChanged)composer?.setSize?.(w,h);
   };
   // Size the canvas before binding to avoid briefly allocating a full native-DPR buffer at 4K+.
   qualityDriver.viewport(window.innerWidth || 1, window.innerHeight || 1, window.devicePixelRatio, stagedDisplay);
-  qualityDriver.bind(rendererDevice(renderer, navigator, matchMedia('(pointer: coarse)').matches), (settings, size) => {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const tier = gpu ? deviceTier({ coarse, memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency, textureLimit: gpu.textureLimit, software: gpu.software })
+    : rendererDevice(renderer, navigator, coarse);
+  qualityDriver.bind(tier, (settings, size) => {
     status.graphics = world.graphics.get(); graphicsChanged = true;
-    allowBloom=settings.bloom;allowOcclusion=settings.ambientOcclusion&&settings.occlusionStrength>0;allowUpscale=settings.spatialUpscale;
+    allowBloom=settings.bloom;allowOcclusion=!gpu&&settings.ambientOcclusion&&settings.occlusionStrength>0;allowUpscale=!gpu&&settings.spatialUpscale;
     if(!allowBloom&&!allowOcclusion&&!allowUpscale)dropComposer();
     if(aaPass)aaPass.enabled=settings.tier==='high'||!!aoPass||!!upscalePass;
     aoPass?.configure(settings);upscalePass?.configure(settings);
+    if(gpu&&composer)composer.smooth=settings.tier==="high";
     world.updateTextureStreams?.(settings.tier);
     if (settings.exposure !== exposure) renderer.toneMappingExposure = exposure = settings.exposure;
     if (size !== shadowSize) {
       shadowSize = size; renderer.shadowMap.enabled = settings.shadows;
-      syncKitShadows(world.scene, size);
+      syncKitShadows(world.scene, size, !!gpu);
     }
     sizeBuffer(window.innerWidth||1,window.innerHeight||1,settings.pixelRatio,upscalePass&&allowUpscale?settings.displayPixelRatio:settings.pixelRatio);
-  }, renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+  }, !!gpu || renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
   const resize = () => {
     const w = window.innerWidth || 1, h = window.innerHeight || 1;
     qualityDriver.viewport(w, h, window.devicePixelRatio, stagedDisplay);
@@ -470,12 +510,16 @@ export async function boot({ appOrigin, gameUrl }) {
   });
   resize();
 
-  ui = createUi(world, () => handoff.active);
-  // Tab can remain a gameplay input; Shift+Tab always returns keyboard focus
-  // to the owning app, including in games with no wish line.
+  ui = createUi(world, () => handoff.active, comfort);
+  // Shift+Tab always returns keyboard focus to the owning app, including in games
+  // with no wish line. Tab alone stays a gameplay input in published games; while
+  // building (only a draft's address has a key) it goes to the genie.
+  const building = framed && new URLSearchParams(location.search).has('k');
+  document.body.classList.toggle('building', building);
   window.addEventListener('keydown', e => {
-    if (!handoff.active || e.code !== 'Tab' || !e.shiftKey) return;
-    e.preventDefault(); e.stopImmediatePropagation(); releaseInput(); post('summon');
+    if (!handoff.active || e.code !== 'Tab' || !(e.shiftKey || building) || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault(); e.stopImmediatePropagation(); releaseInput(); document.exitPointerLock?.();
+    if (!e.repeat) post('summon');
   }, true);
   // Enter calls the genie: the app moves typing to its wish line, outside the game.
   window.addEventListener('keydown', (e) => {
@@ -530,6 +574,8 @@ export async function boot({ appOrigin, gameUrl }) {
   // Authored lights can be added by setup after the graphics driver was bound.
   syncKitShadows(world.scene, shadowSize);
   document.title = String(game.title ?? 'Genie game').slice(0, 80);
+  // WebGPU builds its shaders in script: do it while the page is still loading, not in the first frames of play.
+  if (gpu && !(world.postEffects?.bloom > 0)) await gpu.warm(world.scene, world.camera);
 
   genie = createGenie(world, document.getElementById('genie'), () => foot);
   if (words) genie.say(...words);
@@ -554,7 +600,6 @@ export async function boot({ appOrigin, gameUrl }) {
         if (world.hostId === null) { // no room server: play alone
           world.isHost = true;
           world.hostId = world.me.id;
-          world.hud.toast('Playing solo (no connection)');
         }
         return;
       }
@@ -564,7 +609,9 @@ export async function boot({ appOrigin, gameUrl }) {
 
   // ---- loop ----
   let last = performance.now();
+  const keepMode = createModeKeeper(world); // before the first step: the game's own camera mode
   const advance = (dt) => {
+    keepMode();
     // needs the frame's allow="gamepad"; where it is missing there is simply no gamepad
     try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
@@ -582,6 +629,12 @@ export async function boot({ appOrigin, gameUrl }) {
     return '';
   };
   const compose = async (key) => {
+    if(gpu){
+      const fx=world.postEffects;
+      const next=await gpu.glow(world.scene,world.camera,{strength:fx.bloom,threshold:fx.threshold,smooth:world.graphics.tier==="high"});
+      if(key===effectKey()&&!disposed){composer=next;composerKey=key;}else next.dispose();
+      return;
+    }
     const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { FXAAPass }, { ShaderPass }] = await Promise.all(
       ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'FXAAPass', 'ShaderPass'].map(n => import(`three/addons/postprocessing/${n}.js`)));
     if(key!==effectKey()||disposed)return;
@@ -632,13 +685,13 @@ export async function boot({ appOrigin, gameUrl }) {
         composing = true;
         compose(key).catch(e => failComposer(key,e)).finally(() => { composing = false; });
       }
-      if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
+      if (contextLost()) throw new Error('WebGL context lost');
       // count every pass of the game, and not the genie drawn after it
       renderer.info.autoReset = false;
       renderer.info.reset();
       if (editor?.on) {
         editor.render(renderer);
-        if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
+        if (contextLost()) throw new Error('WebGL context lost');
         return !composing;
       }
       world.kit.updateGraphics?.(world.camera);
@@ -649,7 +702,7 @@ export async function boot({ appOrigin, gameUrl }) {
             bloomPass.strength = world.postEffects.bloom;
             bloomPass.threshold = world.postEffects.threshold;
           }
-          composer.render();
+          if(gpu){composer.render(world.postEffects.bloom,world.postEffects.threshold);if(test)status.graph=composer.stats();}else composer.render();
           qualityDriver.occlusionRendered(!!aoPass);qualityDriver.upscaleRendered(!!upscalePass);
         } catch(e) {
           failComposer(key,e);
@@ -659,7 +712,7 @@ export async function boot({ appOrigin, gameUrl }) {
         qualityDriver.occlusionRendered(false);qualityDriver.upscaleRendered(false);
         renderer.render(world.scene, world.camera);
       }
-      status.calls = renderer.info.render.calls;
+      status.calls = gpu ? renderer.info.render.drawCalls : renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
       onSite((s) => s.render(renderer));
       qualityDriver.observe({ calls: status.calls, triangles: status.triangles, textures: renderer.info.memory.textures,
@@ -668,7 +721,7 @@ export async function boot({ appOrigin, gameUrl }) {
       // Only review sessions need per-draw asset readiness evidence.
       if (test && curatedStatus) status.curated = curatedCounts();
       if (world.controller.genie !== false) genie.render(renderer);
-      if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
+      if (contextLost()) throw new Error('WebGL context lost');
       return !composing;
     } catch (e) { report(e); return false; }
   };
@@ -750,7 +803,6 @@ function ensureLights(scene) {
 function showError(message) {
   const box = document.getElementById('errors');
   if (!box) return;
-  box.hidden = false;
   const line = document.createElement('div');
   line.textContent = message;
   box.append(line);
@@ -758,9 +810,10 @@ function showError(message) {
 }
 
 // ---------------- sound ----------------
-function createAudio() {
+function createAudio(comfort) {
   let ctx = null;
   let buses = null; // master <- sfx, music
+  let player = null; // after the game's master: how loud the player wants it
   let out = null; // where the next sound plays
   let tune = null;
   let beat = 0;
@@ -769,10 +822,14 @@ function createAudio() {
   const unlock = () => {
     try {
       ctx ??= new AudioContext();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      // 'suspended', or 'interrupted' on phones after a call or another app
+      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
       if (!buses) {
         const master = ctx.createGain(), sfx = ctx.createGain(), music = ctx.createGain();
-        master.connect(ctx.destination);
+        player = ctx.createGain();
+        player.gain.value = comfort.sound;
+        master.connect(player);
+        player.connect(ctx.destination);
         sfx.connect(master);
         music.connect(master);
         buses = { master, sfx, music };
@@ -848,6 +905,14 @@ function createAudio() {
   };
   return {
     unlock,
+    /** The player's setting has changed: glide to it in 50 ms, so that nothing clicks. */
+    applySound() {
+      if (!player) return; // not started yet: unlock() begins at the new level
+      const g = player.gain, t = ctx.currentTime;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(comfort.sound, t + 0.05);
+    },
     /** A sound name, or { name, pan, gain } for one that comes from somewhere. */
     play(sound) {
       if (ctx?.state !== 'running' || !buses) return;
@@ -896,7 +961,7 @@ function createAudio() {
 }
 
 // ---------------- input + HUD ----------------
-function createUi(world, inputEnabled = () => true) {
+function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 1 }) {
   const input = world.input;
   const canvas = document.getElementById('view');
   const layer = document.getElementById('hud');
@@ -905,8 +970,9 @@ function createUi(world, inputEnabled = () => true) {
   const knob = stick.firstElementChild;
   const buttons = document.getElementById('buttons');
   const crosshair = document.getElementById('crosshair');
+  const watchLine = document.getElementById('watching');
   const toastBox = document.getElementById('toasts');
-  const audio = createAudio();
+  const audio = createAudio(comfort);
   let touch = matchMedia('(pointer: coarse)').matches;
 
   const gameKeys = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
@@ -925,17 +991,39 @@ function createUi(world, inputEnabled = () => true) {
     input.mouse.y = 1 - (e.clientY / window.innerHeight) * 2;
   };
   const looks = () => LOOKING.has(world.controller.mode);
-  const fingers = new Map(); // pointerId -> {kind, x, y, sx, sy, moved, at}
+  const drags = new Map(); // mouse pointerId -> {x, y}, looking around without pointer lock
+  const touches = createTouchInput({
+    press: (source) => input.mouseDown(source),
+    release: (source) => input.mouseUp(source),
+    point: (x, y) => ndc({ clientX: x, clientY: y }),
+    stick: (x, z) => {
+      input.stick.x = x;
+      input.stick.z = z;
+      knob.style.transform = `translate(${x * 40}px, ${z * 40}px)`;
+    },
+    stickEnd: () => {
+      input.stick.x = input.stick.z = 0;
+      knob.style.transform = '';
+      stick.classList.remove('on');
+      stick.style.left = stick.style.top = ''; // back to its resting place, off the corner texts
+    },
+    look: (x, y, dx, dy) => {
+      ndc({ clientX: x, clientY: y });
+      input.mouse.dx += dx * 2.2 * comfort.look;
+      input.mouse.dy += dy * 2.2 * comfort.look;
+    },
+  });
   const heldButtons = new Map(); // button -> release function (only while a pointer owns it)
   const releaseInput = () => {
     for (const end of heldButtons.values()) end();
-    fingers.clear();
-    knob.style.transform = '';
-    stick.classList.remove('on');
+    drags.clear();
+    touches.releaseAll();
     input.releaseAll();
   };
   window.addEventListener('blur', releaseInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
+  // Some phones only let sound start when a finger lifts, not when it lands.
+  for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, () => audio.unlock(), { capture: true, passive: true });
 
   canvas.addEventListener('pointerdown', (e) => {
     if (!inputEnabled()) return;
@@ -944,9 +1032,8 @@ function createUi(world, inputEnabled = () => true) {
     ndc(e);
     if (e.pointerType === 'touch') {
       showTouch();
-      const kind = e.clientX < window.innerWidth * 0.45 && world.controller.mode !== 'none' ? 'stick' : 'look';
-      fingers.set(e.pointerId, { kind, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0, at: performance.now() });
-      if (kind === 'stick') {
+      const left = e.clientX < window.innerWidth * 0.45 && world.controller.mode !== 'none';
+      if (touches.down(e.pointerId, e.clientX, e.clientY, left) === 'stick') {
         stick.style.left = e.clientX + 'px';
         stick.style.top = e.clientY + 'px';
         stick.classList.add('on');
@@ -957,66 +1044,32 @@ function createUi(world, inputEnabled = () => true) {
     if (e.button !== 0) return;
     if (looks() && !document.pointerLockElement) {
       canvas.requestPointerLock?.()?.catch?.(() => {});
-      fingers.set(e.pointerId, { kind: 'drag', x: e.clientX, y: e.clientY });
+      drags.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
     input.mouseDown();
   });
 
   window.addEventListener('pointermove', (e) => {
     if (!inputEnabled()) return;
-    const f = fingers.get(e.pointerId);
-    if (e.pointerType === 'touch') {
-      if (!f) return;
-      const dx = e.clientX - f.x, dy = e.clientY - f.y;
-      f.x = e.clientX;
-      f.y = e.clientY;
-      f.moved += Math.abs(dx) + Math.abs(dy);
-      if (f.kind === 'stick') {
-        let x = (e.clientX - f.sx) / 50, z = (e.clientY - f.sy) / 50;
-        const len = Math.hypot(x, z);
-        if (len > 1) { x /= len; z /= len; }
-        input.stick.x = x;
-        input.stick.z = z;
-        knob.style.transform = `translate(${x * 40}px, ${z * 40}px)`;
-      } else {
-        ndc(e);
-        input.mouse.dx += dx * 2.2;
-        input.mouse.dy += dy * 2.2;
-      }
-      return;
-    }
+    if (e.pointerType === 'touch') return touches.move(e.pointerId, e.clientX, e.clientY);
+    const f = drags.get(e.pointerId);
     ndc(e);
     if (document.pointerLockElement) {
       input.mouse.x = input.mouse.y = 0;
-      input.mouse.dx += e.movementX;
-      input.mouse.dy += e.movementY;
+      input.mouse.dx += e.movementX * comfort.look;
+      input.mouse.dy += e.movementY * comfort.look;
     } else if (f) {
-      input.mouse.dx += e.clientX - f.x;
-      input.mouse.dy += e.clientY - f.y;
+      input.mouse.dx += (e.clientX - f.x) * comfort.look;
+      input.mouse.dy += (e.clientY - f.y) * comfort.look;
       f.x = e.clientX;
       f.y = e.clientY;
     }
   });
 
   const lift = (e) => {
-    const f = fingers.get(e.pointerId);
-    fingers.delete(e.pointerId);
-    if (e.pointerType !== 'touch') {
-      if (e.button === 0 || e.type === 'pointercancel') input.mouseUp();
-      return;
-    }
-    if (!f) return;
-    if (f.kind === 'stick') {
-      input.stick.x = input.stick.z = 0;
-      knob.style.transform = '';
-      stick.classList.remove('on');
-    } else if (e.type === 'pointerup' && f.moved < 12 && performance.now() - f.at < 300) {
-      // a tap is a click (boards, menus, top-down games)
-      ndc(e);
-      const source = Symbol('tap');
-      input.mouseDown(source);
-      setTimeout(() => input.mouseUp(source), 60);
-    }
+    if (e.pointerType === 'touch') return touches.lift(e.pointerId, e.clientX, e.clientY, e.type !== 'pointerup' || !inputEnabled());
+    drags.delete(e.pointerId);
+    if (e.button === 0 || e.type === 'pointercancel') input.mouseUp();
   };
   window.addEventListener('pointerup', lift);
   window.addEventListener('pointercancel', lift);
@@ -1096,7 +1149,7 @@ function createUi(world, inputEnabled = () => true) {
     emoteRow.append(b);
   }
 
-  let actButton = null, jumpButton = null;
+  let actButton = null, jumpButton = null, actText = null, fitted = null;
   function showTouch() {
     if (actButton) return;
     touch = true;
@@ -1114,6 +1167,10 @@ function createUi(world, inputEnabled = () => true) {
     }, 'act');
     jumpButton = holdButton('JUMP', (source) => input.keyDown('Space', source), (source) => input.keyUp('Space', source), 'jump');
     emoteButton = holdButton('EMOTE', () => { emoteRow.hidden = !emoteRow.hidden; }, () => {}, 'emote');
+    actButton.replaceChildren((actText = document.createElement('span')));
+    actText.textContent = 'ACT';
+    // the game's own buttons may have been made before the first finger: they still come after these
+    buttons.prepend(actButton, jumpButton, emoteButton);
   }
   if (touch) showTouch();
 
@@ -1182,38 +1239,132 @@ function createUi(world, inputEnabled = () => true) {
     } else entry.node.textContent = item.label;
   }
 
+  // a long label gets smaller letters, never a bigger button, and three lines are the most
+  function labelAct(label) {
+    if (actText.textContent !== label) actText.textContent = label;
+    if (fitted === label || !actText.clientHeight) return; // not laid out: fit it when it is
+    fitted = label;
+    let size = 13;
+    actText.style.overflowWrap = 'normal'; // a long word shrinks before it is broken
+    actText.style.fontSize = size + 'px';
+    while (size > 8 && (actText.scrollHeight > actText.clientHeight + 1 || actText.scrollWidth > actText.clientWidth)) actText.style.fontSize = --size + 'px';
+    actText.style.overflowWrap = '';
+  }
+
+  // what an arrow must not sit on; measured now and then, not every frame
+  let keepOut = [], measuredAt = -Infinity;
+  window.addEventListener('resize', () => {
+    measuredAt = -Infinity;
+    for (const pin of pins.values()) pin.forms = null; // a name's widest size follows the screen's width
+  });
+  function measure() {
+    if (performance.now() - measuredAt < 250) return;
+    measuredAt = performance.now();
+    keepOut = [...document.querySelectorAll('#hud [data-pos] > *, #prompt, #watching, #stick, #buttons .btn:not(.away), #emotes .btn')]
+      .map((node) => node.getBoundingClientRect())
+      .filter((r) => r.width && r.height);
+  }
+  // The place on one screen edge nearest to `want` that is in none of the `blocked` stretches, or null.
+  // `last` is kept while it is nearly as near, so that an arrow does not hop from side to side.
+  function freeAlong(want, min, max, blocked, last) {
+    const free = (v) => v >= min && v <= max && blocked.every(([a, b]) => v <= a || v >= b);
+    let best = null;
+    for (const v of blocked.flat()) if (free(v) && (best === null || Math.abs(v - want) < Math.abs(best - want))) best = v;
+    for (const v of [min, max]) if (free(v) && (best === null || Math.abs(v - want) < Math.abs(best - want))) best = v;
+    return best !== null && last !== null && free(last) && Math.abs(last - want) < Math.abs(best - want) + 24 ? last : best;
+  }
+
   // arrows on the screen edge toward friends and balls that are out of view
   const markerBox = document.getElementById('markers');
-  const pins = new Map(); // id -> node
+  const pins = new Map(); // id -> {node, the name's forms and their widths, last place it was moved to}
+  const ARROW = 13; // half of the room an arrow takes, turned any way
+  // The whole name, then a shorter one that keeps what tells guests apart: the number at the end.
+  function nameForms(label) {
+    const letters = Array.from(label).slice(0, 24); // whole characters, never half of one
+    const full = letters.join('').trim();
+    if (!full) return [];
+    const words = full.split(/\s+/);
+    const short = words.length > 1 && /^\d+$/.test(words.at(-1)) ? `${words[0]} ${words.at(-1)}`
+      : letters.length > 10 ? letters.slice(0, 9).join('') + '\u2026' : full;
+    return (short === full ? [full] : [full, short]).map((text) => ({ text, width: 0, cut: false }));
+  }
   function showMarkers(markers) {
     const live = new Set();
-    const placed = [];
+    const placed = [], arrows = []; // where each one is, and the room it takes
+    if (markers.length) measure();
     const w = window.innerWidth, h = window.innerHeight;
     for (const m of markers) {
       const key = m.kind + m.id;
       live.add(key);
-      let node = pins.get(key);
-      if (!node) {
-        node = document.createElement('div');
+      let pin = pins.get(key);
+      if (!pin) {
+        const node = document.createElement('div');
         node.className = m.kind;
         node.append(document.createElement('i'), document.createElement('span'));
         markerBox.append(node);
-        pins.set(key, node);
+        pins.set(key, (pin = { node, label: null, forms: null, last: null }));
+      }
+      const node = pin.node, span = node.lastChild;
+      if (!pin.forms || pin.label !== m.label) {
+        pin.forms = nameForms(m.label);
+        pin.label = m.label;
+      }
+      // each form is measured once (again if it could not be, as while the studio's editor had the arrows out of sight)
+      for (const form of pin.forms) {
+        if (form.width) continue;
+        span.textContent = form.text;
+        span.hidden = false;
+        form.width = span.offsetWidth;
+        form.cut = span.scrollWidth > span.clientWidth;
       }
       const x = ((m.x + 1) / 2) * w, y = ((1 - m.y) / 2) * h;
-      // room for the name at the sides, and two pointing the same way sit one above the other
-      const left = Math.max(44, Math.min(w - 44, x));
+      // room for the name at the sides
+      const inside = (width) => {
+        const edge = Math.max(44, width / 2 + 6);
+        return Math.max(edge, Math.min(w - edge, x));
+      };
+      const wide = pin.forms[0]?.width ?? 0, room = Math.max(ARROW, wide / 2);
       // and clear of the thumb controls along the bottom of a touch screen
-      let top = Math.max(64, Math.min(h - (touch ? 210 : 30), y));
-      while (top > 64 && placed.some(([px, py]) => Math.abs(px - left) < 70 && Math.abs(py - top) < 34)) top -= 34;
-      placed.push([left, top]);
+      const bottom = h - (touch ? 210 : 30);
+      let top = Math.max(64, Math.min(bottom, y));
+      // two pointing the same way sit one above the other, or one under the other at the top of the screen
+      const taken = (at) => placed.some(([px, py, half]) => Math.abs(px - inside(wide)) < Math.max(70, half + room + 4) && Math.abs(py - at) < 36);
+      const row = top;
+      while (top > 64 && taken(top)) top = Math.max(64, top - 36);
+      if (taken(top)) for (top = row; top < bottom && taken(top);) top = Math.min(bottom, top + 36);
+      // Off the controls and texts: along its own edge.
+      const side = Math.abs(m.x) >= Math.abs(m.y); // on the left or right edge, so it moves up or down
+      const spot = (width) => {
+        const half = Math.max(ARROW, width / 2), up = width ? 19 : ARROW, down = width ? 17 : ARROW;
+        const left = inside(width), edge = Math.max(44, width / 2 + 6);
+        const want = side ? top : left;
+        const blocked = [...keepOut, ...arrows]
+          .filter((r) => (side ? left - half < r.right && left + half > r.left : top - up < r.bottom && top + down > r.top))
+          .map((r) => (side ? [r.top - down - 2, r.bottom + up + 2] : [r.left - half - 2, r.right + half + 2]));
+        // nothing under it: where it always was
+        const at = blocked.every(([a, b]) => want <= a || want >= b) ? want
+          : freeAlong(want, side ? 64 : edge, side ? bottom : w - edge, blocked, pin.last);
+        return at === null ? null : { at, left: side ? left : at, top: side ? at : top, half, up, down };
+      };
+      // the whole name, else the short one, else the arrow alone; a name the screen cuts off would lose its number
+      let form = null, place = null;
+      for (const f of pin.forms) {
+        if (f.cut && /\d$/.test(pin.forms[1]?.text) && f !== pin.forms[1]) continue;
+        if ((place = spot(f.width))) { form = f; break; }
+      }
+      place ??= spot(0);
+      pin.last = place?.at ?? null;
+      place ??= { left: inside(0), top, half: ARROW, up: ARROW, down: ARROW };
+      if (form && span.textContent !== form.text) span.textContent = form.text;
+      span.hidden = !form;
+      const { left, half, up, down } = place;
+      placed.push([left, place.top, half]);
+      arrows.push({ left: left - half, right: left + half, top: place.top - up, bottom: place.top + down });
       node.style.left = left + 'px';
-      node.style.top = top + 'px';
+      node.style.top = place.top + 'px';
       node.firstChild.style.transform = `rotate(${Math.atan2(-m.y, m.x)}rad)`;
-      const name = m.label.length > 10 ? m.label.slice(0, 9) + '\u2026' : m.label;
-      if (node.lastChild.textContent !== name) node.lastChild.textContent = name;
     }
-    for (const [key, node] of pins) {
+    for (const [key, { node }] of pins) {
       if (live.has(key)) continue;
       node.remove();
       pins.delete(key);
@@ -1221,16 +1372,49 @@ function createUi(world, inputEnabled = () => true) {
   }
 
   let toastSig = '';
+  let watched = false;
+  let arrowsFailed = false;
+  // a button that is taken away must not stay pressed
+  const put = (node, shown) => {
+    if (!shown) heldButtons.get(node)?.();
+    node.hidden = !shown;
+  };
+  // A player's ACT button keeps its place while it is not offered, so the others stay under the same thumb.
+  const reserve = (node, shown) => {
+    node.hidden = false;
+    if (node.classList.contains('away') !== shown) return; // already so
+    if (!shown) heldButtons.get(node)?.();
+    node.classList.toggle('away', !shown);
+    if (shown) node.removeAttribute('aria-hidden');
+    else node.setAttribute('aria-hidden', 'true');
+  };
   return {
     releaseInput,
+    applySound: audio.applySound,
     render(playAudio = true) {
+      const c = world.controller;
+      const watching = world.spectating === true; // a later welcome can change it
+      const offer = offered({ watching, touch, mode: c.mode, jump: c.jump, action: c.action, emotes: c.emotes, actsOnPrompt: actsOnPrompt() });
+      if (watching !== watched) {
+        // what was held for watching does not carry over into playing, nor the other way round
+        for (const end of heldButtons.values()) end();
+        emoteRow.hidden = true;
+        watched = watching;
+      }
+      if (watchLine) {
+        watchLine.hidden = !offer.line;
+        if (offer.line && watchLine.textContent !== offer.line) watchLine.textContent = offer.line;
+      }
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {
           heldButtons.get(entry.node)?.();
           entry.node.remove();
           made.delete(key);
-        } else if (entry.type === 'button') entry.node.hidden = !touch;
+        } else if (entry.type === 'button') {
+          if (watching) put(entry.node, false);
+          else entry.node.hidden = !touch;
+        }
       }
       const ids = world.hud.toasts.map((t) => t.id).join();
       if (ids !== toastSig) {
@@ -1241,19 +1425,23 @@ function createUi(world, inputEnabled = () => true) {
           return d;
         }));
       }
-      const c = world.controller;
       crosshair.hidden = !(c.crosshair ?? c.mode === 'first');
       if (jumpButton) {
-        jumpButton.hidden = c.mode === 'none' || !(c.jump > 0);
-        const prompting = actsOnPrompt();
-        actButton.hidden = c.action === false && !prompting;
-        const label = prompting ? world.prompt.label : c.actionLabel ?? 'ACT';
-        if (actButton.textContent !== label) actButton.textContent = label;
-        emoteButton.hidden = c.emotes === false;
+        // only a watcher loses a button they might be holding
+        if (watching) { put(jumpButton, offer.jump); put(actButton, offer.act); }
+        else { jumpButton.hidden = !offer.jump; reserve(actButton, offer.act); }
+        if (jumpButton.textContent !== offer.jumpLabel) jumpButton.textContent = offer.jumpLabel;
+        const label = !watching && actsOnPrompt() ? world.prompt.label : c.actionLabel ?? 'ACT';
+        labelAct(label);
+        emoteButton.hidden = !offer.emote;
         if (emoteButton.hidden) emoteRow.hidden = true;
       }
-      showPrompt(world.prompt);
-      showMarkers(world.markers);
+      showPrompt(offer.prompt ? world.prompt : null);
+      // the arrows are the engine's own decoration: a fault in them is never the game's error, nor stops the sound
+      try { showMarkers(world.markers); } catch (e) {
+        if (!arrowsFailed) console.warn('arrows', e);
+        arrowsFailed = true;
+      }
       if (playAudio) {
         audio.update(world);
         for (const sound of world.sounds.splice(0)) audio.play(sound);

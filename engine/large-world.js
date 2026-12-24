@@ -369,6 +369,25 @@ export function createLargeWorld(world){
       if(z!==pos.z&&Math.sign(vel.z)===Math.sign(pos.z-z))vel.z=0;}
     pos.x=x;pos.z=z;return changed;
   }
-  return Object.freeze({build,remove:()=>active?.dispose(),dispose:()=>active?.dispose(),prepare:position=>active?.prepare(position),update:position=>active?.update(position),
+  // The same terrain extent and collision on both backends. Native GPU uses
+  // the engine's matching material contract until the legacy custom terrain,
+  // atmosphere and contact shading extensions are ported to node materials.
+  function openField(){
+    const base={areaSquareMiles:1000,seed:1337,relief:0,baseHeight:0,appearance:'meadow',chunkMeters:256,detailStep:8,viewRings:2,chunksPerUpdate:2};
+    const gpu=world.renderer?.isWebGPURenderer===true;
+    const terrain=build(gpu?base:{...base,terrainBlend:{distance:120},surfaceTint:0xc2e0ae,vegetation:{rings:2,density:56,cellsPerUpdate:2}});
+    if(gpu){
+      world.kit.sky({top:0x509bce,bottom:0xd8ead0,sun:0xffe0af,clouds:14});
+      if(!world.headless)world.kit.grass({count:850,area:34});
+      world.graphics.configure({preserveArt:true});
+    }else{
+      world.atmospherics.configure({sunElevation:38,sunAzimuth:38,turbidity:2.1,cloudCover:.3,wind:.016,fogDensity:.0025,fogHeight:37,fogColor:0xbcd0d0});
+      world.lighting.configure({preset:'daylight',direction:[.485,.616,.621],intensity:2.7,ambient:.3,indirect:.85,distance:100,softness:2});
+      world.graphics.configure({preserveArt:true,ambientOcclusion:true,occlusionRadius:.65,occlusionStrength:.5});
+    }
+    world.anim.configureLocomotion({enabled:true,footIK:true,motionMatch:true});
+    return terrain;
+  }
+  return Object.freeze({build,openField,remove:()=>active?.dispose(),dispose:()=>active?.dispose(),prepare:position=>active?.prepare(position),update:position=>active?.update(position),
     constrain,get current(){return active;}});
 }

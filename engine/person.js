@@ -27,6 +27,7 @@ export function createPeople(world, style, hatOn) {
   const { THREE } = world;
   let body = null, sheet = null;
   const materials = new Map(); // colours -> material
+  const textures = new Map(); // colours -> its painted texture, on the way
 
   function material(look) {
     const key = ['color', 'skin', 'hair', 'pants'].map((k) => look[k] ?? '').join();
@@ -35,8 +36,26 @@ export function createPeople(world, style, hatOn) {
     m = style.toon(0xffffff, { side: THREE.DoubleSide });
     materials.set(key, m);
     if (typeof document === 'undefined') return m;
+    lazy(m, key, { ...look });
+    return m;
+  }
+
+  /** Paints `m` when it is first drawn, so a player nobody sees costs no texture. A game's copy of it too.
+   * The WebGPU renderer never tells a material that it is drawn, so there it is painted at once. */
+  function lazy(m, key, look) {
+    if (THREE.WebGPURenderer) dress(m, key, look);
+    else m.onBeforeRender = () => { delete m.onBeforeRender; dress(m, key, look); };
+    m.clone = () => { const copy = THREE.Material.prototype.clone.call(m); if (!copy.map) lazy(copy, key, look); return copy; };
+  }
+
+  function dress(m, key, look) {
+    if (!textures.has(key)) textures.set(key, texture(key, look));
+    textures.get(key).then((map) => { m.map = map; m.needsUpdate = true; }).catch((e) => console.warn(`the player's texture: ${e?.message ?? e}`));
+  }
+
+  function texture(key, look) {
     sheet ??= new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = fail; i.src = data.picture; });
-    sheet.then((image) => {
+    return sheet.then((image) => {
       const canvas = document.createElement('canvas');
       canvas.width = image.width;
       canvas.height = image.height;
@@ -47,13 +66,12 @@ export function createPeople(world, style, hatOn) {
         paint(all.data, image.width, look);
         pen.putImageData(all, 0, 0);
       }
-      m.map = new THREE.CanvasTexture(canvas);
-      m.map.colorSpace = THREE.SRGBColorSpace;
-      m.map.flipY = false;
-      m.map.anisotropy = 4;
-      m.needsUpdate = true;
-    }).catch((e) => console.warn(`the player's texture: ${e?.message ?? e}`));
-    return m;
+      const map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.flipY = false;
+      map.anisotropy = 4;
+      return map;
+    });
   }
 
   /** look: { color, skin, hair, pants, hat } */

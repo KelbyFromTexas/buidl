@@ -35,6 +35,99 @@ export function groupTransform(entries, pivot, change) {
   });
 }
 
+/** How far each built-in piece reaches sideways from where it stands, in metres
+ * at size 1: the farthest corner of the box around what the kit builds, so it
+ * holds however the piece is turned. The fence runs off to one side, and the
+ * windmill's box grows while its sails turn. */
+export const FOOTPRINTS = {
+  tree: 3, pine: 2.6, blossom: 3, bush: 1.4, rock: 1.45, fence: 4.2, house: 4.2, barn: 6, windmill: 6.2,
+  sign: 1.8, sheep: 1.2, cow: 1.8, chicken: .65, block: 1.42, ramp: 3.2,
+};
+// a broken model must not push things out of the world
+const MOST_REACH = 60, UNKNOWN_REACH = 1.25;
+const tabled = what => (Object.hasOwn(FOOTPRINTS, what) ? FOOTPRINTS[what] : null);
+
+/** The same measure taken from an object, hidden or not; null while it has no shape. */
+export function reachOf(object) {
+  const box = new THREE.Box3().setFromObject(object), { x, z } = object.position;
+  if (box.isEmpty()) return null;
+  const r = Math.hypot(Math.max(Math.abs(box.min.x - x), Math.abs(box.max.x - x)), Math.max(Math.abs(box.min.z - z), Math.abs(box.max.z - z)));
+  return Number.isFinite(r) ? Math.min(MOST_REACH, r) : null;
+}
+
+/** The added things as freeSpot wants them: `r` is how far each reaches (not its
+ * turn), `unit` the same at size 1 when it could be measured. */
+export function standing(stage) {
+  return (stage.layout.added ?? []).map(a => {
+    const object = stage.object('a:' + a.id), seen = object ? reachOf(object) : null, s = a.s ?? 1;
+    const guess = tabled(a.what) === null ? UNKNOWN_REACH : Math.min(MOST_REACH, tabled(a.what) * s);
+    return { id: a.id, what: a.what, x: a.x, z: a.z, r: seen ?? guess, unit: seen === null ? null : seen / s };
+  });
+}
+
+/** How far a new thing of this sort will reach: from the table, else from a copy already there. */
+export function newReach(what, taken) {
+  return tabled(what) ?? Math.min(MOST_REACH, taken.find(t => t.what === what && t.unit)?.unit ?? UNKNOWN_REACH);
+}
+
+// Ways off the way the start point faces, in degrees, best first. None reaches
+// behind it, where the game's own camera stands.
+const WAYS = [45, -45, 15, -15, 75, -75, 105, -105, 30, -30, 60, -60, 0, 90, -90, 112, -112];
+
+/** Where a new thing can stand: `want` if it is clear of the start point and of
+ * everything in `taken`, else the first clear point on growing rings around it,
+ * on the side an editor camera looking from `eye` sees best. `shape` holds the
+ * places of a group around the point, so a group moves as one. A clear point
+ * that `ok` refuses is used only when nothing near is better. Entries of `taken`
+ * and `shape` may say how far they reach, `r` in metres, to be kept that much
+ * further apart. (`start.r` is not one: it is the way the start point faces.) */
+export function freeSpot(want, { start, taken = [], clear = 5, apart = 2.5, step, limit: tries = 2000, ok, shape = [{ x: 0, z: 0 }], eye = { x: 9, z: 13 } }) {
+  const r = start.r || 0, fx = -Math.sin(r), fz = -Math.cos(r), lx = -Math.cos(r), lz = Math.sin(r);
+  const side = lx * eye.x + lz * eye.z > 0 ? -1 : 1;
+  const place = v => round(step ? Math.round(v / step) * step : v) + 0;
+  const behind = (x, z) => {
+    const dx = x - start.x, dz = z - start.z, d = Math.hypot(dx, dz);
+    return d > 0 && d < 20 && (dx * fx + dz * fz) / d < -.5;
+  };
+  let big = 0;
+  for (const e of [...shape, ...taken]) big = Math.max(big, e.r || 0);
+  // 1 or more is clear; less says how crowded. Stops once it cannot beat `floor`.
+  const room = (x, z, floor) => {
+    let least = Infinity;
+    for (const m of shape) {
+      const px = x + m.x, pz = z + m.z;
+      if (Math.abs(px) > 2000 || Math.abs(pz) > 2000) return -1;
+      least = Math.min(least, Math.hypot(px - start.x, pz - start.z) / (m.r ? Math.max(clear, m.r + 2) : clear));
+      for (const t of taken) {
+        if (least < 1 && least <= floor) return least;
+        const need = m.r || t.r ? Math.max(apart, (m.r || 0) + (t.r || 0) + .5) : apart;
+        least = Math.min(least, Math.hypot(px - t.x, pz - t.z) / need);
+      }
+    }
+    return least;
+  };
+  let most = room(want.x, want.z, -Infinity);
+  if (most >= 1) return { x: want.x, z: want.z };
+  let best = { x: limit(want.x, -2000, 2000), z: limit(want.z, -2000, 2000) }, spare = null, used = 0;
+  const gap = Math.max(apart, step || 0, big / 2); // wider rings, to get past big things
+  for (let ring = 1; used < tries; ring++) {
+    const far = ring * gap + .5;
+    if (spare && far > Math.max(25, gap * 4) + big * 2) break;
+    for (const way of WAYS) {
+      if (used++ >= tries) break;
+      const a = way * Math.PI / 180, c = Math.cos(a), s = Math.sin(a) * side;
+      const x = place(want.x + (fx * c + lx * s) * far), z = place(want.z + (fz * c + lz * s) * far);
+      if (shape.some(m => behind(x + m.x, z + m.z))) continue;
+      const space = room(x, z, most);
+      if (space >= 1) {
+        if (!ok || ok(x, z)) return { x, z };
+        spare ??= { x, z };
+      } else if (space > most) { best = { x, z }; most = space; }
+    }
+  }
+  return spare ?? best;
+}
+
 export function createEditor({ world, stage, post, isolated = false }) {
   const perspective = new THREE.PerspectiveCamera(60, 1, .05, 10000);
   const ortho = new THREE.OrthographicCamera(-20, 20, 20, -20, .05, 10000);
@@ -55,7 +148,7 @@ export function createEditor({ world, stage, post, isolated = false }) {
   let snapSettings = { move: .5, turn: 15, size: .1 }, space = 'world', editError = '';
   let remembered = null, fly = false, flyKeys = new Set(), flySpeed = 14, lastTime = 0;
   const ground = (x,z) => { const y = world.groundAt(x,z); return Number.isFinite(y) ? y : 0; };
-  let rows=[], rowMap=new Map();
+  let rows=[], rowMap=new Map(), opened={x:0,z:0,r:0};
   const refreshRows = () => {
     rows = [
     ...stage.items(),
@@ -237,6 +330,21 @@ export function createEditor({ world, stage, post, isolated = false }) {
     setProjection(c.projection==='ortho'?'ortho':'perspective');camera.position.fromArray(c.position);orbit.target.fromArray(c.target);
     if(projection==='ortho'){span=limit(Number(c.zoom)||20,.1,5000);camera.zoom=1;}else camera.zoom=limit(Number(c.zoom)||1,.1,10);orbit.update();resizeCamera();tell();
   }
+  // A spot for something new: clear of the start point and of the other added things.
+  function clearSpot(want, step, taken, shape) {
+    const height=world.groundAt(want.x,want.z);
+    return freeSpot(want,{start:stage.layout.spawn??opened,taken,step,shape,
+      eye:{x:camera.position.x-orbit.target.x,z:camera.position.z-orbit.target.z},
+      ok:(x,z)=>{const y=world.groundAt(x,z);return Number.isFinite(y)&&(!Number.isFinite(height)||Math.abs(y-height)<=3);}});
+  }
+  // Brings a new thing into view, keeping the camera's angle and distance.
+  function reveal(key) {
+    const o=target(key);if(!o)return;
+    resizeCamera();camera.updateMatrixWorld();
+    const p=o.position.clone().project(camera);
+    if(p.z>=-1&&p.z<=1&&Math.abs(p.x)<=.9&&Math.abs(p.y)<=.9)return;
+    const by=o.position.clone().sub(orbit.target);camera.position.add(by);orbit.target.add(by);orbit.update();tell();
+  }
   const keys=e=>{
     if(!on)return;
     if(e.code==='Escape'){cancel();if(fly){fly=false;orbit.enabled=true;gizmo.enabled=true;flyKeys.clear();tell();}else select(null);return;}
@@ -268,12 +376,15 @@ export function createEditor({ world, stage, post, isolated = false }) {
         const l=stage.layout;if(tool in BRUSH)run({do:'tool',tool:'move'});
         if(m.what==='zone'){if((l.zones?.length??0)>=40)throw new Error('Zone capacity reached');const n=id();commit({...l,zones:[...(l.zones??[]),{id:n,name:'zone '+((l.zones?.length??0)+1),...spot,radius:3,does:'message',text:'You found it!'}]},['z:'+n]);}
         else if(m.what==='spawn')commit({...l,spawn:{...spot,r:l.spawn?.r??0}},['spawn']);
-        else {if((l.added?.length??0)>=300)throw new Error('Object capacity reached');const n=id();commit({...l,added:[...(l.added??[]),{id:n,what:String(m.what),...spot,r:0,s:1,...(m.text?{text:String(m.text)}:{})}]},['a:'+n]);}
+        else {if((l.added?.length??0)>=300)throw new Error('Object capacity reached');const n=id(),what=String(m.what),taken=standing(stage),free=clearSpot(spot,snap?snapSettings.move:undefined,taken,[{x:0,z:0,r:newReach(what,taken)}]);commit({...l,added:[...(l.added??[]),{id:n,what,...free,r:0,s:1,...(m.text?{text:String(m.text)}:{})}]},['a:'+n]);reveal('a:'+n);}
       }else if(m.do==='remove'&&selection.length&&selection.every(editable))commit(stage.changedMany(selection.map(key=>({key,patch:null}))),[]);
       else if(m.do==='copy'&&selection.length&&selection.every(k=>k.startsWith('a:')&&editable(k))){
         if((stage.layout.added?.length??0)+selection.length>300)throw new Error('Object capacity reached');
-        const copies=selection.map(k=>({...stage.layout.added.find(a=>'a:'+a.id===k),id:id(),x:round(stage.read(k).x+2),z:round(stage.read(k).z+2)}));
-        if(copies.some(c=>c.x>2000||c.z>2000))throw new Error('Copy would exceed world bounds');commit({...stage.layout,added:[...stage.layout.added,...copies]},copies.map(a=>'a:'+a.id));
+        // the whole group moves by one offset, so it keeps its arrangement
+        const from=selection.map(k=>stage.read(k)),lead=from[0],taken=standing(stage);
+        const to=clearSpot({x:round(lead.x+2),z:round(lead.z+2)},undefined,taken,from.map(a=>({x:a.x-lead.x,z:a.z-lead.z,r:taken.find(t=>t.id===a.id)?.r})));
+        const copies=selection.map((k,i)=>({...stage.layout.added.find(a=>'a:'+a.id===k),id:id(),x:round(from[i].x+to.x-lead.x),z:round(from[i].z+to.z-lead.z)}));
+        if(copies.some(c=>Math.abs(c.x)>2000||Math.abs(c.z)>2000))throw new Error('Copy would exceed world bounds');commit({...stage.layout,added:[...stage.layout.added,...copies]},copies.map(a=>'a:'+a.id));reveal('a:'+copies[0].id);
       }else if(m.do==='set'&&selection.length&&selection.every(editable)&&m.patch&&typeof m.patch==='object')commit(stage.changedMany(selection.map(key=>({key,patch:m.patch}))));
       else if(m.do==='reset'&&selection.length&&selection.every(editable))commit(stage.changedMany(selection.map(key=>({key,reset:true}))));
       else if((m.do==='align'||m.do==='ground')&&selection.length&&selection.every(editable)){
@@ -287,7 +398,7 @@ export function createEditor({ world, stage, post, isolated = false }) {
     get camera(){return camera;},overlay,run,get on(){return on;},
     open(){
       if(on)return;on=true;try{if(document.pointerLockElement)document.exitPointerLock?.();}catch{}document.body.append(surface);document.body.classList.add('editing');
-      const {pos}=world.me;camera.position.set(pos.x+9,pos.y+10,pos.z+13);orbit=new OrbitControls(camera,surface);orbit.target.copy(pos);orbit.maxPolarAngle=Math.PI/2;orbit.minDistance=.05;orbit.maxDistance=9000;
+      const {pos}=world.me;opened={x:pos.x,z:pos.z,r:world.me.yaw||0};camera.position.set(pos.x+9,pos.y+10,pos.z+13);orbit=new OrbitControls(camera,surface);orbit.target.copy(pos);orbit.maxPolarAngle=Math.PI/2;orbit.minDistance=.05;orbit.maxDistance=9000;
       orbit.addEventListener('end',()=>{if(on&&!drag)tell();});
       gizmo=new TransformControls(camera,surface);gizmo.addEventListener('dragging-changed',e=>{orbit.enabled=!e.value&&!fly;if(e.value)startDrag();else dropped();});
       gizmo.addEventListener('objectChange',dragged);overlay.add(gizmo.getHelper());

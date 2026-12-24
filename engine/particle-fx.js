@@ -1,5 +1,6 @@
 // Decorative effects only. These never advance the gameplay RNG or register colliders.
 // Continuous emitters use one point draw each; all contact rings share one transient mesh.
+import { describe } from './materials.js';
 const PRESETS = {
   fire:    [0xff8a2a, 60, .9, 2.2, .5, -1.5, .35, true],
   smoke:   [0x9a9aa6, 14, 3, 1.2, .4, -.3, .9, false],
@@ -67,23 +68,36 @@ export function createParticleFx(world, vec) {
     const speed = number(options.speed,s,-100,100), spread = number(options.spread,sp,0,200);
     const gravity = number(options.gravity,g,-100,100), size = number(options.size,sz,.005,40);
     const count = Math.min(600, Math.ceil(rate*life), MAX_POINTS-allocated);
-    const geo = new THREE.BufferGeometry();
     let stopped = false;
     if (!count || stops.size >= MAX_EMITTERS) {
       // No scheduler, texture, typed arrays or scene node when the world budget is full.
-      const object = new THREE.Points(geo);
+      const geo = new THREE.BufferGeometry(), object = new THREE.Points(geo);
       return { at, object, stop() { if (!stopped) { stopped=true; geo.dispose(); object.material.dispose(); } } };
     }
     allocated += count;
     const pos = new Float32Array(count*3), rgba = new Float32Array(count*4);
     const velocity = new Float32Array(count*3), age = new Float32Array(count);
-    const position = new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage);
-    const color = new THREE.BufferAttribute(rgba,4).setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', position); geo.setAttribute('color',color); geo.setDrawRange(0,0);
-    const mat = new THREE.PointsMaterial({ size:kind === 'rain' ? size*3.4 : size, map:retain(kind),
-      color:options.color ?? c, vertexColors:true, transparent:true, opacity:.85, depthWrite:false,
+    // WebGPU has no sized points: there each particle is one instance of a square (see webgpu.js)
+    const gpu = world.renderer?.isWebGPURenderer === true;
+    const Attribute = gpu ? THREE.InstancedBufferAttribute : THREE.BufferAttribute;
+    const position = new Attribute(pos,3).setUsage(THREE.DynamicDrawUsage);
+    const color = new Attribute(rgba,4).setUsage(THREE.DynamicDrawUsage);
+    const geo = gpu ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
+    if (gpu) {
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0],3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0, 1,0, 1,1, 0,1],2));
+      geo.setIndex([0,1,2, 0,2,3]);
+    }
+    geo.setAttribute(gpu ? 'pointAt' : 'position', position); geo.setAttribute(gpu ? 'pointColor' : 'color',color);
+    const show = n => { if (gpu) geo.instanceCount = n; else geo.setDrawRange(0,n); };
+    show(0);
+    const pointSize = kind === 'rain' ? size*3.4 : size;
+    const mat = new THREE[gpu ? 'MeshBasicMaterial' : 'PointsMaterial']({ ...(gpu ? {} : { size:pointSize, vertexColors:true }), map:retain(kind),
+      color:options.color ?? c, transparent:true, opacity:.85, depthWrite:false,
       blending:(options.glow ?? gl) ? THREE.AdditiveBlending : THREE.NormalBlending });
-    const object = new THREE.Points(geo,mat); object.frustumCulled = false;
+    if (gpu) describe(mat, 'points', { size:{ value:pointSize } });
+    const object = gpu ? new THREE.Mesh(geo,mat) : new THREE.Points(geo,mat); object.frustumCulled = false;
+    if (gpu) object.raycast = () => {};
     const smoke = kind==='mist'||kind==='smoke', fire = kind==='fire'||kind==='embers';
     let owed=0, next=0, used=0, last=world.time;
     const cancel = world.every(.05, () => {
@@ -124,7 +138,7 @@ export function createParticleFx(world, vec) {
         const fade = smooth(t*(smoke?6:16))*(1-smooth((t-.48)/.52));
         rgba[k+3] = fade * (kind==='mist' ? .26:smoke ? .57:1) * (reduced ? .72:1);
       }
-      geo.setDrawRange(0,used);
+      show(used);
       if (used) {
         position.clearUpdateRanges(); position.addUpdateRange(0,used*3);
         color.clearUpdateRanges(); color.addUpdateRange(0,used*4);

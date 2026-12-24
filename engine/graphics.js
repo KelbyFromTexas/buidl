@@ -266,12 +266,13 @@ export function createGraphics() {
 export const graphicsDriver = api => internals.get(api);
 
 // Only kit-owned shadow maps follow the quality budget; never resize user-owned textures.
-export function syncKitShadows(scene, size) {
+export function syncKitShadows(scene, size, selfSizing = false) {
   scene.traverse(object => {
     const s = object.userData?.graphicsShadow === true && object.shadow;
     if (!s) return;
     if (size && s.mapSize.x === size && s.mapSize.y === size) return;
-    if (s.map) { s.map.dispose(); s.map = null; }
+    // Three's WebGPU shadows own their map and resize it themselves
+    if (s.map && !selfSizing) { s.map.dispose(); s.map = null; }
     if (s.mapPass) { s.mapPass.dispose(); s.mapPass = null; }
     if (size) s.mapSize.set(size, size);
     s.needsUpdate = true;

@@ -25,13 +25,20 @@ export function installAnim(world) {
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
 
   world.music = null;
+  let playing = null, asked = ''; // the music object made for the last request, and a copy of that request
   world.volume = { master: 1, music: 0.5, sfx: 1 };
   world.audio = {
     /** A tune name ('happy', 'calm', 'battle', 'mystery'), { bpm, lead, bass } with MIDI notes, or null. */
     music(tune) {
-      if (isAsset(tune)) { world.music = { asset: tune }; return; }
+      // Asking again for what is playing keeps the same object, so the tune goes on: games may ask every frame.
+      if (isAsset(tune)) { if (world.music?.asset !== tune) world.music = { asset: tune }; return; }
       const spec = typeof tune === 'string' ? (Object.hasOwn(TUNES, tune) ? TUNES[tune] : null) : tune;
-      world.music = spec ? { bpm: Math.max(40, Math.min(240, Number(spec.bpm) || 100)), lead: spec.lead ?? [], bass: spec.bass ?? [] } : null;
+      if (!spec) { world.music = null; return; }
+      const next = { bpm: Math.max(40, Math.min(240, Number(spec.bpm) || 100)), lead: spec.lead ?? [], bass: spec.bass ?? [] };
+      const copy = JSON.stringify(next); // the game may change its own arrays later
+      if (world.music && world.music === playing && copy === asked) return;
+      world.music = playing = next;
+      asked = copy;
     },
     volume(kind, value) {
       if (Object.hasOwn(world.volume, kind)) world.volume[kind] = clamp01(value);

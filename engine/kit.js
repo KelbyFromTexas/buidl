@@ -3,6 +3,7 @@
 // Every factory takes exactly one number from world.rand() to seed its own details, so each player
 // builds the same world. Visual motion runs in onBeforeRender and never touches game state.
 
+import { describe } from './materials.js';
 import { createPeople } from './person.js';
 
 const TAU = Math.PI * 2;
@@ -12,6 +13,31 @@ const smooth = (a, b, v) => {
   const t = clamp((v - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
+
+// Far enough apart to tell at a glance once person.js has shaded them. SHIRTS below is for made characters.
+const PLAYER_SHIRTS = [0xe8353f, 0xff8a1f, 0xffd829, 0x3fbf4a, 0x22c9d6, 0x2f6bff, 0x9b4dff, 0xff77c8];
+
+// Given to whoever has no name (server/rooms.ts and auth.ts, createWorld and addPlayer, a test play), so not a name.
+const NO_NAME = new Set(['', 'Guest', 'Player', 'Tester']);
+
+/** What a player's own shirt is picked from: their name, so a friend who comes back wears it again, else their id. */
+export function shirtSeed(player) {
+  // Cut as cleanText in server/store.ts cuts it (control and direction marks become spaces, trim, 24 UTF-16 units,
+  // trim), so your own uncut name and the copy everyone else gets agree. Only then are inner spaces collapsed.
+  const name = String(player.name ?? '').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim()
+    .slice(0, 24).replace(/\s+/g, ' ').trim();
+  return NO_NAME.has(name) ? player.id : 'name:' + name;
+}
+
+/** The shirt of a player who chose no look: from shirtSeed alone, so everyone sees the same one. */
+export function shirtFor(id) {
+  const text = String(id);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); // stir, or ids one letter apart land together
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return PLAYER_SHIRTS[h >>> 29];
+}
 
 export function seeded(seed) {
   let a = Math.floor(seed * 4294967296) >>> 0;
@@ -57,15 +83,7 @@ export function toonStyle(THREE) {
     const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, toneMapped: false });
     const thickness = { value: width };
     m.userData.thickness = thickness;
-    m.onBeforeCompile = (shader) => {
-      shader.uniforms.outlineWidth = thickness;
-      if (deform) Object.assign(shader.uniforms, deform.uniforms);
-      shader.vertexShader = 'attribute vec3 onormal;\nuniform float outlineWidth;\n' + (deform?.head ?? '') +
-        shader.vertexShader.replace('#include <begin_vertex>',
-          `#include <begin_vertex>\n vec3 kitN = onormal;\n ${deform?.body ?? ''}\n transformed += kitN * outlineWidth;`);
-    };
-    m.customProgramCacheKey = () => (deform ? 'kit-outline-deform' : 'kit-outline');
-    return m;
+    return describe(m, 'outline', { width: thickness, ...deform });
   };
 
   /** Averages normals of coincident corners, so the outline shell stays closed on hard edges. */
@@ -178,25 +196,6 @@ export function toonStyle(THREE) {
   STYLES.set(THREE, style);
   return style;
 }
-
-// Animals are one mesh each; legs, head, tail and wings move in the vertex shader.
-const DEFORM_HEAD = `
-attribute float aPart; attribute vec3 aPivot;
-uniform float uGait, uSwing, uHead, uWag, uFlap;
-vec3 kitTurn(vec3 v, vec3 axis, float a) { return v * cos(a) + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - cos(a)); }
-`;
-const DEFORM = (v, n) => `
-if (aPart > 0.5) {
-  vec3 axis = vec3(1.0, 0.0, 0.0); float a = 0.0;
-  if (aPart < 2.5) a = sin(uGait + (aPart - 1.0) * 3.14159) * uSwing;
-  else if (aPart < 4.5) a = sin(uGait + (4.0 - aPart) * 3.14159) * uSwing;
-  else if (aPart < 5.5) a = uHead;
-  else if (aPart < 6.5) { axis = vec3(0.0, 1.0, 0.0); a = uWag; }
-  else { axis = vec3(0.0, 0.0, 1.0); a = (aPart < 7.5 ? -1.0 : 1.0) * uFlap; }
-  ${v} = kitTurn(${v} - aPivot, axis, a) + aPivot;
-  ${n} = kitTurn(${n}, axis, a);
-}
-`;
 
 // ---------------------------------------------------------------- 5x7 letters for signs
 const FONT = Object.fromEntries(('A:ehhvhhh B:uhhuhhu C:ehggghe D:uhhhhhu E:vgguggv F:vgguggg G:ehgnhhf H:hhhvhhh I:e44444e ' +
@@ -449,26 +448,7 @@ export function createKit(world) {
     // World-sized, derivative-filtered detail. No texture downloads, extra geometry or draw calls.
     // Legacy low tier retains baked color patches without fragment-noise hashes; preserveArt keeps the authored grain.
     const grain = { value: world.graphics?.tier === 'low' && !world.graphics?.preserveArt ? 0 : 1 };
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.kitGroundGrain = grain;
-      shader.vertexShader = 'varying vec2 kitGroundUV;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n kitGroundUV = position.xz;');
-      shader.fragmentShader = `varying vec2 kitGroundUV;
-uniform float kitGroundGrain;
-float kitGrain(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-  float a = fract(sin(dot(i,vec2(127.1,311.7)))*43758.5453);
-  float b = fract(sin(dot(i+vec2(1,0),vec2(127.1,311.7)))*43758.5453);
-  float c = fract(sin(dot(i+vec2(0,1),vec2(127.1,311.7)))*43758.5453);
-  float d = fract(sin(dot(i+vec2(1,1),vec2(127.1,311.7)))*43758.5453);
-  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-}
-` + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-  if (kitGroundGrain > 0.5) {
-    float detailFade = 1.0 - smoothstep(0.2, 0.9, max(fwidth(kitGroundUV.x), fwidth(kitGroundUV.y)) * 5.0);
-    if (detailFade > 0.0) diffuseColor.rgb *= 1.0 + (kitGrain(kitGroundUV * 5.0) - 0.5) * 0.13 * detailFade;
-  }`);
-    };
-    material.customProgramCacheKey = () => 'kit-ground-detail-v2';
+    describe(material, 'ground', { grain });
     const land = new THREE.Mesh(geo, material);
     land.receiveShadow = true;
     land.name = 'terrain';
@@ -691,6 +671,7 @@ float kitGrain(vec2 p) {
       vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
       fragmentShader: 'uniform vec3 color; varying vec2 vUv; void main(){float d=length(vUv-0.5)*2.0;float a=pow(max(0.0,1.0-d),3.0)*0.42;gl_FragColor=vec4(color,a);\n#include <colorspace_fragment>\n}',
     }));
+    describe(halo.material, 'halo', halo.material.uniforms);
     // The visible sun and its directional light share a direction, so shadows agree with the sky.
     glow.position.copy(sun.position).normalize().multiplyScalar(330);
     glow.lookAt(0, 0, 0);
@@ -849,20 +830,13 @@ float kitGrain(vec2 p) {
     return out;
   }
   /** Sways the tops of instanced plants in the vertex shader. */
-  function swaying(material, amount) {
+  function swaying(material, amount, upright = false) {
     const time = { value: 0 };
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.kitTime = time;
-      shader.vertexShader = 'uniform float kitTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec3 root = instanceMatrix[3].xyz;
-        float w = sin(kitTime * 1.9 + root.x * 0.45 + root.z * 0.3) + 0.4 * sin(kitTime * 3.7 + root.z);
-        transformed.xz += w * ${amount.toFixed(3)} * position.y;`);
-    };
-    material.customProgramCacheKey = () => 'kit-sway' + amount;
+    describe(material, 'sway', { time, amount: { value: amount }, upright });
     return time;
   }
   function instanced(geo, material, list, rand, o) {
-    const time = swaying(material, o.sway);
+    const time = swaying(material, o.sway, o.upright);
     const m = new THREE.InstancedMesh(geo, material, list.length);
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
@@ -936,13 +910,7 @@ float kitGrain(vec2 p) {
       g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
       return g;
     });
-    const m = instanced(geo, toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale });
-    // blades seen from behind would flip their up normal and go dark
-    const compile = m.material.onBeforeCompile;
-    m.material.onBeforeCompile = (shader) => {
-      compile(shader);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);');
-    };
+    const m = instanced(geo, toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale, upright: true });
     m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
     world.add(m);
     return m;
@@ -1375,14 +1343,8 @@ float kitGrain(vec2 p) {
     });
     const uniforms = { uGait: { value: 0 }, uSwing: { value: 0 }, uHead: { value: 0 }, uWag: { value: 0 }, uFlap: { value: 0 } };
     const skin = toon(0xffffff, { vertexColors: true });
-    skin.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
-      shader.vertexShader = DEFORM_HEAD + shader.vertexShader
-        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n vec3 kitP = position;\n ${DEFORM('kitP', 'objectNormal')}`)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = kitP;');
-    };
-    skin.customProgramCacheKey = () => 'kit-animal';
-    const line = style.outline(0.028, OUTLINE, { uniforms, head: DEFORM_HEAD, body: DEFORM('transformed', 'kitN') });
+    describe(skin, 'animal', uniforms);
+    const line = style.outline(0.028, OUTLINE, uniforms);
     const body = mesh(geo, { material: skin, line, receive: false });
     body.frustumCulled = false; // legs and head move outside the resting bounds
     body.children[0].frustumCulled = false;
@@ -1514,7 +1476,10 @@ float kitGrain(vec2 p) {
   }), { outline: 0.02, receive: false }));
   /** The body a player has unless the game gives them another: skinned, with `userData.rig` to move it. */
   function avatar(player = {}) {
-    return person(player.avatar);
+    const look = player.avatar;
+    const chosen = ['color', 'skin', 'hair', 'pants'].some((k) => look?.[k] != null) || (look?.hat && look.hat !== 'none');
+    // nothing picked on the profile page: a shirt of their own, only to draw with (never saved or sent)
+    return person(chosen || player.id == null ? look : { color: shirtFor(shirtSeed(player)) });
   }
 
   function ball(o = {}) {

@@ -86,7 +86,7 @@ Set fields in setup or any time.
 |---|---|---|
 | `mode` | `'third'` | `'first'`, `'third'` (behind you), `'top'` (from above, world-aligned movement), `'none'` (you drive `camera` and `me.pos` yourself) |
 | `speed` | 7 | run speed (0 freezes you) |
-| `jump` | 8.5 | jump velocity, 0 disables jumping |
+| `jump` | 8.5 | jump velocity, 0 disables jumping; when walking, a press just after an edge or just before landing still jumps |
 | `gravity` | 22 | |
 | `distance` | 7 | third person camera distance |
 | `shoulder` | 0 | third person sideways offset (about 1 for shooters) |
@@ -95,7 +95,7 @@ Set fields in setup or any time.
 | `crosshair` | first person only | `true`/`false` to force |
 | `action` | `true` | `false` hides the touch action button |
 | `actionLabel` | `'ACT'` | its label, e.g. `'FIRE'` |
-| `markers` | `true` | arrows on the screen edge toward far friends and balls out of view |
+| `markers` | `true` | arrows on the screen edge toward friends and far balls out of view |
 | `avatars` | `true` | `false` hides all player avatars |
 | `genie` | `true` | `false` hides the genie, e.g. during a film |
 | `emotes` | `true` | `false` turns off keys 1-4 and the touch emote button |
@@ -149,6 +149,7 @@ A game that sets `actionLabel` keeps its button, and the prompt gets a button of
 `world.input.touch` is true on touch screens: word your hints for it.
 
 The engine draws every player as `kit.avatar(player)`, with a name tag (you are hidden in first person).
+A player who picked no look wears a shirt colour taken from their name (from their id if they have none), so everyone sees the same one, again on their next visit under that name.
 - `avatar(id = me.id)`: the Object3D for that player, or null. Add children to give them a sword or a hat.
   Position and yaw are set by the engine; `visible` too.
 - `avatarFactory = (player) => object3d`: replace the look. Model it standing on y = 0, facing -z, about 1.8 tall.
@@ -269,7 +270,7 @@ world.interact('door', { label: 'Open / close', onUse: () => world.act('door', '
   between clips on the object's named children. `anim.retarget(clip, { partName: 'otherName' })`.
 - `anim.ik([upper, lower], hand, target)`: bend a jointed limb so its end reaches a point.
 - `burst(vector3, { color, count = 16, speed = 6, life = 0.7, size = 0.15, gravity = 14 })`: particles.
-- `shake(amount)`: camera shake, 0.3 small, 1 big.
+- `shake(amount)`: camera shake, 0.3 small, 1 big. On a device that asks for reduced motion the picture stays still.
 - `rand()`: seeded 0..1, the same sequence for every player. Use it in setup for level layout. Use `Math.random()`
   for things that happen during play (the host shares the result) and for spawn points.
 
@@ -300,6 +301,26 @@ Add `physics: true` to the exported game object; without it `world.physics` does
 - Vectors are arrays or THREE.Vector3. `world.addSolid` meshes and the ground collide already; call
   `ph.refreshGround()` if you change the ground after the first frame. Bodies are local unless given an id:
   create shared ones in `setup` so every player makes the same ids.
+- Only the host's calls move things. For a new shared car, crate or ball that players push, add `guests: true`
+  (needs an `id`): `ph.body({ id, guests: true })`, `ph.vehicle({ id, guests: true })`. Then a guest's `push`,
+  `spin` and `setVelocity` work within 12 m, and `drive` works while they sit in the car (first driver keeps it).
+
+```js
+// an enterable car for everyone: E (the action button on touch) gets in and out. Top of game.js: let car;
+setup(world) {
+  car = world.physics.vehicle({ id: 'car', at: [0, 1, -6], guests: true });
+  world.interact(car.chassis.object, { label: 'Get in / out', range: 4, onUse() {
+    const c = world.controller, out = c.target === car.chassis.object;
+    c.mode = out ? 'third' : 'follow';
+    c.target = out ? null : car.chassis.object;
+    if (out) world.me.pos.x += 2.2; // step clear of the car
+  } });
+},
+update(world) {
+  const k = world.input;
+  if (world.controller.target === car.chassis.object) car.drive({ throttle: -k.move.z, steer: -k.move.x, brake: k.down('Space') ? 1 : 0 });
+}
+```
 
 ## `world.play`: ready-made rules
 Plain local data. For multiplayer, the host owns it and copies `x.save()` into `world.shared`; others `x.load(...)`.
@@ -325,6 +346,8 @@ The server fills public rooms of 24 one after another; players can also open pri
 dropped player keeps the same id for 30 seconds. `world.spectating` is true for watchers (skip spawning them).
 `world.net.ping` is the round trip in seconds; `world.net.positionAt(playerId, ago)` is where someone was up to
 1 s ago, so the host can judge a shot fairly. The host is the authority for anything shared.
+A watcher is not in the game: leave `world.me` out of score lists while `world.spectating`. Skip player-only hints
+then too, testing it every frame because a later welcome can change it.
 
 ## Saves, achievements, persistent worlds
 - `world.save.get()` / `world.save.set(data)`: this player's progress in this game, 16 KB of plain data, ready in
@@ -457,7 +480,7 @@ The `underground-facility` starting world demonstrates these pieces together wit
 
 ## Opt-in large worlds (up to 1,000 square miles)
 
-New web projects already start in a bounded, streamed open field. For explicit open-world requests beyond or changing that foundation, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
+New web projects already start in a bounded, streamed open field. The built-in `world.largeWorld.openField()` configures the same collision, extent and coordinates across both backends while selecting compatible visuals. Native WebGPU uses the shared material contract; explicit premium shader-dependent scenes retain tested legacy WebGL until native ports exist. For explicit open-world requests beyond or changing that foundation, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
 
 - `world.bounds` is not needed: use `terrain.bounds`, `terrain.contains(x,z)`, `terrain.heightAt(x,z)`, `terrain.chunkAt(x,z)`, `terrain.describeChunk(cx,cz)`, `terrain.stats()`, `terrain.dispose()`. Height samples and collision work whether or not graphics are resident. Keep positions in absolute metres. Camera/world positions remain 64-bit JS; tile meshes are local and only a bounded neighborhood is drawn.
 - `terrain.regions` lazily supplies authored/scattered props. Use `register({id,at:[x,z],kind:'tree'|'rock'|'box'|'marker'|'curated',size:[w,h,d],asset,solid,persistent})`, `scatter({id,kind,count,size,scale,biomes})`, `patch(id,{removed,activated,value})`, `snapshot()`, `restore(data)`, `stats()`. Only near colliders and bounded local visual groups exist; explicitly save the sparse snapshot with the game's own save logic and validate shared changes. Distant props are not globally simulated.
@@ -470,7 +493,8 @@ The `baseHeight` option (default 12 m, range –1000 to 1000) and `appearance` (
 The [large-world terrain](../docs/PUMP-ENGINE-LARGE-WORLD-TERRAIN.md), [regions](../docs/PUMP-ENGINE-LARGE-WORLD-REGIONS.md), [spatial precision](../docs/LARGE-WORLD-SPATIAL.md), [local interest](../docs/PUMP-ENGINE-LARGE-WORLD-INTEREST.md) and [expedition](../docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) guides cover limits and examples.
 
 ## `world.fx`: rendering extras
-- `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
+- `fx.water({ at, size, color, wave, realistic })` (`realistic: true` adds ripples, gloss and the sky's reflection at low angles;
+  tune with `ripples`, `mirror` 0..1 and `sky` colour), `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle'|'embers'|'mist', { at, rate, color, size })` returns `{ at, stop() }`.
 - `fx.lod([[0, near], [30, far]], { at })`, `fx.instances(geometry, material, count, (i) => ({ at, rot, scale }))`.
 - `fx.sprite(rows, { k: 'black', r: '#f33' }, { at, height })`: pixel art from strings; pass an array of frames to animate.
@@ -597,6 +621,16 @@ while the local player stands in it. `world.spawnPoint` is `{x, z, r}` or null. 
 ## Add-ons
 A block between \`//#addon name: Title\` and \`//#end name\` that exports \`addon_name\` with
 \`{ options, setup(world, options), update(world, dt, options) }\` runs beside the game. It must use only THREE and world.
+
+## Renderer
+Players get WebGPU where the browser has it and WebGL elsewhere; ordinary three.js materials look the same in both.
+A game that uses `ShaderMaterial`, `onBeforeCompile`, `Points`, `clippingPlanes`, post-processing passes or `world.renderer` itself always
+gets WebGL. Prefer the built-in materials, `world.fx.emitter` for particles and `world.fx.post` for glow.
+- `world.materials.effect(material, name, options)` gives a lit material (Standard, Physical, Toon, Lambert, Phong) an effect that
+  looks the same in both renderers, instead of a shader: `'wave'` {height, length, speed}, `'wind'` {strength, speed}, `'rim'`
+  {color, strength, power}, `'dissolve'` {amount 0..1, color, scale}. Several combine on one material. It returns
+  `{ material, set({...}), get(key) }`; `set` is cheap enough for every frame. Wave needs geometry with enough segments.
+- `world.materials.check()` lists what in the scene one renderer could not draw, as `[{ where, why }]`.
 
 ## Testing without a browser (engine developers)
 `createWorld({ THREE, headless: true })` from `engine/runtime.js`, then `await game.setup(world)` and

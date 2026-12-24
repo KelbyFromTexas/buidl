@@ -6,8 +6,10 @@ import { createSurfaces } from './surfaces.js';
 import { createLightingRig } from './lighting-rig.js';
 import { createAtmospherics } from './atmospherics.js';
 import { createDecals } from './decals.js';
+import { createMaterials, describe } from './materials.js';
 import { gaitOf } from './rig.js';
 import { installRides } from './ride.js';
+import { createTrack } from './remote-motion.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
 import { installWorldAi } from './world-ai.js';
@@ -52,7 +54,11 @@ const PARTICLES = 500;
 const ACTS_PER_SEC = 8;
 const ACT_BURST = 12;
 const CARRY_HEIGHT = 1.95; // a carried thing rides on top of your head, where any camera can see it
-const MARK_FAR = 12; // nearer than this needs no edge marker
+const MARK_FAR = 12; // a ball nearer than this needs no edge marker
+const FRIEND_PARTS = [0, 0.9, 1.7]; // feet, middle and head: any one on screen and a near friend is in view
+const FRIEND_HALF = 0.35; // half the width of a body
+const LATE_JUMP = 0.1; // seconds after walking off an edge in which a press still jumps
+const EARLY_JUMP = 0.12; // seconds before landing in which a press is remembered
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -113,6 +119,7 @@ function createInput() {
   const PAD = ['Space', 'KeyF', 'KeyE', 'KeyQ', 'ShiftLeft', 'KeyR', 'ShiftLeft', 'Mouse0', 'Tab', 'Enter',
     'ShiftLeft', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   const input = {
+    releases: 0, // how often everything was let go at once
     mouse: { dx: 0, dy: 0, x: 0, y: 0, down: false, clicked: false },
     move: { x: 0, z: 0 },
     touch: false, // true once the player is on a touch screen
@@ -170,6 +177,7 @@ function createInput() {
     },
     mouseUp(source = 'mouse') { mouseSources.delete(source); input.mouse.down = mouseSources.size > 0; },
     releaseAll() {
+      input.releases++; // a pause or a lost window: nothing pressed before it counts any more
       held.clear();
       fresh.clear();
       heldCounts.clear();
@@ -298,14 +306,16 @@ function skyDome(world, top, horizon) {
     depthWrite: false,
     fog: false,
     uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) } },
-    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
     fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vDir; void main(){ float t = pow(clamp(vDir.y, 0.0, 1.0), 0.55); gl_FragColor = vec4(mix(horizon, top, t), 1.0); \n#include <colorspace_fragment>\n }',
   });
+  describe(mat, 'sky', mat.uniforms);
   if (world.skyMesh) {
     scene.remove(world.skyMesh);
     world.skyMesh.geometry.dispose();
     world.skyMesh.material.dispose();
   }
+  // Drawn at the far plane, so a game with a short camera.far keeps its sky.
   const dome = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), mat);
   dome.frustumCulled = false;
   dome.renderOrder = -1;
@@ -694,9 +704,32 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       // the engine does arithmetic on these: a host that sends anything else does not get to break a frame
       for (const k of ['x', 'y', 'z', 'yaw', 'vx', 'vy', 'vz']) if (Object.hasOwn(state, k) && !num(state[k])) delete state[k];
       const thing = world.things.get(id);
-      if (thing) assign(thing.state, state);
+      if (thing) { assign(thing.state, state); feedTrack(thing); }
       else if (net.pending.has(id) || net.pending.size < MAX_PENDING) net.pending.set(id, state);
     }
+  }
+  // ---- what a guest draws between the host's messages (see remote-motion.js) ----
+  function feedTrack(thing) {
+    const { object: o, state: s, fed } = thing;
+    if (!o || !thing.seen || s.hidden || (thing.spec.carry && s.by) || !(num(s.x) && num(s.z))) {
+      thing.live = false;
+      thing.fed = null;
+      return;
+    }
+    // a thing that stands on the ground has no y of its own: its height is asked for as it is drawn
+    const y = num(s.y) ? s.y : 0, yaw = num(s.yaw) ? s.yaw : 0;
+    const moved = !fed || fed[0] !== s.x || fed[1] !== s.y || fed[2] !== s.z || fed[3] !== s.yaw;
+    const track = (thing.track ??= createTrack({ interval: THINGS_EVERY }));
+    // given a height, or losing it: the old heights in the track mean nothing
+    if (fed && num(s.y) !== num(fed[1])) thing.live = false;
+    if (!thing.live) {
+      if (!moved) return;
+      // start from where it is drawn (let go, or still until now), never from an old position
+      track.reset(o.position.x, num(s.y) ? o.position.y : 0, o.position.z, o.rotation.y, clock() - THINGS_EVERY);
+      thing.live = true;
+    } else if (!moved && !track.moving) return;
+    track.push(clock(), s.x, y, s.z, yaw);
+    thing.fed = [s.x, s.y, s.z, s.yaw];
   }
   function replicate() {
     if (!transport) return;
@@ -741,14 +774,21 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function applyState(p, s, snap) {
     if (!s || typeof s !== 'object') return;
-    if (Array.isArray(s.p) && s.p.length === 3 && s.p.every(num)) {
+    const fresh = snap || !p.seen;
+    const placed = Array.isArray(s.p) && s.p.length === 3 && s.p.every(num);
+    if (placed) {
       p.target.set(s.p[0], s.p[1], s.p[2]);
-      if (snap || !p.seen) p.pos.copy(p.target);
+      if (fresh) p.pos.copy(p.target);
       p.seen = true;
     }
     if (num(s.y)) {
       p.targetYaw = s.y;
       if (snap) p.yaw = s.y;
+    }
+    if (p.seen && (placed || num(s.y))) {
+      const { x, y, z } = p.target;
+      if (fresh) p.track.reset(x, y, z, p.targetYaw, clock());
+      else p.track.push(clock(), x, y, z, p.targetYaw);
     }
     if (s.d && typeof s.d === 'object') p.data = s.d;
     // only a string: hasOwn would turn anything else into a key, or throw trying
@@ -760,7 +800,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
   function addPlayer(info) {
     if (!info || typeof info.id !== 'string' || info.id === me.id) return null;
-    const p = { id: info.id, name: (typeof info.name === 'string' ? info.name : 'Player').slice(0, 24), avatar: info.avatar, pos: new THREE.Vector3(), target: new THREE.Vector3(), yaw: 0, targetYaw: 0, data: {}, emote: null, seen: false };
+    const p = { id: info.id, name: (typeof info.name === 'string' ? info.name : 'Player').slice(0, 24), avatar: info.avatar, pos: new THREE.Vector3(), target: new THREE.Vector3(), yaw: 0, targetYaw: 0, data: {}, emote: null, seen: false, track: createTrack({ interval: STATE_EVERY }) };
     world.players.set(p.id, p);
     applyState(p, info.state, true);
     return p;
@@ -819,6 +859,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const trail = new Map(); // id -> [[time, x, y, z]], the last second
   let pingAt = 0;
   world.spectating = false;
+  // a watcher who has just arrived has their camera aimed at a player, unless they already steer it
+  let framing = false;
+  let steered = false;
   world.net = {
     ping: 0, // round trip to the server, in seconds
     /** Where a player was `ago` seconds back, for judging a shot the way the shooter saw it. */
@@ -851,6 +894,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         break;
       case 'welcome': {
         world.spectating = msg.watching === true;
+        if (!world.spectating) steered = false;
+        framing = world.spectating && !steered;
         world.kept = msg.kept ?? null;
         dropAvatar(me.id);
         trail.clear();
@@ -923,7 +968,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try { object = spec.make?.(world) ?? null; } catch (e) { report(e); }
     if (object && !object.parent) scene.add(object);
     const state = copy(spec.state ?? {});
-    const thing = { id, object, state, spec, sent: null, seen: false, lift: 0, radius: 0.5, home: null };
+    const thing = { id, object, state, spec, sent: null, seen: false, track: null, fed: null, live: false, lift: 0, radius: 0.5, home: null };
     if (object) {
       if (spec.carry) {
         object.updateWorldMatrix(true, true);
@@ -1065,6 +1110,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     } catch (e) { report(e); }
   }
 
+  const drawn = { x: 0, y: 0, z: 0, yaw: 0 }; // scratch for remote-motion samples
+
   /** Puts the thing's object where its state says, smoothly for everyone but the host. */
   function drawThing(thing, dt) {
     const { object: o, state: s } = thing;
@@ -1078,7 +1125,22 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (!num(y)) y = o.position.y;
       spot.set(s.x, y, s.z);
     }
-    const snap = holder || world.isHost || !thing.seen || o.position.distanceToSquared(spot) > 64;
+    let follow = false;
+    if (holder || world.isHost || !thing.seen || s.hidden) {
+      thing.live = false;
+      thing.fed = null;
+    } else if (thing.live) {
+      const f = thing.fed;
+      // a game that moves a guest's thing itself gets the plain easing until the host speaks again
+      if (f[0] !== s.x || f[1] !== s.y || f[2] !== s.z || f[3] !== s.yaw) thing.live = false;
+      else follow = thing.track.sample(clock(), drawn);
+    }
+    if (follow) {
+      let y = num(s.y) ? drawn.y : world.groundAt(drawn.x, drawn.z) + thing.lift;
+      if (!num(y)) y = o.position.y;
+      spot.set(drawn.x, y, drawn.z);
+    }
+    const snap = follow || holder || world.isHost || !thing.seen || o.position.distanceToSquared(spot) > 64;
     const k = snap ? 1 : 1 - Math.exp(-dt * 12);
     const fromX = o.position.x, fromZ = o.position.z;
     o.position.lerp(spot, k);
@@ -1093,7 +1155,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (ball !== o) axis.applyQuaternion(turned.copy(o.quaternion).invert());
       ball.rotateOnWorldAxis(axis, d / thing.radius);
     } else if (num(s.yaw)) {
-      o.rotation.y += Math.atan2(Math.sin(s.yaw - o.rotation.y), Math.cos(s.yaw - o.rotation.y)) * k;
+      const yaw = follow ? drawn.yaw : s.yaw;
+      o.rotation.y += Math.atan2(Math.sin(yaw - o.rotation.y), Math.cos(yaw - o.rotation.y)) * k;
     }
   }
 
@@ -1421,13 +1484,24 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       me.vel[axis] = 0;
     }
   }
+  // a jump pressed a moment late (just off an edge) or early (just before landing) still happens
+  const jumping = { late: -1, early: -1, pos: new THREE.Vector3(), vy: 0, mode: '', body: null, ride: null, from: null, releases: 0 };
+  function forgetJump() {
+    jumping.late = jumping.early = -1;
+  }
+  function jump(c) {
+    me.vel.y = c.jump;
+    me.onGround = false;
+    forgetJump(); // a press is used once
+    world.sound('jump');
+  }
   function move(dt) {
     const c = world.controller;
     // a camera that follows a physics car means its driver is inside it
     const car = c.mode === 'follow' && c.target?.userData?.ride ? c.target : null;
     me.inside = car ? [...world.things.values()].find((t) => t.object === car)?.id ?? '#' : null;
-    if (car) { car.getWorldPosition(me.pos); me.yaw = car.rotation.y; me.vel.set(0, 0, 0); return; }
-    if (c.mode === 'none' || controls.move(dt)) return;
+    if (car) { car.getWorldPosition(me.pos); me.yaw = car.rotation.y; me.vel.set(0, 0, 0); return forgetJump(); }
+    if (c.mode === 'none' || controls.move(dt)) return forgetJump();
     const { x, z } = input.move;
     let dx = x, dz = z;
     const steered = controls.steer(x, z);
@@ -1439,14 +1513,24 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     } else if (x || z) {
       me.yaw = Math.atan2(-x, -z);
     }
+    // since the last step: teleported, pushed upwards (a game's own double jump), another body or ride, or paused
+    const disturbed = me.pos.distanceToSquared(jumping.pos) > 0.25 || me.vel.y > jumping.vy + 0.01 || (me.vel.y > 0 && me.vel.y !== jumping.vy)
+      || !(c.jump > 0) || c.mode !== jumping.mode || world.avatarFactory !== jumping.body || me.ride !== jumping.ride || me.from !== jumping.from
+      || input.releases !== jumping.releases;
+    if (disturbed) forgetJump();
     const blend = Math.min(1, dt * (me.onGround ? 12 : 2.5));
     me.vel.x += (dx * c.speed - me.vel.x) * blend;
     me.vel.z += (dz * c.speed - me.vel.z) * blend;
-    if (me.onGround && c.jump > 0 && (input.pressed('Space') || input.down('Space')) && me.vel.y <= 0.01) {
-      me.vel.y = c.jump;
-      me.onGround = false;
-      world.sound('jump');
+    jumping.late -= dt;
+    jumping.early -= dt;
+    const tap = input.pressed('Space');
+    if (me.onGround) {
+      if (c.jump > 0 && (tap || input.down('Space') || jumping.early > -1e-6) && me.vel.y <= 0.01) jump(c);
+    } else if (tap && c.jump > 0) {
+      if (jumping.late > -1e-6 && me.vel.y <= 0) jump(c);
+      else jumping.early = EARLY_JUMP;
     }
+    const stood = me.onGround;
     me.vel.y = Math.max(-60, me.vel.y - c.gravity * dt);
 
     const far = Math.max(Math.abs(me.vel.x), Math.abs(me.vel.y), Math.abs(me.vel.z)) * dt;
@@ -1479,11 +1563,23 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       }
     }
     me.onGround = grounded;
+    // only walking off counts as being late: not a jump, a throw (too fast) or the game moving you
+    const pace = Math.hypot(me.vel.x, me.vel.z);
+    if (grounded) jumping.late = -1;
+    else if (stood && !disturbed && me.vel.y <= 0 && pace > 0.5 && pace <= c.speed * 1.1) jumping.late = LATE_JUMP;
     if (me.pos.y < -40) { // fell off the world
       const { x, z } = world.spawnPoint ?? { x: 0, z: 0 };
       me.pos.set(x, Math.max(world.spawnPoint ? -30 : 0, world.groundAt(x, z)) + 2, z);
       me.vel.set(0, 0, 0);
+      forgetJump();
     }
+    jumping.pos.copy(me.pos);
+    jumping.vy = me.vel.y;
+    jumping.mode = c.mode;
+    jumping.body = world.avatarFactory;
+    jumping.ride = me.ride;
+    jumping.from = me.from;
+    jumping.releases = input.releases;
   }
 
   // where a sound comes from, as heard by the camera
@@ -1498,7 +1594,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   // ---- edge markers ----
   const seenAt = new THREE.Vector3();
   /** Where on the screen edge (-1..1) to point at something out of view, or null if it is in view. */
-  function offScreen(point) {
+  function offScreen(point, always = false) {
     camera.updateMatrixWorld();
     seenAt.copy(point).applyMatrix4(camera.matrixWorldInverse);
     const tan = Math.tan((camera.fov * Math.PI) / 360);
@@ -1506,7 +1602,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const depth = front ? -seenAt.z : 1;
     let x = seenAt.x / (depth * tan * camera.aspect);
     let y = seenAt.y / (depth * tan);
-    if (front && Math.abs(x) <= 1 && Math.abs(y) <= 1) return null;
+    if (!always && front && Math.abs(x) <= 1 && Math.abs(y) <= 1) return null;
     if (!front) {
       // behind you: point to the side it is on, low on the screen
       x = seenAt.x;
@@ -1515,18 +1611,50 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const k = 1 / Math.max(Math.abs(x), Math.abs(y), 1e-6);
     return { x: x * k, y: y * k };
   }
+  /** Is any part of a body standing at `pos` on screen, out to `edge` (1 is the very edge)? */
+  function bodyInView(pos, edge) {
+    camera.updateMatrixWorld();
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    for (const up of FRIEND_PARTS) {
+      seenAt.copy(pos);
+      seenAt.y += up;
+      seenAt.applyMatrix4(camera.matrixWorldInverse);
+      const high = -seenAt.z * tan; // half the height of the view at that depth
+      if (seenAt.z < -0.1 && Math.abs(seenAt.y) <= high * edge && Math.abs(seenAt.x) - FRIEND_HALF <= high * camera.aspect * edge) return true;
+    }
+    return false;
+  }
+  const pointed = new WeakSet(); // friends with an arrow now; forgotten with the player when they leave
+  const middle = new THREE.Vector3();
+  function friendArrow(player, near) {
+    let at = null;
+    if (!near) at = offScreen(player.pos);
+    // an arrow that is up stays until they are a little way inside, so it does not flicker at the edge
+    else if (!bodyInView(player.pos, pointed.has(player) ? 0.94 : 1)) {
+      middle.copy(player.pos).y += 0.9;
+      at = offScreen(middle, true);
+    }
+    if (at) pointed.add(player);
+    else pointed.delete(player);
+    return at;
+  }
   function mark() {
     world.markers = [];
     if (world.controller.markers === false || world.controller.mode === 'none') return;
-    const far = (p) => Math.hypot(p.x - me.pos.x, p.z - me.pos.z);
-    const add = (list, kind, limit) => {
-      for (const { id, label, pos } of list.filter((m) => far(m.pos) > MARK_FAR).sort((a, b) => far(a.pos) - far(b.pos))) {
-        const at = offScreen(pos);
+    // a watcher has no body in the game: what is far is what is far from their camera
+    const from = world.spectating ? camera.position : me.pos;
+    const far = (p) => Math.hypot(p.x - from.x, p.z - from.z);
+    const add = (list, kind, limit, nearest = MARK_FAR) => {
+      for (const { id, label, pos, player } of list.filter((m) => far(m.pos) > nearest).sort((a, b) => far(a.pos) - far(b.pos))) {
+        const at = player ? friendArrow(player, far(pos) < MARK_FAR) : offScreen(pos);
         if (at && limit-- > 0) world.markers.push({ id, kind, label, ...at });
       }
     };
     if (world.controller.avatars !== false) {
-      add([...world.players.values()].filter((p) => p.seen).map((p) => ({ id: p.id, label: p.name, pos: p.pos })), 'friend', 6);
+      // an upright phone sees little to the sides, so a friend is lost from much nearer there
+      const nearest = world.spectating ? -1 : camera.aspect < 1 ? 2 : 5;
+      for (const p of world.players.values()) if (far(p.pos) <= nearest) pointed.delete(p);
+      add([...world.players.values()].filter((p) => p.seen).map((p) => ({ id: p.id, label: p.name, pos: p.pos, player: p })), 'friend', 6, nearest);
     }
     const balls = [...world.things.values()].filter((t) => t.spec.carry && t.object?.visible && !t.state.by);
     add(balls.map((t) => ({ id: t.id, label: '', pos: t.object.position })), 'thing', 2);
@@ -1659,12 +1787,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       me.pitch = clamp(me.pitch - input.mouse.dy * k, -1.35, 1.2);
     }
     input.readMove();
+    if (world.spectating && (input.mouse.dx || input.mouse.dy || input.move.x || input.move.z
+      || ['Space', 'ShiftLeft', 'ShiftRight'].some((k) => input.down(k) || input.pressed(k)))) {
+      steered = true;
+      framing = false;
+    }
 
-    const smooth = 1 - Math.exp(-dt * 14);
+    const t = clock();
     for (const p of world.players.values()) {
-      if (p.pos.distanceToSquared(p.target) > 64) p.pos.copy(p.target);
-      else p.pos.lerp(p.target, smooth);
-      p.yaw += Math.atan2(Math.sin(p.targetYaw - p.yaw), Math.cos(p.targetYaw - p.yaw)) * smooth;
+      if (!p.track.sample(t, drawn)) continue;
+      p.pos.set(drawn.x, drawn.y, drawn.z);
+      p.yaw += Math.atan2(Math.sin(drawn.yaw - p.yaw), Math.cos(drawn.yaw - p.yaw));
     }
 
     // a box is measured again only when its mesh moves (and now and then, for parts inside it)
@@ -1696,9 +1829,16 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       // runs even when update throws, so a broken game still shows and accepts input
       world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
       world.largeWorld?.update(me.pos);
+      // once per welcome, and not in a game that took the camera out of 'spectator'
+      if (framing && world.spectating && c.mode === 'spectator') {
+        const first = [...world.players.values()].find((p) => p.seen);
+        if (first && controls.frameUp(first.pos, me.yaw)) framing = false;
+      }
       placeCamera(dt);
       if (shake > 0.001) {
-        shakeOffset.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake);
+        // asked for less motion on this device: the shake runs its course, but the picture stays still
+        const drawnShake = world.graphics?.reducedMotion ? 0 : shake;
+        shakeOffset.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(drawnShake);
         camera.position.add(shakeOffset);
         shake *= Math.exp(-dt * 7);
       }
@@ -1770,6 +1910,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       try { world.atmospherics.dispose(); } finally { world.lighting.dispose(); }
     }
   };
+  world.materials = createMaterials(world);
   world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
   const stepCore = installCore(world, report);

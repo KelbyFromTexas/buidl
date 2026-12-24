@@ -20,12 +20,14 @@
   [data-pos=bottom] { bottom: calc(14px + var(--foot, 0px)); left: 50%; transform: translateX(-50%); align-items: center; text-align: center; }
   [data-pos=bottom-left] { bottom: calc(14px + var(--foot, 0px)); left: 12px; align-items: flex-start; }
   [data-pos=bottom-right] { bottom: calc(14px + var(--foot, 0px)); right: 12px; align-items: flex-end; text-align: right; }
+  #hud .stack { display: contents; }
   #hud .text { white-space: pre-line; }
   #hud .bar { position: relative; width: min(420px, 44vw); height: 20px; background: #0009; border: 1px solid #fff5; border-radius: 99px; overflow: hidden; }
   #hud .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #ff4d6d, #ffb347); transition: width .15s; }
   #hud [data-pos^=bottom] .bar { width: min(280px, 44vw); }
   #hud [data-pos^=bottom] .bar i { background: linear-gradient(90deg, #2ec4b6, #80ed99); }
-  #hud .bar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; }
+  /* a block, not a flex box, so that a long label keeps its beginning and ends in an ellipsis; plaintext does the same for right-to-left labels */
+  #hud .bar span { position: absolute; inset: 0; display: block; padding: 0 8px; line-height: 18px; text-align: center; unicode-bidi: plaintext; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #genie { position: fixed; transform: translate(-50%, -100%); width: max-content; max-width: min(300px, 76vw); padding: 8px 14px; border-radius: 16px; background: #f6f0ffee; color: #1c1433; font-weight: 600; font-size: 14px; text-align: center; pointer-events: none; overflow-wrap: anywhere; box-shadow: 0 4px 18px #0006; }
   #genie::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #f6f0ffee; }
   #prompt { position: fixed; left: 50%; bottom: calc(76px + var(--foot, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: 80vw; padding: 8px 18px 8px 10px; border: 3px solid #3b2b52; border-radius: 99px; background: #fff8e7; color: #3b2b52; font: inherit; white-space: nowrap; touch-action: none; animation: pop .2s ease-out; }
@@ -39,7 +41,7 @@
   #toasts div { background: #14102bd9; border: 1px solid #ffd16688; border-radius: 99px; padding: 6px 16px; max-width: 90vw; animation: pop .25s ease-out; }
   @keyframes pop { from { transform: scale(.7); opacity: 0; } }
   #site { position: fixed; top: 15%; left: 50%; transform: translateX(-50%); max-width: 92vw; padding: 6px 16px; border: 1px solid #ffd16688; border-radius: 99px; background: #14102bd9; font-size: 14px; white-space: nowrap; pointer-events: none; }
-  #help { position: fixed; top: calc(15% + 46px); left: 50%; transform: translateX(-50%); display: grid; gap: 2px; width: max-content; max-width: min(420px, 88vw); padding: 12px 20px; border: 3px solid #3b2b52; border-radius: 16px; background: #ffd166; color: #2b1d3a; font-size: 17px; text-align: center; text-shadow: none; pointer-events: none; box-shadow: 0 6px 22px #0007; animation: help .45s cubic-bezier(.3, 1.6, .5, 1); }
+  #help { position: fixed; top: calc(15% + 46px); left: 50%; transform: translateX(-50%); display: grid; gap: 2px; width: max-content; max-width: min(640px, 92vw); padding: 6px 14px; border: 3px solid #3b2b52; border-radius: 16px; background: #ffd166; color: #2b1d3a; font-size: 17px; text-align: center; text-shadow: none; pointer-events: none; box-shadow: 0 6px 22px #0007; animation: help .45s cubic-bezier(.3, 1.6, .5, 1); }
   #help[hidden] { display: none; }
   #help span { font-size: .85em; font-weight: 600; }
   @keyframes help { from { opacity: 0; transform: translateX(-50%) scale(.6); } }
@@ -53,14 +55,30 @@
   #buttons { position: fixed; right: 14px; bottom: calc(18px + var(--foot, 0px)); display: flex; flex-flow: row-reverse wrap-reverse; gap: 12px; width: 180px; }
   .btn { pointer-events: auto; touch-action: none; width: 72px; height: 72px; border-radius: 50%; border: 2px solid #fff6; background: #14102b99; color: #fff; font: inherit; font-size: 13px; }
   .btn.act { width: 88px; height: 88px; padding: 4px; overflow: hidden; background: #b5305acc; }
+  .btn.act span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; width: 68px; margin: 0 auto; line-height: 1.15; overflow-wrap: anywhere; }
+  .btn.away { visibility: hidden; pointer-events: none; } /* not offered, but its place is kept */
   #markers { position: fixed; inset: 0; pointer-events: none; }
   #markers div { position: absolute; width: 0; height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-shadow: 0 1px 3px #000c; }
-  #markers i { flex: none; width: 0; height: 0; border: 9px solid transparent; border-left: 15px solid #fff; border-right: 0; filter: drop-shadow(0 0 2px #14102b); }
-  #markers .thing i { border-left-color: #ffd166; }
-  #markers span { flex: none; font-size: 11px; white-space: nowrap; }
+  /* a long arrow with a notched back, pointing right until it is turned; the outline is on the box around the cut shape */
+  #markers i { flex: none; width: 20px; height: 14px; margin: 3px 0; filter: drop-shadow(0 0 1px #14102b) drop-shadow(0 0 1px #14102b); }
+  #markers i::before { content: ''; display: block; height: 100%; background: #fff; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); }
+  #markers .thing i::before { background: #ffd166; }
+  #markers span { flex: none; max-width: min(150px, 40vw); padding: 0 3px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; white-space: nowrap; }
   .btn.on { background: #ffd166; color: #14102b; }
-  body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { bottom: auto; top: 58px; left: 12px; transform: none; align-items: flex-start; text-align: left; }
-  body.touch [data-pos=bottom-right] { bottom: calc(190px + var(--foot, 0px)); }
+  /* touch: three narrow columns that never meet, and long text wraps inside its own */
+  body.touch #hud [data-pos] { max-width: calc(30vw - 8px); overflow-wrap: anywhere; }
+  /* only the top bar gets wide: the other things up there stay narrow, between the corners */
+  body.touch #hud [data-pos=top] { width: max-content; max-width: min(420px, 100vw - 24px); }
+  body.touch #hud [data-pos=top] > :not(.bar) { max-width: 34vw; }
+  body.touch #hud [data-pos=center] { max-width: 36vw; }
+  body.touch #hud canvas { max-width: 100%; height: auto; }
+  body.touch #hud [data-pos] .bar { width: min(280px, 30vw - 8px); }
+  body.touch #hud [data-pos=top] .bar { width: min(420px, max(200px, 32vw), 40vw - 24px); } /* never into the corner columns */
+  /* the waiting note has no room under a top box of two things or a text: it goes above, and the box below it */
+  body.touch:has(#site:not([hidden])):has([data-pos=top] > :is(.text, :nth-child(2))) #site { top: 10px; padding: 4px 12px; font-size: 12px; }
+  body.touch:has(#site:not([hidden])):has([data-pos=top] > :is(.text, :nth-child(2))) #hud [data-pos=top] { top: 40px; }
+  body.touch [data-pos=bottom-right] { bottom: calc(296px + var(--foot, 0px)); } /* above the prompt, even a wrapped one */
+  body.touch #prompt { max-width: 46vw; white-space: normal; text-align: center; }
   @media (max-width: 600px) {
     html, body { font-size: 13px; }
     [data-pos=center] { font-size: 20px; }
@@ -68,9 +86,45 @@
     #help { top: 92px; font-size: 14px; }
     /* narrow screens: corners drop below the boss bar, and touch HUD sits above the thumbs */
     [data-pos=top-left], [data-pos=top-right] { top: 64px; }
-    body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { top: auto; bottom: calc(196px + var(--foot, 0px)); }
+    /* upright: the top bar has the whole width above the corners, so bars come first and any that would reach the corners stay narrow */
+    body.touch #hud [data-pos=top] .bar { order: -1; width: min(420px, 100vw - 24px); }
+    body.touch #hud [data-pos=top] > .bar ~ .bar ~ .bar { width: 34vw; }
+    body.touch:has(#site:not([hidden])):has([data-pos=top] > :is(.text, :nth-child(2))) #hud [data-pos=top] > .bar ~ .bar { width: 34vw; }
+    body.touch:has(#site:not([hidden])):has([data-pos=top] > :is(.text, :nth-child(2))) #help { top: 108px; }
+    body.touch #hud .bar span { font-size: 11px; }
+    /* bottom and bottom-left stack on the left, over the stick */
+    body.touch #hud .low { position: absolute; left: 12px; bottom: calc(196px + var(--foot, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 46vw; }
+    body.touch #hud .low [data-pos] { position: static; transform: none; max-width: 100%; text-align: left; align-items: flex-start; }
+    /* a lone top corner under at most two bars may be wide: a list there keeps one name a line */
+    body.touch:not(:has([data-pos=top] > :not(.bar), [data-pos=top] > .bar ~ .bar ~ .bar)):not(:has(#site:not([hidden])):has([data-pos=top] > :nth-child(2))) #hud:has([data-pos=top-right]:empty) [data-pos=top-left],
+    body.touch:not(:has([data-pos=top] > :not(.bar), [data-pos=top] > .bar ~ .bar ~ .bar)):not(:has(#site:not([hidden])):has([data-pos=top] > :nth-child(2))) #hud:has([data-pos=top-left]:empty) [data-pos=top-right] { max-width: var(--corner, 60vw); }
   }
-  .editing :is(#hud, #genie, #site, #help, #prompt, #touch, #crosshair, #markers) { display: none !important; }
+  body.building [data-pos=top-right] { top: 64px; } /* the studio's menu button sits in that corner */
+  /* a short upright screen has its messages right beside the corners: a corner is wide only while there are none */
+  @media (max-width: 600px) and (max-height: 699px) {
+    body.touch #hud:has([data-pos=center]:not(:empty)) { --corner: calc(30vw - 8px); }
+  }
+  /* a phone held upright has nothing beside the middle of the screen, so messages there keep their width */
+  @media (max-width: 600px) and (min-height: 700px) {
+    body.touch #hud [data-pos=center] { max-width: 70vw; }
+  }
+  @media (min-width: 601px) {
+    /* wide touch screens: top-left, bottom and bottom-left stack in the top left corner */
+    body.touch #hud .left { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: calc(30vw - 8px); }
+    body.touch #hud .left [data-pos] { position: static; transform: none; max-width: 100%; text-align: left; align-items: flex-start; }
+  }
+  /* phones on their side: little height, so the prompt, emotes and bottom-right text go beside the buttons */
+  @media (min-width: 601px) and (max-height: 500px) {
+    body.touch #hud [data-pos=center] { font-size: 20px; }
+    body.touch [data-pos=bottom-right] { right: 206px; bottom: calc(14px + var(--foot, 0px)); }
+    body.touch #prompt { right: 206px; bottom: calc(80px + var(--foot, 0px)); max-width: 34vw; }
+    body.touch #emotes { right: 206px; bottom: calc(134px + var(--foot, 0px)); }
+  }
+  /* one steady line for someone who only watches: low down, where no prompt or thumb button is for them */
+  #watching { position: fixed; left: 50%; bottom: calc(76px + var(--foot, 0px)); transform: translateX(-50%); width: max-content; max-width: min(520px, 86vw); padding: 7px 14px; border: 1px solid #ffd16688; border-radius: 16px; background: #14102bd9; font-size: 14px; text-align: center; pointer-events: none; }
+  /* on touch it sits along the bottom, between the stick and the button */
+  body.touch #watching { left: 154px; transform: none; bottom: calc(18px + var(--foot, 0px)); max-width: min(230px, 100vw - 254px); padding: 6px 8px; font-size: 12px; }
+  .editing :is(#watching, #hud, #genie, #site, #help, #prompt, #touch, #crosshair, #markers) { display: none !important; }
   #errors { position: fixed; left: 8px; right: 8px; bottom: calc(8px + var(--foot, 0px)); background: #5c0f1fee; border-radius: 8px; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; pointer-events: none; }
 </style>
 <script src="/engine/early.js"></script>
@@ -79,9 +133,11 @@
 <body data-app-origin="__APP_ORIGIN__" data-game-url="__GAME_URL__">
 <canvas id="view"></canvas>
 <div id="hud">
-  <div data-pos="top-left"></div><div data-pos="top"></div><div data-pos="top-right"></div>
+  <!-- the stacks only take shape on touch screens, where these corners share a column -->
+  <div class="stack left"><div data-pos="top-left"></div><div class="stack low"><div data-pos="bottom"></div><div data-pos="bottom-left"></div></div></div>
+  <div data-pos="top"></div><div data-pos="top-right"></div>
   <div data-pos="center"></div>
-  <div data-pos="bottom-left"></div><div data-pos="bottom"></div><div data-pos="bottom-right"></div>
+  <div data-pos="bottom-right"></div>
 </div>
 <div id="crosshair" hidden></div>
 <div id="markers"></div>
@@ -89,7 +145,8 @@
 <button id="prompt" type="button" hidden><b>E</b><span></span></button>
 <div id="genie" hidden></div>
 <div id="site" hidden></div>
-<div id="help" role="status" hidden><b>Help the genie build while you wait!</b><span>Your effort helps her build faster.</span></div>
+<div id="help" role="status" hidden><b>Build something while you wait!</b><span>Just for fun. Carry glowing blocks to the site. Your wish is being made meanwhile.</span></div>
+<div id="watching" role="status" hidden></div>
 <div id="touch" hidden><div id="stick"><i></i></div><div id="buttons"></div><div id="emotes" hidden></div></div>
 <div id="errors" hidden></div>
 <script type="module" src="/engine/boot.js"></script>
