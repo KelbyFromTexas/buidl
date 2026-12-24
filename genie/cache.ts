@@ -16,8 +16,8 @@ type Entry = { result: WishResult; games: string[] };
 export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<string> {
   const [engine, { fingerprint }] = await Promise.all([readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8'), loadSkillCatalog()]);
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
-  // Version 4 invalidates entries granted before gameplay verification.
-  const context = [4, GAMEPLAY_TEST_POLICY_VERSION, engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  // Version 5 invalidates entries granted before premium screenshot and vertical-slice verification.
+  const context = [5, GAMEPLAY_TEST_POLICY_VERSION, engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.requiredPremium === true, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 

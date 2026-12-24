@@ -447,8 +447,8 @@ export function createKit(world) {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const material = toon(0xffffff, { vertexColors: true });
     // World-sized, derivative-filtered detail. No texture downloads, extra geometry or draw calls.
-    // Low tier retains the baked color patches without evaluating the fragment-noise hashes.
-    const grain = { value: world.graphics?.tier === 'low' ? 0 : 1 };
+    // Legacy low tier retains baked color patches without fragment-noise hashes; preserveArt keeps the authored grain.
+    const grain = { value: world.graphics?.tier === 'low' && !world.graphics?.preserveArt ? 0 : 1 };
     material.onBeforeCompile = (shader) => {
       shader.uniforms.kitGroundGrain = grain;
       shader.vertexShader = 'varying vec2 kitGroundUV;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n kitGroundUV = position.xz;');
@@ -1716,7 +1716,7 @@ float kitGrain(vec2 p) {
     toon: (color, opts) => toon(color, opts),
     sky,
     updateGraphics(camera) {
-      if (terrain) terrain.grain.value = world.graphics?.tier === 'low' ? 0 : 1;
+      if (terrain) terrain.grain.value = world.graphics?.tier === 'low' && !world.graphics?.preserveArt ? 0 : 1;
       updateSky?.(camera);
     },
     terrain: makeTerrain,

@@ -11,7 +11,8 @@ import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory,
 import type { Game } from './store.ts';
 import type { RunEvent, WishRequest } from '../genie/run-contract.ts';
 import { WishRunLog, safeRunEvent } from './wish-run-log.ts';
-import { resolveWishContext } from './wish-context.ts';
+import { redactDiagnostic, resolveWishContext } from './wish-context.ts';
+import { cleanTweaks } from '../engine/tweaks.js';
 import { checkSyntax } from './syntax.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
 import type { GameplayReport } from '../genie/gameplay-playtest.ts';
@@ -33,7 +34,7 @@ export type GenieModule = {
     requiredGameplay?: boolean;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
-  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] }>;
+  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true }>;
 };
 export type GenieLoader = () => Promise<GenieModule | null>;
 
@@ -83,9 +84,9 @@ async function interruptible<T>(signal: AbortSignal, work: () => Promise<T>): Pr
 }
 
 export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) {
-  const running = new Map<string, { abort: AbortController; user: string; runId?: string; committing?: boolean }>(); // by game id
+  const running = new Map<string, { abort: AbortController; user: string; runId?: string; committing?: boolean; interrupted?: boolean }>(); // by game id
   const journal = new WishRunLog();
-  let applying = 0;
+  const applyingGames = new Set<string>(); // an approved candidate is an exclusive draft mutation
   function hold(game: Game, kind: 'wish' | 'plan', text: string, by?: Payer): Purse | undefined {
     const purse = ledger.hold(game.id, kind, text, undefined, by) ?? undefined;
     if (!purse && by?.builder) throw new HttpError(403, 'This game has no budget for wishes by builders');
@@ -95,7 +96,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
   const testing = new Set<string>(); // owners with a bot playing
 
   function claim(ip: string, user: string, gameId: string) {
-    if (running.has(gameId)) throw new HttpError(409, 'The genie is already working on this game');
+    if (running.has(gameId) || applyingGames.has(gameId)) throw new HttpError(409, 'The genie is already working on this game');
     if (running.size >= o.concurrency) throw new HttpError(503, 'The genie is busy. Try again in a minute.');
     if ((byIp.get(ip) ?? 0) >= o.ipConcurrency) throw new HttpError(429, 'One wish at a time: wait for your other wish to finish');
     const abort = new AbortController();
@@ -119,11 +120,19 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
 
   return {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
-    isRunning: (gameId: string) => running.has(gameId),
-    abortAll(): void { for (const r of running.values()) r.abort.abort(); },
+    isRunning: (gameId: string) => running.has(gameId) || applyingGames.has(gameId),
+    abortAll(): void {
+      for (const r of running.values()) {
+        // A deliberate server stop is not the creator clicking Cancel; preserve
+        // that distinction in the durable receipt. An in-flight commit finishes.
+        if (r.committing || r.abort.signal.aborted) continue;
+        r.interrupted = true;
+        r.abort.abort(new Error('The server aborted this run during shutdown. Check the current draft before retrying.'));
+      }
+    },
     async closeRunLog(): Promise<void> {
       // Await the interruptible job/commit finalizers before closing the journal connection.
-      while (running.size || applying) await new Promise(r=>setTimeout(r,10));
+      while (running.size || applyingGames.size) await new Promise(r=>setTimeout(r,10));
       journal.close();
     },
     /** Stops the wish of somebody who does not build the game any more. */
@@ -147,16 +156,16 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       const { receipt, result } = journal.get(game.id, user.id, runId);
       if (receipt.status !== 'review' || !result) throw new HttpError(409, 'No candidate awaiting review');
       if (!apply) { journal.finish(receipt, 'rejected', { type: 'status', text: 'Candidate rejected. Your draft was not changed.' }); return receipt; }
-      if (running.has(game.id) || game.draft !== receipt.base) throw new HttpError(409, 'The draft changed or Genie is busy. Reject or start a new wish against the current revision.');
+      if (running.has(game.id) || applyingGames.has(game.id) || game.draft !== receipt.base) throw new HttpError(409, 'The draft changed or Genie is busy. Reject or start a new wish against the current revision.');
       journal.beginApply(receipt);
-      applying++;
+      applyingGames.add(game.id);
       try {
         let version: number;
         try { version = await saveVersion(game.id, result.code, cleanText(receipt.prompt, 120), { wish: receipt.prompt, summary: result.summary, remember: result.remember }, receipt.base, by); }
-        catch(e) { journal.restoreReview(receipt, cleanText((e as Error).message, 300)); throw e; }
+        catch(e) { journal.restoreReview(receipt, redactDiagnostic(cleanText((e as Error).message, 300))); throw e; }
         journal.finish(receipt, 'done', { type: 'done', version, summary: result.summary, tweaks: result.tweaks });
         return receipt;
-      } finally { applying--; }
+      } finally { applyingGames.delete(game.id); }
     },
 
     /** Taken after the answer is sent: publishing does not wait for a browser. */
@@ -226,18 +235,19 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
 
     /** A plan costs a model call, so it counts as a wish. */
     async plan(ip: string, user: User, game: Game, text: string, by?: Payer): Promise<string[]> {
-      const module = await genie();
-      if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
       const { abort, release } = claim(ip, user.id, game.id);
       const timer = setTimeout(() => abort.abort(new Error('The genie took too long')), 60_000);
       let purse: Purse | undefined;
       try {
+        const module = await interruptible(abort.signal, genie);
+        if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
+        abort.signal.throwIfAborted();
         purse = hold(game, 'plan', text, by);
-        await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+        await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
         return await interruptible(abort.signal, () => module.plan!(text, abort.signal, purse));
       } catch (err) {
         if (err instanceof HttpError) throw err;
-        throw new HttpError(502, cleanText((err as Error)?.message, 300) || 'The genie could not plan that');
+        throw new HttpError(502, redactDiagnostic(cleanText((err as Error)?.message, 300)) || 'The genie could not plan that');
       } finally {
         clearTimeout(timer);
         try { purse?.end(); } finally { release(); }
@@ -246,23 +256,35 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
 
     async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
       onSaved?: (version: number) => Promise<unknown>, by?: Payer, tracked?: WishRequest): Promise<void> {
-      const module = await genie();
-      if (!module) throw new HttpError(503, 'The genie is not available on this server');
       const { abort, release } = claim(ip, user.id, game.id);
       let receipt: ReturnType<WishRunLog['create']> | undefined;
-      let timer: NodeJS.Timeout | undefined;
+      let timedOut = false;
+      let acceptingEvents = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        abort.abort(new Error('The genie took too long'));
+      }, o.timeoutMs);
       let beat: NodeJS.Timeout | undefined;
       let purse: Purse | undefined;
       const disconnected = () => abort.abort(new Error('The connection closed'));
+      const failurePhase = () => running.get(game.id)?.interrupted ? 'interrupted' :
+        abort.signal.aborted && !timedOut ? 'cancelled' : 'failed';
+      // Legacy disconnects must also cancel preflight. Tracked clients use a durable
+      // run ID; losing the SSE connection is not consent to cancel their work.
+      if (!tracked) { res.on('close', disconnected); if (res.destroyed) disconnected(); }
       try {
-        const ctx = tracked ? await resolveWishContext(game, user.id, tracked) : undefined;
+        const module = await interruptible(abort.signal, genie);
+        if (!module) throw new HttpError(503, 'The genie is not available on this server');
+        const ctx = tracked ? await interruptible(abort.signal, () => resolveWishContext(game, user.id, tracked)) : undefined;
         if (tracked) {
-          if ((await getGame(game.id))?.draft !== tracked.base) throw new HttpError(409, 'The draft changed. Review your context.');
+          if ((await interruptible(abort.signal, () => getGame(game.id)))?.draft !== tracked.base) throw new HttpError(409, 'The draft changed. Review your context.');
           receipt = journal.create(game.id, user.id, text, tracked);
           running.get(game.id)!.runId = tracked.runId;
         }
+        abort.signal.throwIfAborted();
         purse = hold(game, 'wish', text, by);
-        await takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall);
+        await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
+        abort.signal.throwIfAborted();
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -271,17 +293,22 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         });
         res.flushHeaders();
         const transmit = (e: GenieEvent) => {
-          if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(e)}\n\n`);
+          if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(safeRunEvent(e))}\n\n`);
         };
         const emit = (e: GenieEvent) => {
           const safe = safeRunEvent(e);
           if (receipt) journal.event(receipt, safe);
           transmit(safe);
         };
-        // Old clients retain disconnect-as-cancel. Tracked UI requests have a durable
-        // record and explicit Cancel, so reloading the tab must not kill the job.
-        if (!tracked) { res.on('close', disconnected); if (res.destroyed) disconnected(); }
-        timer = setTimeout(() => abort.abort(new Error('The genie took too long')), o.timeoutMs);
+        const settle = () => {
+          try { purse?.end(); }
+          catch (error) {
+            // The code/candidate may already be saved. Do not call it failed
+            // because of an independent ledger write, nor claim the hold settled.
+            console.error('Wish budget settlement:', redactDiagnostic(String(error)));
+            emit({ type: 'status', text: 'Budget settlement could not be confirmed. Check your budget before retrying.' });
+          }
+        };
         beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': waiting\n\n'); }, 15_000);
         try {
           const result = await interruptible(abort.signal, async () => {
@@ -290,48 +317,69 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
               tokenNote(game.id), listAssets(user.id),
             ]);
             abort.signal.throwIfAborted();
+            acceptingEvents = true;
             return module.grantWish({
               gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), history, memory, tokenSettings,
               ...(tracked?.intent === 'new-game' ? {requiredGameplay:true} : {}),
               assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
               signal: abort.signal,
               // 'done' and 'error' are the server's to send.
-              onEvent: (e) => { if (!abort.signal.aborted && e.type !== 'done' && e.type !== 'error' && e.type !== 'review') emit(e); },
+              onEvent: (e) => { if (acceptingEvents && !abort.signal.aborted && e.type !== 'done' && e.type !== 'error' && e.type !== 'review') emit(e); },
             });
           });
+          acceptingEvents = false;
           abort.signal.throwIfAborted();
-          const summary = cleanText(result.summary, 2000);
-          const remember = result.remember?.slice(0, 3).map((line) => cleanText(line, 200)).filter(Boolean);
+          // A provider may return its last passing version when a bounded job
+          // stops before finishing. Keep that validated progress, but make the
+          // terminal summary truthful even on older clients and after review.
+          const note = result.partial === true ? 'Validated partial update; remaining work not completed. ' : '';
+          const summary = redactDiagnostic(cleanText(note + cleanText(result.summary, 2000), 2000));
+          const remember = result.remember?.slice(0, 3).map((line) => redactDiagnostic(cleanText(line, 200))).filter(Boolean);
+          const validTweaks = cleanTweaks(result.tweaks);
+          const tweaks = Object.keys(validTweaks).length ? validTweaks : undefined;
+          // Final server boundary: even a provider/cache bug cannot save malformed
+          // JavaScript. Review and direct-apply use the same validation.
+          if (typeof result.code !== 'string' || Buffer.byteLength(result.code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
+          checkSyntax(result.code);
           if (tracked?.review && receipt) {
-            if (typeof result.code !== 'string' || Buffer.byteLength(result.code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
-            checkSyntax(result.code);
-            purse?.end();
+            settle();
             const event = { type: 'review' as const, summary };
-            journal.finish(receipt, 'review', event, { code: result.code, summary, tweaks: result.tweaks, remember });
+            journal.finish(receipt, 'review', event, { code: result.code, summary, tweaks, remember });
             transmit(event);
           } else {
             running.get(game.id)!.committing = true;
             const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember }, tracked?.base ?? game.draft, by?.builder ? by.name : undefined);
-            await onSaved?.(version);
-            purse?.end(); // before the page hears it is done, so the balance it then asks for is right
-            const event = { type: 'done' as const, version, summary, tweaks: result.tweaks };
+            if (onSaved) try { await onSaved(version); }
+            catch (error) {
+              // The immutable version has been committed; a secondary board update
+              // failing must not tell the owner to redo the same generation.
+              console.error('Wish board update:', redactDiagnostic(String(error)));
+              emit({ type: 'status', text: 'Draft saved, but the wish board update failed. Check the board before granting it again.' });
+            }
+            settle(); // before the page hears it is done, so normal balance refresh is right
+            const event = { type: 'done' as const, version, summary, tweaks };
             if (receipt) journal.finish(receipt, 'done', event);
             transmit(event);
           }
         } catch (err) {
-          const event = { type: 'error' as const, message: cleanText((err as Error)?.message, 500) || 'The wish failed' };
-          if (receipt) journal.finish(receipt, abort.signal.aborted ? 'cancelled' : 'failed', event);
+          acceptingEvents = false;
+          const event = { type: 'error' as const, message: redactDiagnostic(cleanText((err as Error)?.message, 500)) || 'The wish failed' };
+          if (receipt) journal.finish(receipt, failurePhase(), event);
           transmit(safeRunEvent(event));
         }
         res.end();
       } catch (e) {
-        if (receipt && receipt.status === 'working') journal.finish(receipt, abort.signal.aborted ? 'cancelled' : 'failed', { type: 'error', message: cleanText((e as Error).message, 500) });
+        if (receipt && receipt.status === 'working') journal.finish(receipt, failurePhase(), { type: 'error', message: redactDiagnostic(cleanText((e as Error).message, 500)) });
+        if (timedOut && !res.headersSent) throw new HttpError(502, 'The genie took too long');
         throw e;
       } finally {
+        acceptingEvents = false;
         res.removeListener('close', disconnected);
         clearTimeout(timer);
         clearInterval(beat);
-        try { purse?.end(); } finally { release(); }
+        try { purse?.end(); }
+        catch (error) { console.error('Wish budget settlement:', redactDiagnostic(String(error))); }
+        finally { release(); }
       }
     },
   };

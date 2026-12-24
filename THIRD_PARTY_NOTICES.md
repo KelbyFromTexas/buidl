@@ -21,3 +21,14 @@ The models below are redistributed under [Creative Commons Attribution 4.0 Inter
 ## Dependencies and creator content
 
 The dependency lockfiles identify runtime and development packages, each governed by its own license and notices. Preserve those notices when distributing builds or vendoring packages, including the rendering, physics, wallet and server libraries. Provider credentials, hosted services, public branding or trademarks and assets distributed by individual creators are not licensed by this repository solely because the source code is open. Pack assets are governed by their selected terms (CC0, CC BY, or CC BY-NC as applicable); creator ownership and applicable third-party terms remain in force.
+
+## Curated environment assets (CC0)
+
+All seven content-addressed files in `engine/curated-library/` are adaptations of open assets distributed by their original creators through Poly Haven. Their source and local hashes, original input sizes, individual creator credits, physical dimensions and map roles are retained in `engine/curated-assets-catalog.js`. These assets are **not** relicensed under MIT. They remain available under the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/); see the [original asset license](https://polyhaven.com/license) for the source's terms. Attribution is optional under CC0 and provided here for provenance.
+
+- [Barrel 03](https://polyhaven.com/a/barrel_03), Serhii Khromov: packed into a self-contained GLB with embedded 1K PBR textures.
+- [Utility Box 02](https://polyhaven.com/a/utility_box_02), James Ray Cock: packed into a self-contained GLB with embedded 1K PBR textures.
+- [Metal Toolbox](https://polyhaven.com/a/metal_toolbox), Mateusz Sadek: packed into a self-contained GLB with embedded 1K PBR textures.
+- [Concrete Floor Damaged 01](https://polyhaven.com/a/concrete_floor_damaged_01), Rob Tuytel: 1K color, OpenGL normal, roughness and ambient occlusion maps.
+
+JPEG maps are re-encoded (quality 88, no chroma subsampling) to limit transfer size; the original source checksums and the adapted SHA-256 digests are both recorded. No external website or provider is contacted by a running game.

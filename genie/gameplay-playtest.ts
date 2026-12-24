@@ -5,11 +5,11 @@
  */
 import { readMetadataStrict } from '../engine/metadata.js';
 
-export const GAMEPLAY_TEST_POLICY_VERSION = 1;
+export const GAMEPLAY_TEST_POLICY_VERSION = 2;
 type Scalar = string | boolean | number | null;
 type Expectation = { move: number } | { shared: string; equals: Scalar } | { shared: string; changed: true }
   | { hud: string; contains: string } | { hud: string; changed: true };
-export type PlaytestStep = { name: string; key?: string; click?: [number, number]; holdMs: number; settleMs: number; expect: Expectation };
+export type PlaytestStep = { name: string; stage?: 'start' | 'progress' | 'finish' | 'retry'; key?: string; click?: [number, number]; holdMs: number; settleMs: number; expect: Expectation };
 export type GameplayCheck = { name: string; status: 'passed' | 'failed' | 'unverified'; detail: string };
 export type GameplayReport = { checks: GameplayCheck[]; contract: boolean; samples: number };
 export type GameplaySnapshot = { frame: number; time: number; position: [number, number, number] | null; mode: string; hud: [string, Scalar][]; shared: [string, Scalar][] };
@@ -33,8 +33,9 @@ export function readPlaytest(code: string): PlaytestStep[] | undefined {
   const names = new Set<string>();
   return raw.steps.map((s: unknown, i: number) => {
     const n = i + 1;
-    if (!record(s) || !keys(s, 'name', 'key', 'click', 'holdMs', 'settleMs', 'expect') || !label(s.name) || names.has(s.name)) return fail(`step ${n} needs a unique name (80 characters max) and permitted fields.`);
+    if (!record(s) || !keys(s, 'name', 'stage', 'key', 'click', 'holdMs', 'settleMs', 'expect') || !label(s.name) || names.has(s.name)) return fail(`step ${n} needs a unique name (80 characters max) and permitted fields.`);
     names.add(s.name);
+    if (s.stage !== undefined && !['start','progress','finish','retry'].includes(s.stage as string)) return fail(`step ${n} has an unsupported vertical-slice stage.`);
     if (s.key !== undefined && !validKey(s.key)) return fail(`step ${n} has an unsupported key code.`);
     if (s.click !== undefined && (!Array.isArray(s.click) || s.click.length !== 2 || !s.click.every(unit) || s.key !== undefined)) return fail(`step ${n} click requires normalized [x,y] coordinates and no key.`);
     const holdMs = s.holdMs ?? 160, settleMs = s.settleMs ?? 200;
@@ -48,7 +49,7 @@ export function readPlaytest(code: string): PlaytestStep[] | undefined {
     else if (property(e.hud) && keys(e, 'hud', 'contains') && label(e.contains)) expect = { hud: e.hud, contains: e.contains };
     else if (property(e.hud) && keys(e, 'hud', 'changed') && e.changed === true) expect = { hud: e.hud, changed: true };
     else return fail(`step ${n} expectation must be shared equals/changed, hud contains/changed, or positive move distance.`);
-    return { name: s.name, ...(s.key !== undefined ? { key: s.key as string } : {}), ...(s.click !== undefined ? { click: s.click as [number, number] } : {}), holdMs, settleMs, expect };
+    return { name: s.name, ...(s.stage !== undefined ? {stage: s.stage as PlaytestStep['stage']} : {}), ...(s.key !== undefined ? { key: s.key as string } : {}), ...(s.click !== undefined ? { click: s.click as [number, number] } : {}), holdMs, settleMs, expect };
   });
 }
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from './api.ts';
 import { resolveCandidate, syncWishRuns, type Run } from './runs.ts';
+import { friendlyRunStatus } from './run-status.ts';
 import type { CandidateReview, RunEvent, RunReceipt } from '../../genie/run-contract.ts';
 
 export function describeRunEvent(event: RunEvent): string {
@@ -28,7 +29,7 @@ export function RunTimeline({gameId,draft,playing,run,onRetry}:{gameId:string;dr
     <h3>Work log</h3>
     <p className="muted">Tracked wishes continue if the page closes. Restarted server jobs are marked interrupted, not automatically resumed. Wish-board grants may still stop on disconnect.</p>
     {error&&<p className="bad" role="alert">{error}</p>}
-    {run.running&&<p role="status">{run.status||'Working…'}</p>}
+    {run.running&&<p role="status">{friendlyRunStatus(run.status)}</p>}
     {candidate&&diff&&<section className="creator-candidate" aria-label="Review proposed changes"><h4>Review candidate from v{candidate.base}</h4><p>{candidate.summary}</p>
       <p>Current draft v{draft}; playing {playing?`v${playing}`:'not ready'}. {candidate.base!==draft?'Base changed. This candidate cannot be applied.':''}</p>
       {candidate.tweaks&&<details open><summary>Settings payload</summary><pre>{JSON.stringify(candidate.tweaks,null,2)}</pre></details>}

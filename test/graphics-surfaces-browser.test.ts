@@ -15,6 +15,7 @@ test('WebGL PBR metal reflects the scene probe: pixels, roughness response, rest
     page.on('console', msg => {if (msg.type() === 'error' || /WebGL.*(?:INVALID|incomplete)/i.test(msg.text())) errors.push(msg.text());});
     const js = {
       '/engine/surfaces.js':'../engine/surfaces.js',
+      '/engine/industrial-surfaces.js':'../engine/industrial-surfaces.js',
       '/three.module.js':'../node_modules/three/build/three.module.js',
       '/three.core.js':'../node_modules/three/build/three.core.js',
     };

@@ -13,6 +13,7 @@ import { CodeEditor } from '../CodeEditor.tsx';
 import { Inspector, type Line } from '../Inspector.tsx';
 import { errorWish, type Inspection } from '../protocol.ts';
 import { consumeLive, useRun, runWish, syncWishRuns } from '../runs.ts';
+import { geniePresentation } from '../run-status.ts';
 import type { WishContext, WishRequest } from '../../../genie/run-contract.ts';
 import { RunTimeline } from '../RunTimeline.tsx';
 import { CreatorOnboarding } from '../CreatorOnboarding.tsx';
@@ -393,13 +394,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     );
 
   const off = config.genie === 'off';
-  // The genie speaks the latest line of the run; the same line sits above the wish bar.
-  const last = [...run.items].reverse().find((i) => i.kind !== 'wish');
-  const genie = run.running
-    ? { mood: 'work' as const, text: last?.kind === 'test' && !last.ok ? 'Hmm, that one broke. Trying again…' : last?.kind === 'say' ? last.text : run.status }
-    : last
-      ? { mood: last.kind === 'error' ? ('sad' as const) : ('happy' as const), text: last.text }
-      : { mood: 'idle' as const, text: off ? 'Zzz… wishes are closed here for now.' : 'What do you wish for?' };
+  // The speech bubble reports user-facing progress; internal diagnostics stay in the work log.
+  const genie = geniePresentation(run, off);
   // The cubes show only what is really happening: a plan, a test, a run, or how the last one ended.
   const cubes: CubeState = planning ? 'planning' : report === 'playing' ? 'testing' : genie.mood !== 'idle' ? genie.mood : off ? 'sleep' : focused ? 'listening' : 'idle';
   const toggle = (d: Drawer) => { if (TRAY.has(d)) setTray((open) => open === d ? null : d); else setRightDrawer((open) => open === d ? null : d); };
