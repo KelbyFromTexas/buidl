@@ -1,6 +1,7 @@
 import { auth, getToken, signOut, type Config, type User } from './auth.ts';
 import { sseParser, type GenieEvent } from './protocol.ts';
 import type { CandidateReview, RunReceipt, WishRequest } from '../../genie/run-contract.ts';
+import type { StudioBrief, StudioRoadmap, StudioRoadmapAction, StudioRoadmapDraft } from '../../genie/studio-contract.ts';
 import { discoveryParams, type DiscoveryFilters, type DiscoveryMetadata } from '../../sdk/discovery.ts';
 
 export type Game = {
@@ -252,6 +253,13 @@ export const api = {
   played: (id: string) => post(`${g(id)}/played`),
   playtest: (id: string) => post<Playtest>(`${g(id)}/playtest`, {}),
   plan: (id: string, text: string) => post<{ steps: string[] }>(`${g(id)}/plan`, { text }),
+  studioBrief: (id:string) => get<StudioBrief|null>(`${g(id)}/studio/brief`),
+  putStudioBrief: async (id:string, brief:StudioBrief) =>
+    (await send(`${g(id)}/studio/brief`,brief,'PUT')).json() as Promise<StudioBrief>,
+  studioRoadmaps: (id:string) => get<StudioRoadmap[]>(`${g(id)}/studio/roadmap`),
+  createStudioRoadmap: (id:string, draft:StudioRoadmapDraft) => post<StudioRoadmap>(`${g(id)}/studio/roadmap`,draft),
+  studioRoadmapAction: (id:string, roadmapId:string, revision:number, action:StudioRoadmapAction) =>
+    post<StudioRoadmap>(`${g(id)}/studio/roadmap/${encodeURIComponent(roadmapId)}/action`,{revision,action}),
   wishes: (id: string) => get<Wish[]>(`${g(id)}/wishes`),
   pitch: (id: string, text: string) => post<Wish>(`${g(id)}/wishes`, { text }),
   vote: (wid: string) => post<Wish>(`/api/wishes/${encodeURIComponent(wid)}/vote`),
