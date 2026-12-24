@@ -3,8 +3,8 @@
 240 executable, local game-rule foundations: 20 per genre across platformer, shooter, fighting, racing, RPG, survival, strategy, tycoon, cards, puzzle, sports and roguelike. The original source lives in engine/genre-mods, one file per genre. Each module exposes a manifest with concrete command payload descriptions and config defaults.
 
 ## Use in Genie
-1. Open Docs → Genre mod library, select a genre and recommended starter, or choose up to eight modules.
-2. Copy the starter wish into an existing game or the creation composer. Genie receives a bounded exact-ID shortlist and relevant command contracts automatically. The shortlist incurs no model call of its own.
+1. Open Mods (/mods) from the main navigation. Filter by genre, search, select a recommended starter, or choose up to eight modules. Docs also links to the library and Marketplace keeps community packs separate.
+2. Choose Use in new game, then explicitly add the selected modules to your existing or new idea; no game or model request is created automatically. Or copy the starter wish into an existing game or composer. Genie receives a bounded exact-ID shortlist and relevant command contracts automatically. The shortlist incurs no model call of its own.
 3. Build an actual small gameplay loop: input, collision/position queries, a coherent scene, UI, objective, feedback, finish and retry. The game author adapts the reusable rules to the specific controls, art and gameplay.
 4. Test via the existing gameplay playtest contract. Preserve previous working mechanics when adding individual mods.
 
