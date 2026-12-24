@@ -1,4 +1,5 @@
 // Optional, world-local physically based surfaces. No renderer, network, animation loop or game RNG needed.
+import { createIndustrialSurfaces, isIndustrialKind, industrialKinds } from './industrial-surfaces.js';
 const PRESETS = {
   stone:        [0x8d8982, 0.87, 0,    'grain', 0.35],
   wood:         [0xb57b4c, 0.67, 0,    'wood',  0.34],
@@ -75,13 +76,14 @@ const PROBES = {
   daylight: { sky: [0.36, 0.53, 0.82], floor: [0.17, 0.13, 0.08], key: [4.8, 4.0, 2.8], dir: [0.50, 0.76, 0.42] },
   studio:   { sky: [0.32, 0.35, 0.42], floor: [0.07, 0.075, 0.085], key: [5.1, 5.1, 5.1], dir: [-0.60, 0.70, 0.39] },
   dusk:     { sky: [0.12, 0.16, 0.37], floor: [0.08, 0.055, 0.07], key: [4.6, 1.45, 0.48], dir: [0.84, 0.24, 0.49] },
+  facility: { sky: [0.19, 0.24, 0.26], floor: [0.06, 0.054, 0.045], key: [1.1, 1.18, 1.2], dir: [0.15, 0.94, 0.21], spread: 0.24 },
 };
 const faceDir = [
   (u,v) => [1,-v,-u], (u,v) => [-1,-v,u], (u,v) => [u,1,v],
   (u,v) => [u,-1,-v], (u,v) => [u,-v,1], (u,v) => [-u,-v,-1],
 ];
 function makeProbe(T, name) {
-  const {sky, floor, key, dir} = PROBES[name];
+  const {sky, floor, key, dir, spread = 1} = PROBES[name];
   const length = Math.hypot(...dir), kx = dir[0] / length, ky = dir[1] / length, kz = dir[2] / length;
   const base = 32, maxLod = 3;
   const faces = faceDir.map((direction) => {
@@ -89,7 +91,7 @@ function makeProbe(T, name) {
     for (let lod = 0; lod <= maxLod; lod++) {
       const size = base >> lod, data = new Uint16Array(size * size * 4);
       // Approximate roughness convolution analytically; widen the lobe and spread its integrated energy.
-      const roughness = 1 - Math.sqrt(1 - lod / maxLod), power = 38 / (1 + roughness * roughness * 23);
+      const roughness = 1 - Math.sqrt(1 - lod / maxLod), power = 38 * spread / (1 + roughness * roughness * 23);
       for (let i = 0; i < size * size; i++) {
         const [u, v, w] = direction(((i % size) + 0.5) * 2 / size - 1, (Math.floor(i / size) + 0.5) * 2 / size - 1);
         const inv = 1 / Math.hypot(u, v, w), y = v * inv;
@@ -121,13 +123,57 @@ function makeProbe(T, name) {
 export function createSurfaces(world) {
   const { THREE: T, scene } = world, normals = new Map(), probes = new Map();
   let installed = null, previous = null, woodColor = null;
+  const industrial = createIndustrialSurfaces(T);
+  let epoch = 0;
+  function withCuratedScan(kind, options, mat) {
+    if (kind !== 'concreteStained' || options.detail === false || options.curated === false ||
+      options.maps || !world.curated || world.headless) return mat;
+    const scale = options.meters ?? options.repeat ?? 1;
+    // Curated reader shares uniform repeat views. Prefer metre UVs for non-square faces.
+    if (Array.isArray(scale) || !Number.isFinite(scale) || scale <= 0 || scale > 64) return mat;
+    let disposed = false;
+    const release = () => { disposed = true; };
+    const generation = epoch;
+    const repeat = scale / 5; // the vetted scan covers 5 × 5 physical metres
+    mat.addEventListener('dispose', release);
+    mat.userData.curatedMaterialStatus = 'loading';
+    try {
+      const maps = {
+        map: world.curated.texture('concrete-damaged-color', {repeat}),
+        normalMap: world.curated.texture('concrete-damaged-normal', {repeat}),
+        roughnessMap: world.curated.texture('concrete-damaged-roughness', {repeat}),
+        aoMap: world.curated.texture('concrete-damaged-ao', {repeat}),
+      };
+      Promise.resolve(world.curated.ready()).then(() => {
+        if (disposed || generation !== epoch) return;
+        if (Object.values(maps).every(texture => texture.userData.curatedStatus === 'ready')) {
+          Object.assign(mat, maps);
+          mat.metalness = 0;
+          mat.metalnessMap = null;
+          mat.normalScale.setScalar(.8);
+          mat.needsUpdate = true;
+          mat.userData.curatedMaterialStatus = 'ready';
+        } else mat.userData.curatedMaterialStatus = 'fallback';
+      }).catch(() => {
+        if (!disposed && generation === epoch) mat.userData.curatedMaterialStatus = 'fallback';
+      }).finally(() => mat.removeEventListener('dispose', release));
+    } catch {
+      mat.removeEventListener('dispose', release);
+      mat.userData.curatedMaterialStatus = 'fallback';
+    }
+    return mat;
+  }
   const clear = () => {
     if (installed && scene.environment === installed) scene.environment = previous;
     installed = previous = null;
   };
   return {
+    industrialKinds,
+    meterUV: industrial.meterUV,
+    industrialStats: industrial.stats,
     /** Returns a fresh material. Reuse it across matching meshes; the world owns only shared textures. */
     material(kind = 'stone', options = {}) {
+      if (isIndustrialKind(kind)) return withCuratedScan(kind, options, industrial.material(kind, options));
       if (!Object.hasOwn(PRESETS, kind)) throw new RangeError('Unknown surface: ' + kind);
       const [color, roughness, metalness, detail, strength] = PRESETS[kind];
       const mat = new T.MeshStandardMaterial({
@@ -155,6 +201,8 @@ export function createSurfaces(world) {
     dispose() {
       clear();
       for (const texture of [...normals.values(), ...probes.values()]) texture.dispose();
+      epoch++;
+      industrial.dispose();
       woodColor?.dispose();
       woodColor = null;
       normals.clear();

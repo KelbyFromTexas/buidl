@@ -11,6 +11,9 @@ import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
 import { installAssets } from './assets.js';
+import { installCuratedAssets } from './curated-assets.js';
+import { createInteriorLighting } from './interior-lighting.js';
+import { createFacilityKit } from './facility-kit.js';
 import { createWallet } from './wallet.js';
 import { installControls, LOOKING } from './controls.js';
 import { createGenreMods } from './genre-mods/runtime.js';
@@ -1562,6 +1565,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     shake = 0;
     shakeOffset.set(0, 0, 0);
     if (!preserveCamera) placeCamera(0);
+    world.interiorLighting.step(0);
     const c = world.controller;
     const showAll = c.avatars !== false;
     const project = (p, visible) => {
@@ -1633,6 +1637,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         camera.position.add(shakeOffset);
         shake *= Math.exp(-dt * 7);
       }
+      world.interiorLighting.step(dt);
       mark();
       me.posture = controls.posture();
       if (world.skyMesh) world.skyMesh.position.copy(camera.position);
@@ -1690,6 +1695,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   };
 
   world.surfaces = createSurfaces(world);
+  world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
   world.mods = createGenreMods(world, report);
@@ -1698,6 +1704,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const stepAi = installWorldAi(world);
   const stepAnim = installAnim(world);
   installAssets(world);
+  installCuratedAssets(world);
+  world.facility = createFacilityKit(world);
   const rides = installRides(world);
   const controls = installControls(world, { walk, pushOut, clamp, handling: rides.handling });
   return world;

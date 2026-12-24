@@ -346,6 +346,7 @@ export async function boot({ appOrigin, gameUrl }) {
   let renderer = null;
   let composer = null;
   let bloomPass = null, aaPass = null, allowBloom = false, stagedDisplay = handoff.candidate;
+  let graphicsChanged = true;
   let shadowSize = -1, bufferW = 0, bufferH = 0, currentRatio = 0, exposure = null, disposed = false;
   const dropComposer = () => {
     if (!composer) return;
@@ -376,6 +377,12 @@ export async function boot({ appOrigin, gameUrl }) {
     makeLabel: nameTag,
   });
   if (test) status.world = world;
+  const curatedStatus = world.curated?.status; // immutable engine-owned reader, not a game-supplied report
+  const curatedCounts = () => {
+    if (!curatedStatus) return undefined;
+    const counts = curatedStatus();
+    return { ready: counts.ready, loading: counts.loading, failed: counts.failed, headless: counts.headless };
+  };
   // friends arrive side by side, not inside each other
   if (online) {
     const a = Math.random() * Math.PI * 2;
@@ -398,7 +405,7 @@ export async function boot({ appOrigin, gameUrl }) {
   // Size the canvas before binding to avoid briefly allocating a full native-DPR buffer at 4K+.
   qualityDriver.viewport(window.innerWidth || 1, window.innerHeight || 1, window.devicePixelRatio, stagedDisplay);
   qualityDriver.bind(rendererDevice(renderer, navigator, matchMedia('(pointer: coarse)').matches), (settings, size) => {
-    status.graphics = world.graphics.get();
+    status.graphics = world.graphics.get(); graphicsChanged = true;
     allowBloom = settings.bloom;
     if (!allowBloom) dropComposer();
     if (aaPass) aaPass.enabled = settings.tier === 'high';
@@ -424,7 +431,13 @@ export async function boot({ appOrigin, gameUrl }) {
     qualityDriver.unbind(); motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
     try { world.fx?.dispose?.(); } finally {
-      try { world.surfaces?.dispose?.(); } finally { dropComposer(); renderer.dispose(); }
+      try { world.facility?.dispose?.(); } finally {
+        try { world.interiorLighting?.dispose?.(); } finally {
+          try { world.curated?.dispose?.(); } finally {
+            try { world.surfaces?.dispose?.(); } finally { try { dropComposer(); } finally { renderer.dispose(); } }
+          }
+        }
+      }
     }
   });
   resize();
@@ -486,6 +499,8 @@ export async function boot({ appOrigin, gameUrl }) {
     return;
   }
   ensureLights(world.scene);
+  // Authored lights can be added by setup after the graphics driver was bound.
+  syncKitShadows(world.scene, shadowSize);
   document.title = String(game.title ?? 'Genie game').slice(0, 80);
 
   genie = createGenie(world, document.getElementById('genie'));
@@ -560,6 +575,7 @@ export async function boot({ appOrigin, gameUrl }) {
         return !composing;
       }
       world.kit.updateGraphics?.(world.camera);
+      qualityDriver.updateLOD(world.camera);
       if (composer && wantsBloom()) {
         bloomPass.strength = world.postEffects.bloom;
         bloomPass.threshold = world.postEffects.threshold;
@@ -568,6 +584,11 @@ export async function boot({ appOrigin, gameUrl }) {
       else renderer.render(world.scene, world.camera);
       status.calls = renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
+      qualityDriver.observe({ calls: status.calls, triangles: status.triangles, textures: renderer.info.memory.textures,
+        geometries: renderer.info.memory.geometries });
+      if (graphicsChanged || status.frames % 30 === 0) { status.graphics = world.graphics.get(); graphicsChanged = false; }
+      // Only review sessions need per-draw asset readiness evidence.
+      if (test && curatedStatus) status.curated = curatedCounts();
       if (world.controller.genie !== false) genie.render(renderer);
       if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
       return !composing;
