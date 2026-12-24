@@ -27,6 +27,8 @@ import { Steps, usePlan } from '../Steps.tsx';
 import { Notice } from '../ui.tsx';
 import { WishBoard } from '../WishBoard.tsx';
 import { justDeleted } from '../creator-state.ts';
+import { GraphicsQualitySelect } from '../GraphicsQuality.tsx';
+import { useGraphicsQuality } from '../graphics-preferences.ts';
 
 const IDEAS = [
   'Turn the ground into floating islands with bouncy pads',
@@ -61,6 +63,7 @@ const draftText=(id:string,field:'text'|'constraints')=>{try{const d=JSON.parse(
 
 export function Studio({ config, id }: { config: Config; id: string }) {
   const { user, restoring } = auth.use();
+  const [graphicsQuality, setGraphicsQuality] = useGraphicsQuality();
   const run = useRun(id);
   const [game, setGame] = useState<Game | null>(null);
   const [team, setTeam] = useState<Team | null>(null); // null: not one of its builders
@@ -427,6 +430,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           <button onClick={() => setPaused((p) => !p)}><StudioToolIcon name={paused ? 'play' : 'pause'} />{paused ? 'Resume' : 'Pause'}</button>
           <button onClick={() => { if (window.confirm('Restart the playable preview and reset your current position?')) { forgetPlace(id); restart(); } }}><StudioToolIcon name="restart" />Restart</button>
         </div>
+        <GraphicsQualitySelect quality={graphicsQuality} onChange={setGraphicsQuality} />
         <label className="creator-project-menu"><span className="muted">Project</span><select aria-label="Project tools" value={drawer && ['builders','multiplayer','details','token','budget','release'].includes(drawer) ? drawer : tray==='board' ? 'board' : ''} onChange={(e)=>setDrawer((e.target.value || null) as Drawer)}>
           <option value="">Tools…</option><option value="builders">Builders</option><option value="board">Wish board</option>{owner && <><option value="multiplayer">Multiplayer</option><option value="details">Details</option><option value="release">Release</option><option value="token">Token</option><option value="budget">Budget</option></>}
         </select></label>
@@ -458,6 +462,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           gameOrigin={config.gameOrigin}
           gameId={id}
           version="draft"
+          graphicsQuality={graphicsQuality}
           draftKey={draftKey}
           draftRevision={frameRevision}
           handoffRetry={handoffRetry}
