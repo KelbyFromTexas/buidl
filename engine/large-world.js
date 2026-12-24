@@ -1,7 +1,10 @@
 // Opt-in bounded world terrain: one global metre coordinate space and a
 // deterministic finest-detail height lattice, regardless of visual streaming.
 // Nothing here changes the legacy small-world terrain or network positions.
+import { isScanKind } from './scanned-surfaces.js';
 import { createLargeWorldRegions } from './large-world-regions.js';
+import { createTerrainBlend, terrainBlendWeights } from './terrain-blend.js';
+import { createStreamedVegetation, vegetationSettings } from './streamed-vegetation.js';
 
 export const SQUARE_MILE_M2 = 1609.344 ** 2;
 export const MAX_AREA_SQUARE_MILES = 1000;
@@ -37,6 +40,22 @@ function settings(o){
     throw new RangeError('Chunk/detail must be powers of two, with at most 64 finest cells per side');
   const relief=o.relief??1;
   if(typeof relief!=='number'||!Number.isFinite(relief)||relief<0||relief>3)throw new RangeError('Invalid large-world relief');
+  const baseHeight=o.baseHeight??12;
+  if(typeof baseHeight!=='number'||!Number.isFinite(baseHeight)||Math.abs(baseHeight)>1000)throw new RangeError('Invalid large-world baseHeight');
+  const appearance=o.appearance??'natural';
+  if(appearance!=='natural'&&appearance!=='meadow')throw new RangeError('Invalid large-world appearance');
+  const surface=o.surface??null;
+  if(surface!==null&&!isScanKind(surface))throw new RangeError('Invalid large-world scan surface');
+  const surfaceTint=o.surfaceTint??0xffffff;
+  if(!Number.isInteger(surfaceTint)||surfaceTint<0||surfaceTint>0xffffff)throw new RangeError('Invalid large-world surface tint');
+  let blend=o.terrainBlend;
+  if(blend===undefined||blend===false)blend=null;
+  else if(blend===true)blend={distance:180};
+  else if(!blend||typeof blend!=='object'||Array.isArray(blend)||Object.keys(blend).some(k=>k!=='distance'))throw new TypeError('Invalid terrainBlend options');
+  else blend={distance:blend.distance??180};
+  if(blend&&(!Number.isFinite(blend.distance)||blend.distance<20||blend.distance>400))throw new RangeError('Terrain blend distance must be 20–400 metres');
+  if(blend&&surface)throw new RangeError('Choose terrainBlend or a single surface, not both');
+  const vegetation=vegetationSettings(o.vegetation);
   const seed=integer(o.seed,0,0xffffffff,1337,'seed');
   const radius=integer(o.viewRings,1,MAX_RADIUS,MAX_RADIUS,'viewRings');
   const budget=integer(o.chunksPerUpdate,1,2,2,'chunksPerUpdate');
@@ -48,17 +67,18 @@ function settings(o){
   const width=half*2, count=Math.ceil(width/chunk);
   const bounds=Object.freeze({minX:-half,maxX:half,minZ:-half,maxZ:half,
     width,height:width,columns:count,rows:count,areaSquareMiles:width*width/SQUARE_MILE_M2});
-  return Object.freeze({bounds,area,chunk,detail,relief,seed,radius,budget});
+  return Object.freeze({bounds,area,chunk,detail,relief,baseHeight,appearance,surface,surfaceTint,blend,vegetation,seed,radius,budget});
 }
 
-function terrainSampler({bounds:b,detail,relief,seed}){
+function terrainSampler({bounds:b,detail,relief,baseHeight,seed}){
   // Deterministic integer-lattice seed. Low-frequency rolling ridges and
   // valleys produce meter-scale terrain, not untraversable random spikes.
   const raw=(x,z)=>{
+    if(relief===0)return baseHeight;
     const region=noise(x,z,4608,seed^0x2994), hill=noise(x,z,1024,seed^0x7359);
     const ridge=1-Math.abs(noise(x,z,2048,seed^0x1211)*2-1);
     const slopes=noise(x,z,256,seed^0xaff1), folds=noise(x,z,64,seed^0x99df);
-    return 12+relief*(44*region+58*hill+88*ridge*region+12*slopes+2.5*folds);
+    return baseHeight+relief*(44*region+58*hill+88*ridge*region+12*slopes+2.5*folds);
   };
   const origin=raw(0,0);
   function lattice(x,z){
@@ -128,7 +148,7 @@ function meshFor(T,config,sampler,desc,lod,material,palette){
   const xs=axes(b.minX,b.maxX,step),zs=axes(b.minZ,b.maxZ,step),cols=xs.length,rows=zs.length;
   const topCount=cols*rows;
   const count=topCount+4*(cols+rows);
-  const p=new Float32Array(count*3),n=new Float32Array(count*3),color=new Float32Array(count*3),uv=new Float32Array(count*2);
+  const p=new Float32Array(count*3),n=new Float32Array(count*3),color=new Float32Array(count*3),uv=new Float32Array(count*2),weights=config.blend?new Float32Array(count*3):null;
   const indices=new Uint16Array(6*((cols-1)*(rows-1)+2*(cols+rows-2))),tint=new T.Color();
   const center={x:(b.minX+b.maxX)/2,z:(b.minZ+b.maxZ)/2};
   // Fine cells have one shared lattice sample each (plus a one-cell margin
@@ -139,10 +159,11 @@ function meshFor(T,config,sampler,desc,lod,material,palette){
     fine[(j+1)*stride+i+1]=sampler.lattice(b.minX+i*detail,b.minZ+j*detail);
   const height=sampler.lattice;
   let vtx=0,idx=0;
-  const put=(x,y,z,nx,ny,nz,r,g,bb,u,v)=>{
+  const put=(x,y,z,nx,ny,nz,r,g,bb,u,v,w)=>{
     const i=vtx++;
     p[i*3]=x-center.x;p[i*3+1]=y;p[i*3+2]=z-center.z;n[i*3]=nx;n[i*3+1]=ny;n[i*3+2]=nz;
     color[i*3]=r;color[i*3+1]=g;color[i*3+2]=bb;uv[i*2]=u;uv[i*2+1]=v;
+    if(weights)weights.set(w,i*3);
     return i;
   };
   const tri=(a,b,c)=>{indices[idx++]=a;indices[idx++]=b;indices[idx++]=c;};
@@ -157,7 +178,8 @@ function meshFor(T,config,sampler,desc,lod,material,palette){
     const patch=noise(x,z,128,seed^0x9301);
     tint.copy(palette.dry).lerp(palette.grass,clamp(m*1.65-.21,0,1)).lerp(palette.dark,clamp((m-.56)*1.75,0,.62))
       .lerp(palette.rock,rock).multiplyScalar(.9+.2*patch);
-    put(x,y,z,-dx*inv,inv,-dz*inv,tint.r,tint.g,tint.b,(x-b.minX)/64,(z-b.minZ)/64);
+    const w=weights?terrainBlendWeights(m,Math.hypot(dx,dz),y,patch):null;
+    put(x,y,z,-dx*inv,inv,-dz*inv,tint.r,tint.g,tint.b,weights?x/64:(x-b.minX)/64,weights?z/64:(z-b.minZ)/64,w);
   }
   for(let j=0;j<rows-1;j++)for(let i=0;i<cols-1;i++){
     const a=j*cols+i,b=a+1,c=a+cols,d=c+1;
@@ -179,8 +201,9 @@ function meshFor(T,config,sampler,desc,lod,material,palette){
     for(const i of verts){
       const x=p[3*i]+center.x,y=p[3*i+1],z=p[3*i+2]+center.z;
       const r=color[3*i]*.78,g=color[3*i+1]*.78,bb=color[3*i+2]*.78;
-      const upper=put(x,y,z,nx,0,nz,r,g,bb,uv[2*i],uv[2*i+1]);
-      put(x,y-skirt,z,nx,0,nz,r,g,bb,uv[2*i],uv[2*i+1]);
+      const w=weights?weights.subarray(3*i,3*i+3):null;
+      const upper=put(x,y,z,nx,0,nz,r,g,bb,uv[2*i],uv[2*i+1],w);
+      put(x,y-skirt,z,nx,0,nz,r,g,bb,uv[2*i],uv[2*i+1],w);
       if(previous>=0){tri(previous,upper,previous+1);tri(upper,upper+1,previous+1);}
       previous=upper;
     }
@@ -190,6 +213,7 @@ function meshFor(T,config,sampler,desc,lod,material,palette){
   g.setAttribute('normal',new T.BufferAttribute(n,3));
   g.setAttribute('color',new T.BufferAttribute(color,3));
   g.setAttribute('uv',new T.BufferAttribute(uv,2));
+  if(weights)g.setAttribute('terrainWeight',new T.BufferAttribute(weights,3));
   g.setIndex(new T.BufferAttribute(indices,1));
   g.computeBoundingBox();g.computeBoundingSphere();
   const mesh=new T.Mesh(g,material);mesh.position.set(center.x,0,center.z);mesh.name='large terrain '+desc.key+' lod '+lod;
@@ -212,13 +236,13 @@ export function createLargeWorld(world){
     active?.dispose();
     const {bounds:b,radius,budget}=config;
     const loaded=new Map();let desired=new Map(),center=null,generated=0,evicted=0,updates=0,lastBuilt=0,peakChunks=0,peakTriangles=0;
-    let disposed=false,regions=null,lastRegionPosition=null;
+    let disposed=false,regions=null,foliage=null,lastRegionPosition=null;
     const root=new T.Group();root.name='large-world terrain';
-    const material=world.headless?null:new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});
-    if(material)material.name='large-world natural terrain';
-    const palette=world.headless?null:{
-      dry:new T.Color(0x99865f),grass:new T.Color(0x687650),dark:new T.Color(0x3b5542),rock:new T.Color(0x777a6c),
-    };
+    const material=world.headless?null:config.blend?createTerrainBlend(world,{...config.blend,color:config.surfaceTint}):config.surface&&world.surfaces?.scan?world.surfaces.scan(config.surface,{meters:64,color:config.surfaceTint,vertexColors:true,fallbackColor:0xffffff}):new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});
+    if(material)material.name='large-world terrain'+(config.surface?' · '+config.surface:'');
+    const palette=world.headless?null:config.appearance==='meadow'?{
+      dry:new T.Color(0xa6a86c),grass:new T.Color(0x79aa5b),dark:new T.Color(0x52794a),rock:new T.Color(0x858a79),
+    }:{dry:new T.Color(0x99865f),grass:new T.Color(0x687650),dark:new T.Color(0x3b5542),rock:new T.Color(0x777a6c)};
     const previousGround=world.ground(sampler.heightAt);
     let handle;
     const removeEntry=(id,entry)=>{
@@ -294,6 +318,7 @@ export function createLargeWorld(world){
         root.add(mesh);loaded.set(q.desc.key,{mesh,lod:q.lod});
         generated++;lastBuilt++;
       }
+      foliage?.update(position);
       peakChunks=Math.max(peakChunks,loaded.size);peakTriangles=Math.max(peakTriangles,totalTriangles());
     }
     function stats(){
@@ -304,13 +329,15 @@ export function createLargeWorld(world){
         terrainChunks,chunks:terrainChunks,desired:desired.size,pending:world.headless||disposed?0:[...desired.values()].filter(q=>loaded.get(q.desc.key)?.lod!==q.lod).length,
         triangles:totalTriangles(),vertices,drawCalls:terrainChunks,lods:Object.freeze(lods),generated,evicted,updates,lastBuilt,
         peakChunks,peakTriangles,maxChunks:(radius*2+1)**2,maxChunksPerUpdate:budget,
-        areaSquareMiles:b.areaSquareMiles,viewDistanceMeters:radius*config.chunk});
+        ...(config.blend?{terrainBlend:material?.userData.terrainBlendStatus??'headless'}:{}),
+        ...(foliage?{vegetation:foliage.stats()}:{}),areaSquareMiles:b.areaSquareMiles,viewDistanceMeters:radius*config.chunk});
     }
     function dispose(){
       if(disposed)return;
       disposed=true;
       if(active===handle)active=null;
       regions?.dispose();regions=null;
+      foliage?.dispose();
       for(const [id,entry] of loaded)removeEntry(id,entry);
       desired.clear();material?.dispose();
       if(root.parent)world.remove(root);
@@ -324,9 +351,10 @@ export function createLargeWorld(world){
         if(!regions)regions=createLargeWorldRegions(world,handle,regionOptions);
         return regions;
       },
-      prepare,update,stats,dispose});
+      get vegetation(){return foliage;},prepare,update,stats,dispose});
     active=handle;
     try{
+      if(config.vegetation){foliage=createStreamedVegetation(world,handle,sampler,config.vegetation,(x,z)=>{const chunk=chunkFor(config,sampler,x,z);return !!chunk&&loaded.get(chunk.key)?.lod===0;});if(!world.headless)root.add(foliage.root);}
       if(!world.headless){world.add(root);root.addEventListener('removed',()=>dispose());}
       update();
       return handle;

@@ -154,7 +154,7 @@ async function arrive() {
   return rig;
 }
 
-export function createGenie(world, bubble) {
+export function createGenie(world, bubble, foot = () => 0) {
   const scene = new THREE.Scene();
   const figure = build();
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.15);
@@ -296,9 +296,9 @@ export function createGenie(world, bubble) {
     bubble.style.visibility = mood === 'idle' && (behind || Math.abs(point.x) > 1.1) ? 'hidden' : '';
     const halfW = bubble.offsetWidth / 2;
     const x = behind ? halfW + 12 : ((point.x + 1) / 2) * w;
-    const y = behind ? h - 90 : ((1 - point.y) / 2) * h;
+    const y = behind ? h - 90 - foot() : ((1 - point.y) / 2) * h;
     bubble.style.left = Math.max(halfW + 8, Math.min(w - halfW - 8, x)) + 'px';
-    bubble.style.top = Math.max(bubble.offsetHeight + 64, Math.min(h - 70, y)) + 'px';
+    bubble.style.top = Math.max(bubble.offsetHeight + 64, Math.min(h - 70 - foot(), y)) + 'px';
   }
 
   return { say, update, render, figure: figure.root };

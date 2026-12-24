@@ -60,6 +60,11 @@ export function createPeople(world, style, hatOn) {
   return function person(look = {}) {
     body ??= readBody(THREE, data, style.hull);
     const rig = createRig(THREE, style, body, { material: material(look), outline: 0.009 });
+    const update = rig.update;
+    rig.update = (dt, wanted, options = {}) => {
+      const locomotion=world.anim?.locomotion;
+      update(dt,wanted,locomotion?.enabled?{...options,locomotion,terrain:(x,z)=>world.groundAt(x,z)}:options);
+    };
     const g = new THREE.Group();
     g.add(rig.root);
     const hat = look.hat && look.hat !== 'none' ? hatOn(look.hat, look.color ?? 0xf2505f) : null;

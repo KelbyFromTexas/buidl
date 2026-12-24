@@ -3,6 +3,9 @@
 import { createKit } from './kit.js';
 import { createGraphics } from './graphics.js';
 import { createSurfaces } from './surfaces.js';
+import { createLightingRig } from './lighting-rig.js';
+import { createAtmospherics } from './atmospherics.js';
+import { createDecals } from './decals.js';
 import { gaitOf } from './rig.js';
 import { installRides } from './ride.js';
 import { installCore } from './core.js';
@@ -11,6 +14,7 @@ import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
 import { installAssets } from './assets.js';
+import { installForge } from './forge.js';
 import { installCuratedAssets } from './curated-assets.js';
 import { createInteriorLighting } from './interior-lighting.js';
 import { createFacilityKit } from './facility-kit.js';
@@ -18,6 +22,7 @@ import { createLargeWorld } from './large-world.js';
 import { createLargeWorldSpatial } from './large-world-spatial.js';
 import { createLargeWorldInterest } from './large-world-interest.js';
 import { createWallet } from './wallet.js';
+import { createPublicData } from './public-data.js';
 import { installControls, LOOKING } from './controls.js';
 import { createGenreMods } from './genre-mods/runtime.js';
 
@@ -318,7 +323,7 @@ function skyDome(world, top, horizon) {
  * @param {boolean} [o.isHost] default true when there is no transport
  * @param {(name:string)=>object} [o.makeLabel] builds the name tag above other players (needs a canvas)
  */
-export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel, onSave, onAward, onWallet }) {
+export function createWorld({ THREE, headless = false, player, transport, isHost, seed = 1337, renderer = null, now, onError, makeLabel, onSave, onAward, onWallet, onPublicData }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000);
   camera.position.set(0, 6, 10);
@@ -435,7 +440,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     },
     shake(amount = 0.3) { shake = Math.min(1.5, Math.max(shake, amount)); },
     burst(pos, opts) { particles.burst(pos, opts); },
-    sky(top = 0x1b1b4b, horizon = 0xff9e7a) { skyDome(world, top, horizon); },
+    sky(top = 0x1b1b4b, horizon = 0xff9e7a) { world.atmospherics?.disable(); skyDome(world, top, horizon); },
     aimDir(out = new THREE.Vector3()) {
       const c = Math.cos(me.pitch);
       return out.set(-Math.sin(me.yaw) * c, Math.sin(me.pitch), -Math.cos(me.yaw) * c);
@@ -462,7 +467,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     },
     removeThing(id) {
       const thing = world.things.get(String(id));
-      if (!thing) return;
+      if (!thing || !world.things.has(thing.id)) return;
       world.things.delete(thing.id);
       net.pending.delete(thing.id);
       const used = [...uses].filter(([key]) => key === thing.id || key === thing.object);
@@ -473,6 +478,24 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         world.things.set(thing.id, thing);
         for (const [key, use] of used) uses.set(key, use);
         if (thing.object) world.add(thing.object);
+      };
+    },
+    /**
+     * The owner deleted this one in the world editor, but the game's code still names it. It leaves the room like any
+     * removed thing, and only asking for it by name still answers, so `world.things.get(id).state` does not break a frame.
+     */
+    retireThing(id) {
+      const thing = world.things.get(String(id));
+      const back = world.removeThing(id);
+      if (!back) return;
+      const { hidden } = thing.state;
+      thing.state.hidden = true;
+      retired.set(thing.id, thing);
+      return () => {
+        retired.delete(thing.id);
+        if (hidden === undefined) delete thing.state.hidden;
+        else thing.state.hidden = hidden;
+        back();
       };
     },
     act(id, action, data) {
@@ -499,6 +522,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       setEmote(me, name);
     },
   };
+  const retired = new Map();
+  world.things.get = (id) => Map.prototype.get.call(world.things, id) ?? retired.get(id);
   world.hud = createHud(world);
   const particles = createParticles(world);
   let shake = 0;
@@ -750,6 +775,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
 
   world.wallet = createWallet(onWallet, (w) => emit('wallet', w, me.id));
+  world.data = createPublicData(onPublicData);
 
   // ---- saves, achievements and the kept world ----
   const cloneData = (v) => (v === undefined || v === null ? null : JSON.parse(JSON.stringify(v)));
@@ -1015,7 +1041,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   function handleAct(id, action, data, from) {
     const thing = world.things.get(id);
     const player = playerById(from);
-    if (!thing || !player) return;
+    if (!thing || !player || retired.has(id)) return;
     const s = thing.state;
     try {
       if (action === '#pickup') {
@@ -1327,7 +1353,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const off = player === me ? !me.onGround : Math.abs(vy) > 1.5 && player.pos.y > world.groundAt(player.pos.x, player.pos.z) + 0.25;
     a.air = off ? a.air + dt : 0;
     if ((a.frame = (a.frame + 1) % every) || !a.root.visible) return;
-    const o = { speed: a.speed, over: held ? 'carry' : null };
+    const o = { speed: a.speed, grounded: !off, footIK: far <= 1600, over: held ? 'carry' : null };
     let wanted;
     if (a.emote === 'wave') { wanted = gaitOf(0); o.over = 'wave'; }
     else if (a.emote === 'sit') {
@@ -1599,6 +1625,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     world.largeWorld?.update(me.pos);
     if (!preserveCamera) placeCamera(0);
     world.interiorLighting.step(0);
+    world.lighting.step(0);world.atmospherics.step();world.decals?.update(0);
     const c = world.controller;
     const showAll = c.avatars !== false;
     const project = (p, visible) => {
@@ -1676,6 +1703,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         shake *= Math.exp(-dt * 7);
       }
       world.interiorLighting.step(dt);
+      world.lighting.step(dt);world.atmospherics.step();world.decals?.update(dt);
       mark();
       me.posture = controls.posture();
       if (world.skyMesh) world.skyMesh.position.copy(camera.position);
@@ -1733,6 +1761,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   };
 
   world.surfaces = createSurfaces(world);
+  world.lighting = createLightingRig(world);
+  world.atmospherics = createAtmospherics(world);
+  world.decals = createDecals(world);
+  // All premium visual systems own and release only their local resources.
+  world.disposeVisualExtensions = () => {
+    try { world.decals?.dispose(); } finally {
+      try { world.atmospherics.dispose(); } finally { world.lighting.dispose(); }
+    }
+  };
   world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
@@ -1742,6 +1779,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const stepAi = installWorldAi(world);
   const stepAnim = installAnim(world);
   installAssets(world);
+  installForge(world);
   installCuratedAssets(world);
   world.facility = createFacilityKit(world);
   world.largeWorld = createLargeWorld(world);

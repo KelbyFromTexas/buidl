@@ -5,6 +5,7 @@ import { assetUrl } from './assets.js';
 const entries = new Map(CURATED_ASSETS.map(e => [e.id, e]));
 const MAX_INSTANCES = 128;
 const MAX_TEXTURES = 32;
+const MAX_RIGGED_INSTANCES = 16; // GPU skinning/mixer budget, separate from static props
 const LOAD_DEADLINE_MS = 15_000;
 // Bound even a stalled network request from the caller's perspective. Late model
 // deliveries are released, never attached after timeout or shutdown.
@@ -27,18 +28,19 @@ function requireEntry(id, kind) {
 export function installCuratedAssets(world) {
   const T = world.THREE;
   const resolvedModels = new Set();
-  const loadedModels = new Map(); // fixed catalog, max three unique model files
-  const images = new Map(); // fixed catalog, max four unique images
+  const loadedModels = new Map(); // fixed catalog, only requested model files
+  const images = new Map(); // fixed catalog, max 32 requested variants
   const variants = new Map(); // bounded repeat/sampling variants
   const instances = new Set();
   const cleanup = new Map();
   const statuses = new WeakMap();
+  const rigs = new Map(); // only opt-in animated curated instances; never shared bones or mixer state
   const mark = (object,status) => { statuses.set(object,status);object.userData.curatedStatus=status; };
   const pending = new Set();
   const ownedGeometry = new Set();
   const ownedMaterial = new Set();
   let disposed = false;
-  let loader;
+  let loader, cloneRig;
 
   function tracked(promise) {
     pending.add(promise);
@@ -47,15 +49,17 @@ export function installCuratedAssets(world) {
   }
 
   function releaseGLTF(file) {
-    const geometry = new Set(), materials = new Set(), textures = new Set(), bitmaps = new Set();
+    const geometry = new Set(), materials = new Set(), textures = new Set(), bitmaps = new Set(), skeletons = new Set();
     file.scene.traverse(obj => {
       if (obj.geometry) geometry.add(obj.geometry);
+      if (obj.isSkinnedMesh && obj.skeleton) skeletons.add(obj.skeleton);
       for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
         if (!mat) continue;
         materials.add(mat);
         for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value);
       }
     });
+    for (const skeleton of skeletons) skeleton.dispose();
     for (const g of geometry) g.dispose();
     for (const m of materials) m.dispose();
     for (const t of textures) { if (t.image?.close) bitmaps.add(t.image); t.dispose(); }
@@ -83,9 +87,50 @@ export function installCuratedAssets(world) {
     return wait;
   }
 
+  function stopRig(state) {
+    state.queued = null;
+    if (state.mixer) {
+      state.mixer.stopAllAction();
+      state.mixer.uncacheRoot(state.body);
+      state.mixer = null;
+    }
+  }
+
+  function startRig(state) {
+    if (!state.body || !state.queued) return;
+    const { name, loop, speed } = state.queued;
+    // Clips themselves are immutable cached resources. Bindings/mixers belong to one cloned body.
+    const clip = state.clips.find(c => c.name === name);
+    if (!clip) return;
+    state.mixer ??= new T.AnimationMixer(state.body);
+    state.mixer.stopAllAction();
+    const action = state.mixer.clipAction(clip);
+    action.reset();
+    action.setLoop(loop ? T.LoopRepeat : T.LoopOnce, loop ? Infinity : 1);
+    action.clampWhenFinished = !loop;
+    action.setEffectiveTimeScale(speed).play();
+    state.mixer.update(0);
+  }
+
+  function play(root, name, { loop = true, speed = 1 } = {}) {
+    const state = rigs.get(root);
+    if (!state || statuses.get(root) === 'failed' || !state.entry.clips.includes(name)) return false;
+    stopRig(state);
+    state.queued = { name, loop: loop !== false, speed: clamp(finite(speed, 1), 0.05, 4) };
+    startRig(state);
+    return true;
+  }
+
+  // Appearance only: no bone/timing data is gameplay authority. The world owns frame lifecycle.
+  world.onFrame?.(dt => {
+    if (disposed || !Number.isFinite(dt) || dt <= 0) return;
+    for (const state of rigs.values()) state.mixer?.update(Math.min(dt, 0.1));
+  });
+
   function model(id, options = {}) {
     const entry = requireEntry(id, 'model');
     if (disposed || instances.size >= MAX_INSTANCES) throw new Error('Curated model instance limit reached');
+    if (entry.rigged && rigs.size >= MAX_RIGGED_INSTANCES) throw new Error('Curated rigged model instance limit reached');
     const root = new T.Group(), inner = new T.Group();
     root.add(inner);
     root.name = 'curated:' + id;
@@ -98,6 +143,8 @@ export function installCuratedAssets(world) {
     root.userData.curatedId = id;
     mark(root,world.headless ? 'headless' : 'loading');
     root.userData.height = target;
+    const rig = entry.rigged && Array.isArray(entry.clips) && entry.clips.length ? { entry, queued: null, body: null, clips: [], mixer: null, skeletons: new Set() } : null;
+    if (rig) rigs.set(root, rig);
     let proxy;
     // Collision is deliberately independent of network timing, and opt-in.
     if (options.solid === true) {
@@ -121,13 +168,37 @@ export function installCuratedAssets(world) {
         ownedGeometry.delete(proxy.geometry); proxy.geometry.dispose();
         ownedMaterial.delete(proxy.material); proxy.material.dispose();
       }
+      if (rig) {
+        stopRig(rig);
+        for (const skeleton of rig.skeletons) skeleton.dispose();
+        rig.skeletons.clear();
+        rigs.delete(root);
+      }
       inner.clear();
       mark(root,'released');
     });
-    if (!world.headless) tracked(cachedModel(entry).then(file => {
+    if (!world.headless) tracked(cachedModel(entry).then(async file => {
       if (disposed || !instances.has(root)) return;
-      // The reviewed models are static meshes; geometry/materials remain shared per world.
-      const body=file.scene.clone(true);
+      let skinned = false;
+      file.scene.traverse(obj => { if (obj.isSkinnedMesh) skinned = true; });
+      if (skinned !== !!rig) throw new Error('Curated skeleton metadata mismatch');
+      let body;
+      if (rig) {
+        if (!cloneRig) {
+          cloneRig = import('three/addons/utils/SkeletonUtils.js').then(({clone}) => clone);
+          cloneRig.catch(() => { cloneRig = undefined; });
+        }
+        const clone = await cloneRig;
+        if (disposed || !instances.has(root)) return;
+        if (rig.entry.clips.some(name => !file.animations.some(c => c.name === name && c.duration > 0))) throw new Error('Curated clip metadata mismatch');
+        body = clone(file.scene);
+        rig.body = body;
+        rig.clips = file.animations;
+        body.traverse(obj => { if (obj.isSkinnedMesh) rig.skeletons.add(obj.skeleton); });
+      } else {
+        // Static assets retain the existing cheap shared mesh clone.
+        body = file.scene.clone(true);
+      }
       body.traverse(obj=>{if(obj.isMesh){obj.castShadow=true;obj.receiveShadow=true;}});
       body.updateMatrixWorld(true);
       const box=new T.Box3().setFromObject(body,true);
@@ -138,6 +209,7 @@ export function installCuratedAssets(world) {
       inner.position.set(-(box.min.x+box.max.x)*factor/2,-box.min.y*factor,-(box.min.z+box.max.z)*factor/2);
       inner.add(body);
       mark(root,'ready');
+      if (rig) startRig(rig);
       // Exceptions in creator callbacks must not be disguised as asset failures.
       if (typeof options.onLoad === 'function') {
         try { options.onLoad(root); } catch(e) { console.error(e); }
@@ -207,7 +279,8 @@ export function installCuratedAssets(world) {
   }
   const api = Object.freeze({
     list: () => CURATED_ASSETS,
-    model, texture, status,
+    model, texture, status, play,
+    stop(root){const rig=rigs.get(root);if(!rig)return false;stopRig(rig);return true;},
     release(root){cleanup.get(root)?.();},
     async ready(){while(pending.size) await Promise.allSettled([...pending]);return status();},
     dispose(){

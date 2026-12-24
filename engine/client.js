@@ -2,16 +2,21 @@
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
 import { graphicsDriver, rendererDevice, syncKitShadows, validQuality } from './graphics.js';
+import { contactOcclusionPass, attachContactDepth } from './contact-occlusion.js';
+import { spatialUpscalePass,directSpatialUpscaler } from './spatial-upscale.js';
 import { withAddons } from './addons.js';
 import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
+import { createSite } from './site.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
 import { assetUrl, isAsset } from './assets.js';
 import { addedSince, createForming } from './forming.js';
 import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
+
+import { createDataClient } from './public-data.js';
 
 const MAX_DT = 0.05;
 const HANDOFF_MESSAGES = new Set(['ready', 'error', 'prepared', 'handoff-state', 'handoff-restored', 'handoff-activated', 'handoff-failed']);
@@ -199,6 +204,7 @@ export async function boot({ appOrigin, gameUrl }) {
   const inited = new Promise((resolve) => { onInit = resolve; });
   const backlog = [];
   let genie = null;
+  let site = null; // what there is to do while she works
   let applied = {}; // live settings in force
   let stage = null;
   let editor = null;
@@ -212,9 +218,12 @@ export async function boot({ appOrigin, gameUrl }) {
   };
   let forming = null; // builds what an update added
   let lookBefore;
-  let words = null; // what the app last asked him to say
+  let words = null, about = ''; // what the app last asked him to say, and the wish it is about
+  const onSite = (act) => { try { if (site) act(site); } catch (e) { console.warn('site', e); site = null; document.getElementById('site').hidden = document.getElementById('help').hidden = true; } }; // only a pastime: never the game's error
+  let foot = 0; // height the page keeps for itself at the bottom, px
   const asks = new Map(); // wallet questions the player has not answered yet
   let askId = 0;
+  const publicData = createDataClient({ send: message => post('public-data', message), available: () => framed && !editorOnly && handoff.active });
   const releaseInput = () => {
     try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* pointer lock may be denied */ }
     try { ui?.releaseInput(); } finally { world?.input.releaseAll(); }
@@ -284,8 +293,13 @@ export async function boot({ appOrigin, gameUrl }) {
       else if (backlog.length < MAX_HANDOFF_BACKLOG) backlog.push(m.msg);
       else report(new Error('Too many room messages before setup'));
     } else if (m.type === 'genie') {
+      // The page may lay its typing line over the bottom of the game: the HUD, buttons and bubble stay above it.
+      foot = Math.max(0, Math.min(160, Number(m.foot) || 0));
+      document.documentElement.style.setProperty('--foot', foot + 'px');
       words = [String(m.text ?? '').slice(0, 240), ['work', 'happy', 'sad'].includes(m.mood) ? m.mood : 'idle'];
+      about = String(m.about ?? '').slice(0, 300);
       genie?.say(...words);
+      onSite((s) => s.mood(words[1], about));
     } else if (m.type === 'tweaks') {
       // live: nothing restarts, so positions, scores and the room stay as they are
       if (started && handoff.active) {
@@ -309,6 +323,8 @@ export async function boot({ appOrigin, gameUrl }) {
       } else {
         if (editorOnly || handoff.active) try { editor?.run(m); } catch (e) { report(e); }
       }
+    } else if (m.type === 'public-data') {
+      if (handoff.active && !editorOnly) publicData.receive(m.id, m.answer);
     } else if (m.type === 'wallet') {
       asks.get(m.id)?.(m.answer);
       asks.delete(m.id);
@@ -345,13 +361,16 @@ export async function boot({ appOrigin, gameUrl }) {
   const canvas = document.getElementById('view');
   let renderer = null;
   let composer = null;
-  let bloomPass = null, aaPass = null, allowBloom = false, stagedDisplay = handoff.candidate;
+  let bloomPass = null, aaPass = null, aoPass = null, upscalePass = null, allowBloom = false, allowOcclusion = false, allowUpscale=false, stagedDisplay = handoff.candidate;
+  let composerKey = '';
   let graphicsChanged = true;
-  let shadowSize = -1, bufferW = 0, bufferH = 0, currentRatio = 0, exposure = null, disposed = false;
+  let shadowSize = -1, bufferW = 0, bufferH = 0, currentRatio = 0, displayRatio=0, exposure = null, disposed = false;
   const dropComposer = () => {
     if (!composer) return;
     for (const pass of composer.passes) pass.dispose?.();
-    composer.dispose(); composer = bloomPass = aaPass = null;
+    composer.dispose(); composer=bloomPass=aaPass=aoPass=upscalePass=null;composerKey='';
+    qualityDriver?.occlusionRendered(false);qualityDriver?.upscaleRendered(false);
+    if(displayRatio!==currentRatio){renderer.setDrawingBufferSize(bufferW,bufferH,currentRatio);displayRatio=currentRatio;}
   };
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -374,6 +393,7 @@ export async function boot({ appOrigin, gameUrl }) {
     onSave: (data) => post('save', { data }),
     onAward: (id, title) => post('award', { id, title }),
     onWallet: askWallet || undefined,
+    onPublicData: framed ? publicData.request : undefined,
     makeLabel: nameTag,
   });
   if (test) status.world = world;
@@ -390,31 +410,34 @@ export async function boot({ appOrigin, gameUrl }) {
   }
 
   qualityDriver = graphicsDriver(world.graphics);
+  qualityDriver.textureCapabilities(renderer);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const motionChanged = () => { qualityDriver.reduced(motion.matches); status.graphics = world.graphics.get(); };
   motionChanged(); motion.addEventListener('change', motionChanged);
   qualityDriver.setPlayer(playerQuality);
-  const sizeBuffer = (w, h, ratio) => {
-    if (w === bufferW && h === bufferH && ratio === currentRatio) return;
-    const ratioChanged = ratio !== currentRatio;
-    bufferW = w; bufferH = h; currentRatio = ratio;
-    renderer.setDrawingBufferSize(w, h, ratio);
-    if (ratioChanged) composer?.setPixelRatio(ratio);
-    composer?.setSize(w, h);
+  const sizeBuffer = (w,h,ratio,display=ratio) => {
+    if(w===bufferW&&h===bufferH&&ratio===currentRatio&&display===displayRatio)return;
+    const inputChanged=ratio!==currentRatio,wChanged=w!==bufferW||h!==bufferH;
+    bufferW=w;bufferH=h;currentRatio=ratio;displayRatio=display;
+    renderer.setDrawingBufferSize(w,h,display);
+    if(inputChanged)composer?.setPixelRatio(ratio);
+    if(inputChanged||wChanged)composer?.setSize(w,h);
   };
   // Size the canvas before binding to avoid briefly allocating a full native-DPR buffer at 4K+.
   qualityDriver.viewport(window.innerWidth || 1, window.innerHeight || 1, window.devicePixelRatio, stagedDisplay);
   qualityDriver.bind(rendererDevice(renderer, navigator, matchMedia('(pointer: coarse)').matches), (settings, size) => {
     status.graphics = world.graphics.get(); graphicsChanged = true;
-    allowBloom = settings.bloom;
-    if (!allowBloom) dropComposer();
-    if (aaPass) aaPass.enabled = settings.tier === 'high';
+    allowBloom=settings.bloom;allowOcclusion=settings.ambientOcclusion&&settings.occlusionStrength>0;allowUpscale=settings.spatialUpscale;
+    if(!allowBloom&&!allowOcclusion&&!allowUpscale)dropComposer();
+    if(aaPass)aaPass.enabled=settings.tier==='high'||!!aoPass||!!upscalePass;
+    aoPass?.configure(settings);upscalePass?.configure(settings);
+    world.updateTextureStreams?.(settings.tier);
     if (settings.exposure !== exposure) renderer.toneMappingExposure = exposure = settings.exposure;
     if (size !== shadowSize) {
       shadowSize = size; renderer.shadowMap.enabled = settings.shadows;
       syncKitShadows(world.scene, size);
     }
-    sizeBuffer(window.innerWidth || 1, window.innerHeight || 1, settings.pixelRatio);
+    sizeBuffer(window.innerWidth||1,window.innerHeight||1,settings.pixelRatio,upscalePass&&allowUpscale?settings.displayPixelRatio:settings.pixelRatio);
   }, renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
   const resize = () => {
     const w = window.innerWidth || 1, h = window.innerHeight || 1;
@@ -428,8 +451,10 @@ export async function boot({ appOrigin, gameUrl }) {
   window.addEventListener('pagehide', event => {
     if (event.persisted) return; // bfcache restores the same context and listeners
     disposed = true;
-    qualityDriver.unbind(); motion.removeEventListener('change', motionChanged);
+    motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
+    try { qualityDriver.unbind(); } finally {
+    try { world.disposeVisualExtensions?.(); } finally { try { world.disposeTextureStreams?.(); } finally {
     try { world.fx?.dispose?.(); } finally {
       try { world.largeWorld?.dispose?.(); } finally {
         try { world.facility?.dispose?.(); } finally {
@@ -441,6 +466,7 @@ export async function boot({ appOrigin, gameUrl }) {
         }
       }
     }
+    } } }
   });
   resize();
 
@@ -505,8 +531,13 @@ export async function boot({ appOrigin, gameUrl }) {
   syncKitShadows(world.scene, shadowSize);
   document.title = String(game.title ?? 'Genie game').slice(0, 80);
 
-  genie = createGenie(world, document.getElementById('genie'));
+  genie = createGenie(world, document.getElementById('genie'), () => foot);
   if (words) genie.say(...words);
+  if (framed && !editorOnly) {
+    try { site = createSite(world, document.getElementById('site'), { calm: matchMedia('(prefers-reduced-motion: reduce)').matches, help: document.getElementById('help') }); } catch (e) { console.warn('site', e); }
+    if (words) onSite((s) => s.mood(words[1], about));
+    Object.defineProperty(status, 'site', { get: () => site?.stats });
+  }
   started = true;
   if (editing && (editorOnly || handoff.active)) void openEditor();
   if (online) {
@@ -538,34 +569,68 @@ export async function boot({ appOrigin, gameUrl }) {
     try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
   };
-  // Glow is loaded only for games that ask for it.
-  let composing = false, composeFailed = false;
-  const wantsBloom = () => !disposed && allowBloom && world.postEffects?.bloom > 0;
-  const compose = async () => {
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { FXAAPass }] = await Promise.all(
-      ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'FXAAPass'].map((n) => import(`three/addons/postprocessing/${n}.js`)));
-    // The effect might have changed while the modules were loading. Allocate one set
-    // of render targets and update the live pass rather than replacing it each frame.
-    if (!wantsBloom()) return;
-    const next = composer = new EffectComposer(renderer);
-    next.addPass(new RenderPass(world.scene, world.camera));
-    const fx = world.postEffects;
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold);
-    next.addPass(bloomPass);
+  // The optional compositor preserves the direct renderer for legacy games.
+  // AO reads the same scene's depth (no scene overrides or world mutation).
+  let composing = false;
+  const failures = new Set();
+  const effectKey = () => {
+    if (disposed) return '';
+    const key=(allowOcclusion?'a':'')+(allowBloom&&world.postEffects?.bloom>0?'b':'')+(allowUpscale?'u':'');
+    // Prefer retaining authored glow and contact shadows if an optional
+    // combined pipeline failed; never retry a failed variant every frame.
+    for(const candidate of [key,key.replace('u',''),key.includes('b')?'b':''])if(candidate&&!failures.has(candidate))return candidate;
+    return '';
+  };
+  const compose = async (key) => {
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { FXAAPass }, { ShaderPass }] = await Promise.all(
+      ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'FXAAPass', 'ShaderPass'].map(n => import(`three/addons/postprocessing/${n}.js`)));
+    if(key!==effectKey()||disposed)return;
+    if(key==='u'){
+      // Spatial-only path keeps direct renderer colors, rather than applying
+      // output tone mapping a second time to authored unlit/background hues.
+      composer=directSpatialUpscaler(THREE,ShaderPass,renderer,world.scene,world.camera,
+        ()=>({width:bufferW,height:bufferH,input:currentRatio,display:displayRatio}));
+      composerKey=key;upscalePass=composer.pass;upscalePass.configure(world.graphics.get());
+      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
+      graphicsChanged=true;return;
+    }
+    const next=composer=new EffectComposer(renderer);
+    composerKey = key;
+    next.setPixelRatio(currentRatio);next.setSize(bufferW,bufferH);
+    next.addPass(new RenderPass(world.scene,world.camera));
+    if (key.includes('a')) {
+      attachContactDepth(THREE,next);
+      aoPass = contactOcclusionPass(THREE,ShaderPass,world.camera);
+      aoPass.configure(world.graphics.get());
+      next.addPass(aoPass);
+    }
+    if (key.includes('b')) {
+      const fx = world.postEffects;
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold);
+      next.addPass(bloomPass);
+    }
     next.addPass(new OutputPass());
-    aaPass = new FXAAPass(); // offscreen bloom bypasses the canvas MSAA
-    aaPass.enabled = world.graphics.tier === 'high';
+    aaPass = new FXAAPass();
+    aaPass.enabled=world.graphics.tier==='high'||!!aoPass||key.includes('u');
     next.addPass(aaPass);
+    if(key.includes('u')){
+      upscalePass=spatialUpscalePass(THREE,ShaderPass);upscalePass.configure(world.graphics.get());
+      next.addPass(upscalePass);
+      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
+    }
+    graphicsChanged=true;
+  };
+  const failComposer = (key,e) => {
+    failures.add(key); dropComposer(); graphicsChanged = true;
+    console.warn('Optional visual effects unavailable; using direct rendering.', e);
   };
   const draw = () => {
     try {
-      if (!wantsBloom() && composer) dropComposer();
-      if (wantsBloom() && !composer && !composing && !composeFailed) {
+      const key = effectKey();
+      if (composer && composerKey !== key) dropComposer();
+      if (key && !composer && !composing && !failures.has(key)) {
         composing = true;
-        compose().catch(e => {
-          composeFailed = true; dropComposer();
-          console.warn('Optional glow unavailable; using direct rendering.', e);
-        }).finally(() => { composing = false; });
+        compose(key).catch(e => failComposer(key,e)).finally(() => { composing = false; });
       }
       if (renderer.getContext().isContextLost()) throw new Error('WebGL context lost');
       // count every pass of the game, and not the genie drawn after it
@@ -578,14 +643,25 @@ export async function boot({ appOrigin, gameUrl }) {
       }
       world.kit.updateGraphics?.(world.camera);
       qualityDriver.updateLOD(world.camera);
-      if (composer && wantsBloom()) {
-        bloomPass.strength = world.postEffects.bloom;
-        bloomPass.threshold = world.postEffects.threshold;
-        composer.render();
+      if (composer && composerKey === key) {
+        try {
+          if (bloomPass) {
+            bloomPass.strength = world.postEffects.bloom;
+            bloomPass.threshold = world.postEffects.threshold;
+          }
+          composer.render();
+          qualityDriver.occlusionRendered(!!aoPass);qualityDriver.upscaleRendered(!!upscalePass);
+        } catch(e) {
+          failComposer(key,e);
+          renderer.setRenderTarget(null); renderer.render(world.scene,world.camera);
+        }
+      } else {
+        qualityDriver.occlusionRendered(false);qualityDriver.upscaleRendered(false);
+        renderer.render(world.scene, world.camera);
       }
-      else renderer.render(world.scene, world.camera);
       status.calls = renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
+      onSite((s) => s.render(renderer));
       qualityDriver.observe({ calls: status.calls, triangles: status.triangles, textures: renderer.info.memory.textures,
         geometries: renderer.info.memory.geometries });
       if (graphicsChanged || status.frames % 30 === 0) { status.graphics = world.graphics.get(); graphicsChanged = false; }
@@ -606,6 +682,7 @@ export async function boot({ appOrigin, gameUrl }) {
     if (handoff.simulating && !editor?.on) {
       advance(dt);
       try { genie.update(dt); } catch (e) { report(e); }
+      onSite((s) => s.update(dt));
     }
     if (forming && handoff.active) {
       if (!forming.busy || editor?.on) endForming();

@@ -1,3 +1,4 @@
+import { createTextureStreams } from './texture-stream.js';
 // Files from the owner's library: world.model, world.texture, world.picture, and sounds by id.
 // Everything returns at once and fills in when the file arrives, so setup stays the same for every player.
 const ID = /^[0-9a-f]{32}\.(glb|png|jpg|webp|mp3|ogg|wav)$/;
@@ -89,6 +90,16 @@ export function installAssets(world) {
     else Promise.all(files).then(fill).catch((e) => problem(id, e));
     return root;
   };
+
+  const streams=createTextureStreams(THREE,{
+    validAsset:id=>isAsset(id)&&/\.(png|jpg|webp)$/.test(id),
+    loadImage:id=>new Promise((resolve,reject)=>new THREE.ImageLoader().setCrossOrigin('anonymous').load(assetUrl(id),resolve,undefined,reject)),
+    headless:world.headless,
+  });
+  world.streamTexture=options=>streams.texture(options);
+  world.textureStreamStatus=()=>streams.status();
+  world.updateTextureStreams=tier=>streams.setTier(tier);
+  world.disposeTextureStreams=()=>streams.dispose();
 
   /** A picture as a texture for a material's `map`; `repeat` tiles it. */
   world.texture = (id, { repeat = 1, pixels = false } = {}) => {

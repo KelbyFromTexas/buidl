@@ -2,6 +2,7 @@
 // volume settings, which the browser half plays.
 
 import { isAsset } from './assets.js';
+import { locomotionSettings, solveTwoBone } from './locomotion.js';
 
 export const TUNES = {
   happy: { bpm: 120, lead: [72, null, 76, 79, 76, null, 74, null, 72, 74, 76, null, 79, null, null, null], bass: [48, null, null, null, 53, null, null, null, 55, null, null, null, 48, null, null, null] },
@@ -139,7 +140,12 @@ export function installAnim(world) {
     return new THREE.AnimationClip(source.name, source.duration, tracks);
   }
 
-  world.anim = { tween, clip, mixer, ik, retarget };
+  let locomotion = locomotionSettings();
+  world.anim = { tween, clip, mixer, ik, retarget,
+    configureLocomotion(options = {}) { locomotion = locomotionSettings({ ...locomotion, ...options }); return locomotion; },
+    get locomotion() { return locomotion; },
+    twoBoneIK: (upper, lower, end, target, options) => solveTwoBone(THREE, upper, lower, end, target, options),
+  };
 
   return function stepAnim(dt) {
     for (const t of tweens) {

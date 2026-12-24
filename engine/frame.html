@@ -17,34 +17,40 @@
   [data-pos=top-right] { top: 12px; right: 12px; align-items: flex-end; text-align: right; }
   [data-pos=top] { top: 12px; left: 50%; transform: translateX(-50%); align-items: center; text-align: center; }
   [data-pos=center] { top: 34%; left: 50%; transform: translate(-50%, -50%); align-items: center; text-align: center; font-size: 26px; }
-  [data-pos=bottom] { bottom: 14px; left: 50%; transform: translateX(-50%); align-items: center; text-align: center; }
-  [data-pos=bottom-left] { bottom: 14px; left: 12px; align-items: flex-start; }
-  [data-pos=bottom-right] { bottom: 14px; right: 12px; align-items: flex-end; text-align: right; }
+  [data-pos=bottom] { bottom: calc(14px + var(--foot, 0px)); left: 50%; transform: translateX(-50%); align-items: center; text-align: center; }
+  [data-pos=bottom-left] { bottom: calc(14px + var(--foot, 0px)); left: 12px; align-items: flex-start; }
+  [data-pos=bottom-right] { bottom: calc(14px + var(--foot, 0px)); right: 12px; align-items: flex-end; text-align: right; }
   #hud .text { white-space: pre-line; }
   #hud .bar { position: relative; width: min(420px, 44vw); height: 20px; background: #0009; border: 1px solid #fff5; border-radius: 99px; overflow: hidden; }
   #hud .bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #ff4d6d, #ffb347); transition: width .15s; }
   #hud [data-pos^=bottom] .bar { width: min(280px, 44vw); }
   #hud [data-pos^=bottom] .bar i { background: linear-gradient(90deg, #2ec4b6, #80ed99); }
   #hud .bar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; }
-  #genie { position: fixed; transform: translate(-50%, -100%); max-width: min(300px, 76vw); padding: 8px 14px; border-radius: 16px; background: #f6f0ffee; color: #1c1433; font-weight: 600; font-size: 14px; text-align: center; pointer-events: none; overflow-wrap: anywhere; box-shadow: 0 4px 18px #0006; }
+  #genie { position: fixed; transform: translate(-50%, -100%); width: max-content; max-width: min(300px, 76vw); padding: 8px 14px; border-radius: 16px; background: #f6f0ffee; color: #1c1433; font-weight: 600; font-size: 14px; text-align: center; pointer-events: none; overflow-wrap: anywhere; box-shadow: 0 4px 18px #0006; }
   #genie::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #f6f0ffee; }
-  #prompt { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: 80vw; padding: 8px 18px 8px 10px; border: 3px solid #3b2b52; border-radius: 99px; background: #fff8e7; color: #3b2b52; font: inherit; white-space: nowrap; touch-action: none; animation: pop .2s ease-out; }
+  #prompt { position: fixed; left: 50%; bottom: calc(76px + var(--foot, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: 80vw; padding: 8px 18px 8px 10px; border: 3px solid #3b2b52; border-radius: 99px; background: #fff8e7; color: #3b2b52; font: inherit; white-space: nowrap; touch-action: none; animation: pop .2s ease-out; }
   #prompt b { min-width: 26px; padding: 2px 6px; border-radius: 8px; background: #ffd166; }
   /* on touch a separate prompt sits above the thumb buttons, away from the middle of the screen */
-  body.touch #prompt { left: auto; right: 14px; transform: none; bottom: 206px; padding: 12px 22px; }
-  #emotes { position: fixed; right: 14px; bottom: 280px; display: flex; gap: 8px; }
+  body.touch #prompt { left: auto; right: 14px; transform: none; bottom: calc(206px + var(--foot, 0px)); padding: 12px 22px; }
+  #emotes { position: fixed; right: 14px; bottom: calc(280px + var(--foot, 0px)); display: flex; gap: 8px; }
   .btn.small { width: 58px; height: 58px; font-size: 12px; }
   .btn.emote { background: #2e7d5bcc; }
   #toasts { position: fixed; top: 22%; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
   #toasts div { background: #14102bd9; border: 1px solid #ffd16688; border-radius: 99px; padding: 6px 16px; max-width: 90vw; animation: pop .25s ease-out; }
   @keyframes pop { from { transform: scale(.7); opacity: 0; } }
+  #site { position: fixed; top: 15%; left: 50%; transform: translateX(-50%); max-width: 92vw; padding: 6px 16px; border: 1px solid #ffd16688; border-radius: 99px; background: #14102bd9; font-size: 14px; white-space: nowrap; pointer-events: none; }
+  #help { position: fixed; top: calc(15% + 46px); left: 50%; transform: translateX(-50%); display: grid; gap: 2px; width: max-content; max-width: min(420px, 88vw); padding: 12px 20px; border: 3px solid #3b2b52; border-radius: 16px; background: #ffd166; color: #2b1d3a; font-size: 17px; text-align: center; text-shadow: none; pointer-events: none; box-shadow: 0 6px 22px #0007; animation: help .45s cubic-bezier(.3, 1.6, .5, 1); }
+  #help[hidden] { display: none; }
+  #help span { font-size: .85em; font-weight: 600; }
+  @keyframes help { from { opacity: 0; transform: translateX(-50%) scale(.6); } }
+  @media (prefers-reduced-motion: reduce) { #help { animation: none; } }
   #crosshair { position: fixed; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; border: 2px solid #fffc; border-radius: 50%; box-shadow: 0 0 4px #000a; pointer-events: none; }
   #crosshair::after { content: ''; position: absolute; left: 5px; top: 5px; width: 4px; height: 4px; border-radius: 50%; background: #fff; }
   #touch { position: fixed; inset: 0; pointer-events: none; }
-  #stick { position: fixed; left: 90px; top: calc(100% - 100px); width: 112px; height: 112px; margin: -56px; border-radius: 50%; border: 2px solid #fff4; background: #0003; opacity: .7; }
+  #stick { position: fixed; left: 90px; top: calc(100% - 100px - var(--foot, 0px)); width: 112px; height: 112px; margin: -56px; border-radius: 50%; border: 2px solid #fff4; background: #0003; opacity: .7; }
   #stick.on { opacity: 1; }
   #stick i { position: absolute; left: 32px; top: 32px; width: 44px; height: 44px; border-radius: 50%; background: #fffa; }
-  #buttons { position: fixed; right: 14px; bottom: 18px; display: flex; flex-flow: row-reverse wrap-reverse; gap: 12px; width: 180px; }
+  #buttons { position: fixed; right: 14px; bottom: calc(18px + var(--foot, 0px)); display: flex; flex-flow: row-reverse wrap-reverse; gap: 12px; width: 180px; }
   .btn { pointer-events: auto; touch-action: none; width: 72px; height: 72px; border-radius: 50%; border: 2px solid #fff6; background: #14102b99; color: #fff; font: inherit; font-size: 13px; }
   .btn.act { width: 88px; height: 88px; padding: 4px; overflow: hidden; background: #b5305acc; }
   #markers { position: fixed; inset: 0; pointer-events: none; }
@@ -54,16 +60,18 @@
   #markers span { flex: none; font-size: 11px; white-space: nowrap; }
   .btn.on { background: #ffd166; color: #14102b; }
   body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { bottom: auto; top: 58px; left: 12px; transform: none; align-items: flex-start; text-align: left; }
-  body.touch [data-pos=bottom-right] { bottom: 190px; }
+  body.touch [data-pos=bottom-right] { bottom: calc(190px + var(--foot, 0px)); }
   @media (max-width: 600px) {
     html, body { font-size: 13px; }
     [data-pos=center] { font-size: 20px; }
+    #site { top: 38px; padding: 4px 12px; font-size: 12px; }
+    #help { top: 92px; font-size: 14px; }
     /* narrow screens: corners drop below the boss bar, and touch HUD sits above the thumbs */
     [data-pos=top-left], [data-pos=top-right] { top: 64px; }
-    body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { top: auto; bottom: 196px; }
+    body.touch [data-pos=bottom], body.touch [data-pos=bottom-left] { top: auto; bottom: calc(196px + var(--foot, 0px)); }
   }
-  .editing :is(#hud, #genie, #prompt, #touch, #crosshair, #markers) { display: none !important; }
-  #errors { position: fixed; left: 8px; right: 8px; bottom: 8px; background: #5c0f1fee; border-radius: 8px; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; pointer-events: none; }
+  .editing :is(#hud, #genie, #site, #help, #prompt, #touch, #crosshair, #markers) { display: none !important; }
+  #errors { position: fixed; left: 8px; right: 8px; bottom: calc(8px + var(--foot, 0px)); background: #5c0f1fee; border-radius: 8px; padding: 8px 12px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; pointer-events: none; }
 </style>
 <script src="/engine/early.js"></script>
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
@@ -80,6 +88,8 @@
 <div id="toasts"></div>
 <button id="prompt" type="button" hidden><b>E</b><span></span></button>
 <div id="genie" hidden></div>
+<div id="site" hidden></div>
+<div id="help" role="status" hidden><b>Help the genie build while you wait!</b><span>Your effort helps her build faster.</span></div>
 <div id="touch" hidden><div id="stick"><i></i></div><div id="buttons"></div><div id="emotes" hidden></div></div>
 <div id="errors" hidden></div>
 <script type="module" src="/engine/boot.js"></script>

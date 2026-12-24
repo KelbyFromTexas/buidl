@@ -384,6 +384,59 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
   reflection/indirect-light probe for PBR materials. This is not a skybox, ray tracing or global illumination. It does not
   replace background, fog, existing direct lighting or gameplay; pass `null` to restore the previous environment.
   For deliberately toon-shaded scenes, keep using `world.kit.toon` unless the requested art direction calls for PBR.
+- For physically based 3D environments, opt into restrained screen-space contact grounding with
+  `world.graphics.configure({ ambientOcclusion:true, occlusionRadius:.75, occlusionStrength:.4 })`.
+  It samples the rendered scene's depth to darken nearby geometry around seams, corners and contact
+  points; it is approximate, not ray tracing, baked AO, or global illumination. Radius is in world units
+  (.15–2.5), strength 0–.7. It uses 12 taps at high, 6 at balanced, and is disabled at low, in
+  staged handoff, or without HDR buffer support. The effect bounds render resolution to 3.15 million
+  pixels at high and 1.57 million at balanced; cost is visual only. For illustrative, flat or
+  highly transparent styles, omit it or keep strength low. `world.graphics.get()` reports
+  `occlusionRequested`, `ambientOcclusion` (allowed), `occlusionActive` (rendered) and `occlusionTaps`.
+  Normal maps, under-object lighting and genuinely authored shadows still matter.
+- For high-detail 3D scenes on balanced/high devices, `world.graphics.configure({spatialUpscale:true,
+  renderScale:.75, upscaleStrength:.28})` renders a smaller internal image then presents it at the bounded
+  display resolution using bilinear spatial reconstruction and neighborhood-limited contrast sharpening.
+  `renderScale` is .6–1, `upscaleStrength` is 0–.5. Auto reduces render resolution before lowering the tier.
+  `pixelRatio` describes scene input, `displayPixelRatio` describes intended output, and `upscaleActive`
+  indicates a rendered pass. Low, staged, or unsupported HDR contexts fall back to ordinary rendering;
+  the spatial-only path copies the reduced, normally tone-mapped framebuffer on the GPU to retain authored colors. The spatial filter uses no temporal history, motion vectors or AI. It is **not TAA, TSR, DLSS or FSR**.
+  At strength 0 the filter only performs bilinear spatial upscale. It cannot recover missing detail.
+- Projected size LOD: `world.graphics.trackLOD(root,{radius:2,levels:[{object:near,pixels:Infinity},
+  {object:medium,pixels:100},{object:far,pixels:40}]})`. Radius is local to the root and scaled with its
+  world transform, with optional local Vector3 `center`. The threshold uses projected **scene-buffer
+  pixels**, camera zoom and tier, with hysteresis. Existing distance-based tracks remain unchanged.
+  For **unmodified**, opaque decorative Box/Plane/Sphere/Cylinder/Cone/Torus primitives, the simpler
+  `world.graphics.trackPrimitiveLOD(root,original,{static:true,screenPixels:[90,42]})` builds bounded
+  reduced-segment representations, keeps the original direct child and exact local bounds, and returns
+  true only if useful levels are generated. Use a separate deterministic collision root and do not
+  animate or edit these visual children without first calling `untrackLOD(root)`. This is not arbitrary
+  mesh decimation or a loader for rigged/alpha/custom-shader/modified meshes.
+- Static instancing: `world.graphics.batchStaticDecor(root,meshes,{static:true})` accepts 2–256 visible,
+  opaque, direct sibling meshes with the **same** geometry, material and render flags. The returned
+  InstancedMesh renders their existing local matrices in one batch; original mesh identities and
+  transforms/collision data stay intact and only their visibility is changed. Call
+  `releaseStaticDecor(root)` before editing/animating/removing those meshes. Unsupported groups return
+  null without changes. This does not automatically batch gameplay objects, skinned meshes, translucent
+  materials or per-object shader hooks. Generated LOD/batch counts are diagnostics, not measured FPS.
+- `world.streamTexture({low,balanced,high,role:'color',repeat:1})` accepts existing library PNG/JPEG/WebP
+  IDs of **the same authored image** at low (max 512px), balanced (max 1024px) and high (max 2048px).
+  The low image is requested first, then only the selected tier variant; it keeps one stable texture
+  identity and role-correct color space (`normal`, `roughness`, `metalness`, `ao`, `linear` are linear).
+  Changing quality restores the cached low fallback while requesting a higher appropriate image;
+  stale decodes are discarded. At most 32 streams and two image loads run together. Source bytes are
+  standard image files with network compression, not GPU-block transcodes. `textureStreamStatus()`
+  reports streams, active/queued requests, tier counts and estimated base decoded bytes (excludes
+  mip overhead and cached low CPU memory). Load/size failures use the best available lower image.
+- Authors with **already transcoded** GPU blocks can call
+  `world.graphics.compressedTexture({format:'bc1',width:128,height:128,role:'linear',mips,fallback})`.
+  Supported descriptors: BC1, BC3, ETC2 RGB/RGBA and ASTC 4x4 (`'bc1'|'bc3'|'etc2-rgb'|'etc2-rgba'|'astc-4x4'`).
+  Role is `'linear'` or `'color'`; dimensions power-of-two 4–2048; each mip is an exact-size Uint8Array,
+  either base-only or the complete pyramid. The actual WebGL extension and color role must be supported
+  or the original fallback Texture is returned. Creation is bounded to 16 MiB owned blocks and 32 textures;
+  `releaseCompressedTexture(texture)` frees only an owned compressed resource.
+  See `graphics.get().diagnostics.textureCompression` for the exact advertised formats/roles. No KTX2/Basis
+  web-worker transcoder, raw KTX upload, automatic GPU conversion or weakened sandbox permissions.
 - Art direction: preserve silhouette and visual contrast; use a limited material family, a dominant key and gentle fill,
   atmospheric depth, authored landmarks and just enough surface detail to read from the normal camera. Make the game
   readable with bloom and shadows off. Test real screenshots and compact viewport without claiming native GPU speed.
@@ -393,8 +446,8 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
 These APIs are optional and do not change existing games. The asset library is free for commercial use: pinned, same-origin CC0 model and image files load only when referenced. They are separate from a player's private asset library. Use exact stable IDs and match the requested art style; do not invent assets or assume the library contains every genre.
 
 - `world.curated.list()` returns the immutable curated manifest (IDs, license, provenance, size and dimensions).
-- `world.curated.model('barrel-03'|'utility-box-02'|'metal-toolbox', {at:[x,z], y, height, scale, rot, solid, add, onLoad})` returns an immediate group; the model fills in asynchronously. Collision is opt-in, with deterministic manifest dimensions; the default is decorative. `world.curated.release(root)` releases that instance; reuse where possible.
-- `world.curated.texture('concrete-damaged-color'|'concrete-damaged-normal'|'concrete-damaged-roughness'|'concrete-damaged-ao', {repeat, pixels})` returns an immediate texture with the correct role/color space; share maps across surfaces. `world.curated.status()` reports counts by readiness, and `world.curated.ready()` resolves when outstanding loads settle. Do not block setup or shared simulation on network-dependent assets.
+- `world.curated.model(id, {at:[x,z], y, height, scale, rot, solid, add, onLoad})` returns an immediate group using an exact model ID from world.curated.list(); the model fills in asynchronously. Collision is opt-in, with deterministic manifest dimensions; the default is decorative. `world.curated.release(root)` releases that instance; reuse where possible. The manifest's rigged entries expose only explicit supported clips; use `world.curated.play(root,clip,{loop:true,speed:1})` and `world.curated.stop(root)` for independent cosmetic animation (not movement/collision). The CC0 `quaternius-mannequin` is a stylized articulated asset, not a photoreal character.
+- `world.curated.texture(id, {repeat, pixels})` returns an immediate texture with the correct role/color space; share maps across surfaces. `world.curated.status()` reports counts by readiness, and `world.curated.ready()` resolves when outstanding loads settle. Do not block setup or shared simulation on network-dependent assets.
 - `world.surfaces.material('concrete'|'concreteStained'|'paintedSteel'|'rustedSteel'|'bareSteel'|'ceramicTile'|'rubberFloor'|'dampConcrete'|'safetyStripe', {wear, meters, detail, color, maps})` provides aged PBR material families. Use metre-scaled geometry with `world.surfaces.meterUV(geometry)` for box or plane geometry. Use the shared concrete scan where appropriate; original procedural maps provide a fallback. See the [industrial surface guide](../docs/INDUSTRIAL-SURFACES.md).
 - `world.interiorLighting.configure({preset:'facility', ambient, fog, exposure})` adds opted-in indoor fill, fog, environment lighting and bounded local practicals. `world.interiorLighting.fixture({at:[x,y,z], direction:[dx,dy,dz], style:'fluorescent'|'warm'|'emergency', intensity, range, shadow, visible})` creates a fixture object. `setPower(root,on)` controls a fixture's local presentation and `remove(root)` releases it; the runtime selects a few nearby light sources, never a light per decorative lamp. Use separate shared state for gameplay effects.
 - `world.facility.build({layout, at:[x,z], cellSize, height, seed, decorate})` builds modular connected interiors. Layout is an array of strings: `S` spawn, `C` corridor, `J` junction, `P` power, `R` storage, `L` lab, `E` exit, `.`/space void. The spawn cell is centered at `at`; all other cells are offset in metres. It returns `{root, anchors, spawn, exit, contains(x,z), remove(), stats}`. Walls/doorways have deterministic collision; set ground rules separately. `remove()` releases the build and its colliders.
@@ -404,13 +457,15 @@ The `underground-facility` starting world demonstrates these pieces together wit
 
 ## Opt-in large worlds (up to 1,000 square miles)
 
-For explicit open-world requests, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
+New web projects already start in a bounded, streamed open field. For explicit open-world requests beyond or changing that foundation, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
 
 - `world.bounds` is not needed: use `terrain.bounds`, `terrain.contains(x,z)`, `terrain.heightAt(x,z)`, `terrain.chunkAt(x,z)`, `terrain.describeChunk(cx,cz)`, `terrain.stats()`, `terrain.dispose()`. Height samples and collision work whether or not graphics are resident. Keep positions in absolute metres. Camera/world positions remain 64-bit JS; tile meshes are local and only a bounded neighborhood is drawn.
 - `terrain.regions` lazily supplies authored/scattered props. Use `register({id,at:[x,z],kind:'tree'|'rock'|'box'|'marker'|'curated',size:[w,h,d],asset,solid,persistent})`, `scatter({id,kind,count,size,scale,biomes})`, `patch(id,{removed,activated,value})`, `snapshot()`, `restore(data)`, `stats()`. Only near colliders and bounded local visual groups exist; explicitly save the sparse snapshot with the game's own save logic and validate shared changes. Distant props are not globally simulated.
 - Use `terrain.update([x,z])` after a safe deliberate fast travel; set player Y from `terrain.heightAt`, reset velocity, and choose destinations inside bounds. The runtime streams during traversal, primes regional colliders before motion, constrains the local character at finite edges, and disposes terrain and region resources on replacement. Explicit player/vehicle logic and non-player objects remain the game's responsibility.
 - `world.interest.configure({enabled:true,avatarDistance:300,thingDistance:250,hysteresis:.15})` filters local rendering of distant avatars and optionally decorative `world.thing` specs with `interest:'decorative'`. Does not suppress state, host ticks, commands, saves or room events. Global positions and the existing 24-seat room cap remain unchanged.
 - A bounded spatial index accelerates world AABB queries without changing ordered collision semantics. The legacy small-world Rapier terrain is a fixed local patch, so `physics:true` is not compatible with this streamed terrain today; use the analytic character controller and explicit local collision proxies.
+
+The `baseHeight` option (default 12 m, range –1000 to 1000) and `appearance` (`'meadow'` or `'natural'`) option select base elevation and terrain palette independently of streaming. Set `relief:0,baseHeight:0,appearance:'meadow'` for the universal flat starting field. Existing builds retain their previous terrain defaults.
 
 The [large-world terrain](../docs/PUMP-ENGINE-LARGE-WORLD-TERRAIN.md), [regions](../docs/PUMP-ENGINE-LARGE-WORLD-REGIONS.md), [spatial precision](../docs/LARGE-WORLD-SPATIAL.md), [local interest](../docs/PUMP-ENGINE-LARGE-WORLD-INTEREST.md) and [expedition](../docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) guides cover limits and examples.
 
@@ -479,6 +534,40 @@ on the host or only after a local input).
 - `kit.toon(color, opts)`: the kit's cel shaded material; use it for your own meshes so they match.
 - `kit.isFree(x, z, radius)`: true when nothing the kit placed is that close.
 
+## The Forge: solid models with skeletons, movements and behaviour
+Use it for anything that must be recognised: creatures, people, bosses, robots, weapons, vehicles, buildings, props. Never build
+those from a pile of boxes, cylinders and spheres. A library model (or one made in the Forge studio) needs no recipe.
+
+`world.forge(recipe, { at: [x, z], y, rot, scale, height, triangles, clips })` makes the model here, from code, and returns a Group standing on
+the ground. Every part becomes one closed, connected surface. `object.userData.play('walk')` changes its movement. Make each once at start, not in update.
+- recipe: `{ name, rig, triangles, materials: { fur: { color, metal, rough, glow, alpha } }, parts: [{ name, mat, bone, mirror, shapes: [...] }], joints }`.
+  Metres, y up, standing on y = 0, FACING +z, its own left is +x. triangles: 1500 to 6000 for most things, at most 30000.
+- shapes join smoothly: every shape takes `blend` (metres), `cut: true` (carve away), `mirror: true` (copy at -x), `color`, `at`, `rot` (degrees).
+  `ball {size:[w,h,d]}`, `limb {a,b,r,r2}`, `tube {points:[[x,y,z,radius],...]}`, `box {size,round,taper}`, `cylinder {r,r2,h,round}`,
+  `torus {r,r2}`, `lathe {points:[[radius,y],...]}`, `extrude {points:[[x,y],...],depth,round}`.
+- Living things: one body part of tubes and limbs along real anatomy (blend 0.03 to 0.12), then muscles, brow, muzzle, ears, claws. Machines and
+  buildings: many named parts with rounded edges and panel lines made with cuts. Eyes, armour and clothes are parts of their own.
+- rig: null, `humanoid`, `robot`, `quadruped`, `feline`, `canine`, `bird`, `insect`, `dragon`, `serpent`, `vehicle`, `custom`. The skeleton is fitted and the
+  skin follows it. `joints: { head: [x,y,z] }` moves a joint that would miss the body. Feet do not slide in walk, run and sprint.
+- Movements by skeleton, such as idle, walk, run, sprint, jump, attack, hit, death, interact, celebrate; fly and glide with wings.
+
+```js
+const wolf = { name: 'Wolf', rig: 'canine', triangles: 4000, materials: { fur: { color: '#6b6f78', rough: 0.9 } }, parts: [{ name: 'body', mat: 'fur', shapes: [
+  { type: 'tube', blend: 0.08, points: [[0, 0.68, -0.42, 0.15], [0, 0.7, 0.28, 0.19], [0, 0.99, 0.64, 0.11]] },
+  { type: 'limb', blend: 0.05, a: [0, 0.98, 0.66], b: [0, 0.92, 0.9], r: 0.1, r2: 0.045 },
+  { type: 'tube', mirror: true, blend: 0.05, points: [[0.13, 0.6, 0.32, 0.075], [0.13, 0.32, 0.3, 0.045], [0.13, 0.03, 0.36, 0.04]] },
+  { type: 'tube', mirror: true, blend: 0.05, points: [[0.13, 0.6, -0.42, 0.095], [0.13, 0.34, -0.36, 0.05], [0.13, 0.03, -0.42, 0.04]] }] }] };
+world.forgeEntity({ id: 'wolf-1', recipe: wolf, kind: 'wildlife', x: 6, z: -4, speed: 4.5, shy: 5, roam: 12 });
+```
+
+`world.forgeEntity({ id, kind, model: '<library id>' or recipe, height, x, z, rot, scale, ... })` gives it a life that everyone in the room shares. Kinds:
+`static`, `physics` (carry and throw), `player` (everyone looks like it), `enemy` (health, speed, sight, reach, damage, rate, roam, respawn, points),
+`npc` (says, roam), `wildlife` (speed, shy, roam), `companion` (speed, gap), `vehicle` (speed, turn, seat), `weapon` (damage, reach, rate),
+`collectible` (points, reach, respawn), `destructible` (health, points, respawn), `platform` (path, seconds), `machine` (label, range).
+- Movements follow states by themselves. Your own: `states: { idle: { clip: 'idle', loop: true }, bite: { clip: 'attack', seconds: 0.8, events: [{ at: 0.4, sound: 'hit' }] } }`,
+  `rules: [{ from: '*', to: 'bite', when: 'attack', priority: 50, blend: 0.1 }]`. Facts for `when`: speed, ground, near, jump, attack, hurt, dead, use, health, time.
+- An add-on called `forge-...` was made in the studio: change its numbers and options, keep its `model` id.
+
 ## Rules that keep a game working
 - Move things by `dt`, not per frame.
 - `onFrame((dt, world) => {})`: runs every frame on every player, for looks.
@@ -534,3 +623,23 @@ world.hud.text('score', 'Crystals ' + result.state.balance);
 ```
 
 Use the existing gameplay acceptance contract, including input, real state changes and visible outcomes. The Crystal Relay starter (`games-templates/mod-trail/game.js`) wires collectible, quest and grading mods into a real scene and retry loop. All module-level behavior and the catalog are tested; individual mod tests do not certify game-specific art, collision, networking or a whole playable title.
+
+### Photographed surfaces (CC0, streamed on demand)
+`world.surfaces.scan(kind,{meters?,color?,fallbackColor?,normalStrength?})` returns a reusable MeshStandardMaterial. Select one of `meadow-grass`, `forest-floor`, `rock-surface`, `road-asphalt`, `masonry-brick`, `timber-planks`, `desert-sand`, `winter-snow`, or `concrete-damaged`. Each loads a fixed verified 1K color, tangent-space normal, roughness and AO set from the local curated library. `meters` is the metres spanned by a single UV repeat (defaults to the real scan tile size); one material can be shared between matching meshes. Optional `color` is a 0xRRGGBB tint after loading, `fallbackColor` applies before/failure, `normalStrength` is 0–2. No geometry or collision depends on texture readiness. The material reports `userData.scanStatus`; if one map fails, the fallback remains. Use UVs with real proportions. Avoid loading every set at once (32 texture variant budget).
+
+`world.largeWorld.build({surface:'meadow-grass', ...})` selects an optional photographed ground surface with metre-calibrated, cross-chunk UVs. Optional surfaceTint is a 0xRRGGBB material tint. Leave it out for the original procedural vertex palette. All existing terrain heights, boundaries and streaming limits are unchanged.
+
+### Approved public internet data
+`await world.data.get('encyclopedia',{topic:'Saturn'})` requests a short public encyclopedia excerpt from the server broker. `await world.data.get('weather',{lat:29.76,lon:-95.37})` can request current conditions for a fixed public game location **only if the operator enables that source**. No direct URLs, headers, secrets or arbitrary HTTP methods. Use these in an active game after setup, not in a synchronous required gameplay path, and always handle failure. Never use player private content or player geolocation. No live access in headless, staged or editor frames. The response is `{ok:true,source,fetchedAt,expiresAt,attribution:{name,url,license},data}` or `{ok:false,error}`. Display the attribution and observation/fetch time with visible information; treat text as plain text, never execute it. Cache values until expiry, show last-known or fictional fallback offline; do not use externally fetched data to decide authoritative scores or purchases.
+
+## Premium visual systems (presentation only)
+
+Choose a coherent scene direction. The following are opt-in; old versions retain their style. They do not alter movement, collision, saved state, multiplayer authority or game RNG.
+
+- **Environment lighting:** `world.lighting.configure({preset:'daylight'|'dusk'|'studio'|'facility',direction:[x,y,z],intensity,ambient,indirect,shadows,distance,softness,environment})` installs the native two-cascade local sun plus an analytic cached HDR environment and gentle fill. Do not combine with another sun from kit.sky. Use world.sky for background-only or world.atmospherics. Request a local shadow distance (12–250m), not an entire large map.
+- `world.lighting.reflectionZone({at:[x,y,z],size:[w,h,d],preset,intensity,priority})` returns an ID; `removeReflectionZone(id)`. Camera selects one cached environment, not per-object real-time reflections. `world.surfaces.probe(preset)` returns a cached HDR texture without installing it.
+- `world.lighting.bakedIrradiance({at,size,resolution:[nx,ny,nz],coefficients,intensity,priority})` accepts **authored/baked** L2 SH radiance coefficients (27 RGB scalars per probe, x-fastest, each axis 1–8). It interpolates diffuse lighting spatially; no dynamic bake or ray-traced GI. `world.lighting.applyLightmap(mesh,texture,{channel:1,intensity:1})` applies a genuine baked UV map to a standard material clone; `clearLightmap(mesh)`, `removeIrradiance(grid)`. For quick authored interiors, `world.lighting.bakeStatic({at,size,resolution,sky,ground,samples,bounce,proxies:[{min,max,albedo}]})` computes a deterministic, tightly bounded approximate static diffuse irradiance grid from explicit solid AABB proxies at setup only; not a full light transport solver. See [lighting rig guide](../docs/PUMP-ENGINE-LIGHTING-RIG.md).
+- **Atmosphere:** `world.atmospherics.configure({sunElevation,sunAzimuth,turbidity,cloudCover,wind,fogDensity,fogHeight,fogBase,fogColor})` installs a deterministic analytic sky, bounded procedural clouds and fog. Align lighting direction to sun. `world.atmospherics.fogMaterial(material)` opts a compatible standard material into approximate height haze; `unpatch(material)`. `world.atmospherics.disable()` removes owned sky/fog. `world.atmospherics.precipitation({type:'rain'|'snow'|'none',intensity,wind:[x,z],color})` uses a bounded camera-local visual effect; no gameplay or audio. `world.atmospherics.water({at:[x,y,z],width,length,color,roughness,ripple,depth})` returns local decorative dielectric water using Fresnel and analytic sky reflection. It does not implement dynamic scene reflections, swimming or fluid physics. Check exact options and limits in [atmospherics guide](../docs/PUMP-ENGINE-ATMOSPHERICS.md).
+- **Terrain:** `world.largeWorld.build({areaSquareMiles:1000,terrainBlend:{distance:120},vegetation:{density:56,rings:2,cellsPerUpdate:2}})` blends three real scanned PBR families in the near field, fades into existing terrain palette, and streams deterministic instanced grass cells. Do not use terrainBlend and a single surface together. Lower graphics tier reduces the local window; no colliders, shared state or random-game state change. Exclude roads, pads and water using up to 64 `vegetation.exclusions:[{at:[x,z],size:[width,length]}]` rectangles. See `terrain.stats()` for residency.
+- **Decals:** `world.decals.add({at:[x,y,z],normal:[0,1,0],size:[width,height],kind:'dirt'|'scuff'|'moss'|'impact',opacity:.8,rotation:0,lifetime:0,ground:false})` gives a bounded local visual decal handle; `world.decals.remove(handle)`, `clear()`, `stats()`. Ground-conforming decals sample deterministic terrain; use subtle controlled amounts; no gameplay authority.
+- **Humanoid animation:** `world.anim.configureLocomotion({enabled:true,walkSpeed:1.8,runSpeed:5.2,strideWalk:1.2,strideRun:2.2,footIK:true,motionMatch:true})` uses normalized gait weights, distance-driven stride phase, bounded baked pose matching and terrain-aware ankle/leg placement on built-in avatars. No full motion-capture database or root motion. `world.anim.twoBoneIK(upper,lower,end,target,{pole,minBend,maxBend,weight})` solves a valid direct custom skeletal chain; it changes visual bone rotations, not player collision. See [enhanced locomotion guide](../docs/animation-locomotion.md).
