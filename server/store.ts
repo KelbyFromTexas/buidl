@@ -1,5 +1,7 @@
+import { OPEN_WORLD_TEMPLATE } from '../sdk/starting-world.ts';
 // Games and their versions, as plain files:
 //   <data>/games/<id>/game.json, versions.json, v/<n>.js
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
@@ -19,6 +21,7 @@ export type Game = {
   remixAllowed?: boolean; // legacy missing = yes; new projects opt in
   releaseHistory?: { version: number; at?: number }[]; // only versions actually listed publicly, never draft notes
   cover?: number; // the version its cover picture shows
+  picture?: string; // the owner's own picture, shown instead of the cover: <hash>.<ext>
   likes?: number; plays?: number;
   uses?: Use[]; // packs in it, worked out when it is published
 };
@@ -26,7 +29,8 @@ export type Game = {
 export type Use = { pack: string; title: string; by: string; license: string; share: number; items: string[] }; // items: asset ids and add-on names
 export type Version = { n: number; note: string; at: number; parent?: number; by?: string }; // by: a builder, when it was not the owner
 export type Template = { name: string; title: string; blurb: string };
-type Stored = Version & { wish?: string; summary?: string; remember?: string[] };
+type Stored = Version & { wish?: string; summary?: string; remember?: string[]; restoredFrom?: number };
+const contentParent = (v: Stored) => v.restoredFrom ?? v.parent ?? 0;
 
 export const MAX_CODE_BYTES = 512 * 1024;
 const MAX_VERSIONS = 500;
@@ -42,6 +46,34 @@ function gameDir(id: string): string {
 const gameFile = (id: string) => path.join(gameDir(id), 'game.json');
 const versionsFile = (id: string) => path.join(gameDir(id), 'versions.json');
 const codeFile = (id: string, n: number) => path.join(gameDir(id), 'v', `${n}.js`);
+// Inherited terms are stored outside game.json. Public game responses include
+// only current-release credits, not older/private source or draft provenance.
+// The sidecar follows a game to and from trash.
+const packHistoryFile = (dir: string) => path.join(dir, 'pack-history.json');
+export const readPackHistory = (id: string): Promise<Use[] | null> => readJson<Use[] | null>(packHistoryFile(gameDir(id)), null);
+export const writePackHistory = (id: string, uses: Use[]): Promise<void> => writeAtomic(packHistoryFile(gameDir(id)), JSON.stringify(uses));
+type PackRelease = { version: number; uses: Use[]; terms: Use[] };
+// The public aggregate may combine different terms for different items of one
+// pack. Keep its exact private item terms so a subsequent remix can carry them.
+const packReleaseFile = (id: string) => path.join(gameDir(id), 'pack-release.json');
+export const readPackRelease = (id: string): Promise<PackRelease | null> => readJson<PackRelease | null>(packReleaseFile(id), null);
+/** Private migration input; a removed ancestor may still have its original records. */
+export async function packAncestor(id: string): Promise<{game: Game; history: Use[] | null; seed: string | null} | null> {
+  if (!isId(id)) return null;
+  let dir = gameDir(id);
+  let game = await getGame(id);
+  if (!game) {
+    dir = trashDir(id);
+    game = await readJson<Game | null>(path.join(dir, 'game.json'), null);
+  }
+  if (!game) return null;
+  const history = await readJson<Use[] | null>(packHistoryFile(dir), null);
+  const seed = await readFile(path.join(dir, 'v', '1.js'), 'utf8').catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null; // the oldest version may have been pruned
+    throw err;
+  });
+  return { game, history, seed };
+}
 // Every game.json of a data folder, read once and kept current by saveGame (one process owns the folder).
 const indexes = new Map<string, Promise<Map<string, Game>>>();
 const watchers = new Set<(id: string) => void>();
@@ -89,7 +121,7 @@ export function cleanText(s: unknown, max: number): string {
 }
 
 /** What a new game starts as, and the first one offered. */
-export const DEFAULT_TEMPLATE = 'field';
+export const DEFAULT_TEMPLATE = OPEN_WORLD_TEMPLATE;
 
 export async function listTemplates(): Promise<Template[]> {
   let names: string[];
@@ -116,7 +148,7 @@ export async function listTemplates(): Promise<Template[]> {
 export async function createGame(o: { ownerId: string; title: string; template?: string; remixOf?: string }): Promise<Game> {
   let code!: string;
   let note!: string;
-  let uses: Use[] | undefined;
+  let inherited: Use[] | undefined;
   if (o.remixOf !== undefined) {
     // The source code and the permission governing it must be read together.
     // Disabling remix, publishing, deleting and changing visibility all take this lock.
@@ -129,7 +161,7 @@ export async function createGame(o: { ownerId: string; title: string; template?:
       if (!own && source.remixAllowed === false) throw new HttpError(403, 'The creator has disabled remixing');
       code = await readCode(source.id, own ? 'draft' : 'live');
       note = `Remixed from ${source.id}`;
-      uses = source.uses;
+      inherited = await (await import('./packs.ts')).remixPackHistory(source, code, own);
     });
   } else {
     const template = o.template ?? DEFAULT_TEMPLATE;
@@ -148,12 +180,14 @@ export async function createGame(o: { ownerId: string; title: string; template?:
     title: cleanText(o.title, 80) || 'Untitled game',
     ownerId: o.ownerId,
     ...(o.remixOf !== undefined ? { remixOf: o.remixOf } : {}),
-    ...(uses?.length ? { uses } : {}),
     createdAt: at,
     draft: 1,
     live: null,
     remixAllowed: false,
   };
+  // Even an empty snapshot records that this copy's terms are known. It must
+  // not silently inherit new terms acquired by its source in the future.
+  if (inherited !== undefined) await writePackHistory(id, inherited);
   await writeAtomic(codeFile(id, 1), code);
   await writeAtomic(versionsFile(id), JSON.stringify([{ n: 1, note, at }]));
   await saveGame(game); // last: a game exists once game.json does
@@ -196,14 +230,16 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
   return readFile(codeFile(id, n), 'utf8');
 }
 
-export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number, by?: string): Promise<number> {
+export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number, by?: string, restoredFrom?: number): Promise<number> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     if (base !== undefined && base !== game.draft) throw new HttpError(409, 'The game changed while you were editing');
     if (typeof code !== 'string' || Buffer.byteLength(code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
     const versions = await readVersions(id);
+    if (restoredFrom !== undefined && (!versions.some(v => v.n === restoredFrom) || code !== await readFile(codeFile(id, restoredFrom), 'utf8')))
+      throw new HttpError(409, 'The source revision changed or is no longer available');
     const n = versions.reduce((m, v) => Math.max(m, v.n), 0) + 1;
-    versions.push({ n, note: cleanText(note, 200), at: Date.now(), parent: game.draft, ...meta, ...(by ? { by } : {}) });
+    versions.push({ n, note: cleanText(note, 200), at: Date.now(), parent: game.draft, ...meta, ...(by ? { by } : {}), ...(restoredFrom !== undefined ? { restoredFrom } : {}) });
     // Preserve the previous draft until the new one is durable, as well as the live
     // version. In particular an undo may have made the oldest version the draft.
     const pruned: number[] = [];
@@ -228,12 +264,21 @@ export async function listVersions(id: string): Promise<Version[]> {
   return (await readVersions(id)).map(({ n, note, at, parent, by }) => ({ n, note, at, parent, ...(by ? { by } : {}) }));
 }
 
+/** The live version and every version it was built from. Undone branches are left out. */
+export async function liveLineage(game: Game): Promise<Set<number>> {
+  const out = new Set<number>();
+  if (game.live === null) return out;
+  const byN = new Map((await readVersions(game.id)).map((v) => [v.n, v]));
+  for (let v = byN.get(game.live); v && !out.has(v.n); v = byN.get(contentParent(v))) out.add(v.n);
+  return out;
+}
+
 /** The wishes that led to the current draft, oldest first. Undone branches are left out. */
 export async function wishHistory(id: string, limit = 12): Promise<{ wish: string; summary: string }[]> {
   const game = await mustGet(id);
   const byN = new Map((await readVersions(id)).map((v) => [v.n, v]));
   const out: { wish: string; summary: string }[] = [];
-  for (let v = byN.get(game.draft); v && out.length < limit; v = byN.get(v.parent ?? 0)) {
+  for (let v = byN.get(game.draft); v && out.length < limit; v = byN.get(contentParent(v))) {
     if (v.wish !== undefined) out.unshift({ wish: v.wish, summary: v.summary ?? '' });
   }
   return out;
@@ -244,7 +289,7 @@ export async function projectMemory(id: string, limit = 30): Promise<string[]> {
   const game = await mustGet(id);
   const byN = new Map((await readVersions(id)).map((v) => [v.n, v]));
   const out: string[] = [];
-  for (let v = byN.get(game.draft); v; v = byN.get(v.parent ?? 0)) out.unshift(...(v.remember ?? []));
+  for (let v = byN.get(game.draft); v; v = byN.get(contentParent(v))) out.unshift(...(v.remember ?? []));
   return [...new Set(out)].slice(-limit);
 }
 
@@ -300,6 +345,11 @@ export function publish(id: string, version?: number, verified?: { digest: strin
       throw new HttpError(409, 'The tested draft changed; review and test again');
     const secret = findSecret(code);
     if (secret) throw new HttpError(400, `Not published: the game contains what looks like ${secret}. Anyone could read it. Ask the genie to remove it.`);
+    // Commit attribution and the live revision together. A concurrent remix
+    // must never copy a release with another release's terms.
+    const { uses, terms } = await (await import('./packs.ts')).releasePackUses(game, code);
+    await writeAtomic(packReleaseFile(id), JSON.stringify({ version: n, uses, terms } satisfies PackRelease));
+    if (uses.length || game.uses !== undefined) game.uses = uses;
     const previousLive = game.live, wasListed = game.live !== null && !game.unlisted;
     game.live = n;
     recordListedRelease(game, previousLive, wasListed);
@@ -313,13 +363,6 @@ export function publish(id: string, version?: number, verified?: { digest: strin
       game.slug = slug;
       await saveGame(game);
     });
-  });
-}
-
-export function setUses(id: string, uses: Use[]): Promise<void> {
-  return withLock(`game:${id}`, async () => {
-    const game = await mustGet(id);
-    if (JSON.stringify(game.uses ?? []) !== JSON.stringify(uses)) await saveGame({ ...game, uses });
   });
 }
 
@@ -419,6 +462,21 @@ export function restoreGame(id: string, ownerId: string): Promise<Game> {
 }
 
 export const coverFile = (id: string) => path.join(gameDir(id), 'cover.png');
+export const pictureFile = (id: string, picture: string) => path.join(gameDir(id), `picture-${picture}`);
+/** The owner's own picture, or null to go back to the automatic one. Publishing never replaces it. The caller has checked the bytes. */
+export function setPicture(id: string, picture: { bytes: Buffer; ext: string } | null): Promise<Game> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    const before = game.picture;
+    if (picture) {
+      game.picture = `${createHash('sha256').update(picture.bytes).digest('hex').slice(0, 16)}.${picture.ext}`;
+      await writeAtomic(pictureFile(id, game.picture), picture.bytes);
+    } else delete game.picture;
+    await saveGame(game);
+    if (before && before !== game.picture) await rm(pictureFile(id, before), { force: true }).catch(() => {});
+    return game;
+  });
+}
 /** Kept only if that version is still the live one: a slow picture must not cover a newer release. */
 export function setCover(id: string, n: number, png: Buffer): Promise<void> {
   return withLock(`game:${id}`, async () => {

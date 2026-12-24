@@ -5,6 +5,7 @@ import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
+import { POOL } from './ledger.ts';
 import type { Ledger, Purse, Spender } from './ledger.ts';
 import { takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
@@ -18,8 +19,11 @@ import { redactDiagnostic, resolveWishContext, wishRequest } from './wish-contex
 import { studioBriefContext } from './studio-brief.ts';
 import { cleanTweaks } from '../engine/tweaks.js';
 import { checkSyntax } from './syntax.ts';
+import type { FeedbackBlocked } from './board.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
+import { RESTING } from './tester-words.ts';
 import type { GameplayReport } from '../genie/gameplay-playtest.ts';
+import type { ForgeInput, ForgeTask } from '../genie/forge.ts';
 
 export type GenieEvent = RunEvent;
 
@@ -31,14 +35,16 @@ export type GenieModule = {
   drawPicture?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
   makeEffect?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
   photograph?(assetId: string): Promise<Buffer | undefined>;
+  forge?(mode: 'api' | 'claude-cli', task: ForgeTask, o: ForgeInput, signal: AbortSignal, purse?: Purse): Promise<Record<string, unknown>>;
+  condense?(mode: 'api' | 'claude-cli', prompt: string, max: number, signal: AbortSignal, purse?: Purse): Promise<string>;
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal, spec?: TestSpec): Promise<Playtest & { screenshot?: Buffer; players?: number; messages?: Record<string,number> }>;
   grantWish(o: {
-    gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
+    gameId: string; code: string; wish: string; researchWish?: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
     requiredGameplay?: boolean; studioContext?: string; studioStage?: StudioStageContext;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
-  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true }>;
+  }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true; researchOnly?: true }>;
 };
 export type GenieLoader = () => Promise<GenieModule | null>;
 
@@ -63,10 +69,13 @@ async function tokenNote(gameId: string): Promise<string | undefined> {
 
 export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
+  unlimited?: Set<string>; // accounts with no daily limit
+  feedbackBlocked?: FeedbackBlocked; // trusted social visibility policy for references
 };
 
-/** `builder`: somebody the owner builds with. Their wishes are only ever paid from the game's budget. */
-export type Payer = Spender & { builder?: true };
+/** `builder`: somebody the owner builds with. Their wishes are only ever paid from the game's budget.
+ *  `pool`: somebody who wishes for free, only ever paid from what the main token earned. */
+export type Payer = Spender & { builder?: true; pool?: true };
 /** Trusted server-side roadmap metadata, never accepted from a raw wish request. */
 export type DetachedRunOptions = { studioStage?: StudioStageContext; studioBrief?: StudioBrief };
 /** The execution core is independent of HTTP. Only the streaming adapter
@@ -100,7 +109,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
   const journal = new WishRunLog();
   const applyingGames = new Set<string>(); // an approved candidate is an exclusive draft mutation
   function hold(game: Game, kind: 'wish' | 'plan', text: string, by?: Payer): Purse | undefined {
-    const purse = ledger.hold(game.id, kind, text, undefined, by) ?? undefined;
+    const purse = ledger.hold(by?.pool ? POOL : game.id, kind, text, undefined, by) ?? undefined;
     if (!purse && by?.builder) throw new HttpError(403, 'This game has no budget for wishes by builders');
     return purse;
   }
@@ -174,7 +183,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         if (!current || current.ownerId !== user.id) throw new HttpError(404, 'No such game');
         if (current.draft !== tracked!.base) throw new HttpError(409, 'The draft changed. Review your roadmap.');
       }
-      const ctx = tracked ? await interruptible(abort.signal, () => resolveWishContext(game, user.id, tracked)) : undefined;
+      const ctx = tracked ? await interruptible(abort.signal, () => resolveWishContext(game, user.id, tracked, o.feedbackBlocked)) : undefined;
       // Private owner brief and optional deterministic mentor material are
       // isolated from builders/delegated keys. Keep the brief separate from
       // the raw wish so direct/no-model route matches remain eligible.
@@ -194,7 +203,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         purse = ledger.hold(game.id, 'wish', text, undefined, by, true) ?? undefined;
         if (!purse) throw new HttpError(402, 'An enabled funded project budget is required for this roadmap');
       } else purse = hold(game, 'wish', text, by);
-      await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
+      await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall, !detached && o.unlimited?.has(user.id)));
       abort.signal.throwIfAborted();
       transport?.open();
       const transmit = (e: GenieEvent) => transport?.transmit(safeRunEvent(e));
@@ -222,7 +231,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           abort.signal.throwIfAborted();
           acceptingEvents = true;
           return module.grantWish({
-            gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), history, memory, tokenSettings,
+            gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), researchWish: text, history, memory, tokenSettings,
             ...(tracked?.intent === 'new-game' || studioStage?.firstPlayable === true ? {requiredGameplay:true} : {}),
             ...(studioContext ? {studioContext} : {}), ...(studioStage ? {studioStage} : {}),
             assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
@@ -245,7 +254,17 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         // JavaScript. Review and direct-apply use the same validation.
         if (typeof result.code !== 'string' || Buffer.byteLength(result.code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
         checkSyntax(result.code);
-        if (tracked?.review && receipt) {
+        if (result.researchOnly === true) {
+          // A source-only request produces no candidate, no new draft revision,
+          // no board release, and no hot-update message. Never accept changed
+          // code disguised as research-only output.
+          if (result.code !== await readCode(game.id, tracked?.base ?? game.draft)) throw new HttpError(400, 'Research-only output cannot modify game code');
+          abort.signal.throwIfAborted();
+          settle();
+          const event = { type: 'done' as const, summary };
+          if (receipt) journal.finish(receipt, 'done', event);
+          transmit(event);
+        } else if (tracked?.review && receipt) {
           settle();
           const event = { type: 'review' as const, summary, ...(result.partial === true ? {partial:true as const} : {}) };
           journal.finish(receipt, 'review', event, { code: result.code, summary, tweaks, remember });
@@ -267,7 +286,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         }
       } catch (err) {
         acceptingEvents = false;
-        const event = { type: 'error' as const, message: redactDiagnostic(cleanText((err as Error)?.message, 500)) || 'The wish failed' };
+        const event = { type: 'error' as const, message: redactDiagnostic(cleanText((err as Error)?.message, 700)) || 'The wish failed' };
         if (receipt) journal.finish(receipt, failurePhase(), event);
         transmit(safeRunEvent(event));
       }
@@ -276,7 +295,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       // a bounded history scan that could omit the requested ID.
       return receipt ? journal.get(game.id, user.id, receipt.id).receipt : undefined;
     } catch (e) {
-      if (receipt && receipt.status === 'working') journal.finish(receipt, failurePhase(), { type: 'error', message: redactDiagnostic(cleanText((e as Error).message, 500)) || 'The wish failed' });
+      if (receipt && receipt.status === 'working') journal.finish(receipt, failurePhase(), { type: 'error', message: redactDiagnostic(cleanText((e as Error).message, 700)) || 'The wish failed' });
       // Detached callers consume the terminal receipt whenever the run was
       // journaled. Before creation they receive a typed/safe preflight error.
       if (detached && receipt) return journal.get(game.id,user.id,receipt.id).receipt;
@@ -387,7 +406,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, screenshot: r.screenshot?.toString('base64') };
       } catch (err) {
         console.error('playtest:', err);
-        throw new HttpError(502, 'The bot could not play this game');
+        throw new HttpError(502, (err as Error).message === RESTING ? RESTING : 'The bot could not play this game');
       } finally {
         testing.delete(user.id);
       }
@@ -408,6 +427,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           if (module?.playtest) result = await module.playtest(code, AbortSignal.any([signal, AbortSignal.timeout(90_000)]), spec);
         } catch (error) {
           if (signal.aborted) throw error;
+          if ((error as Error).message === RESTING) throw new HttpError(503, RESTING);
           // A broken/missing runner is not a game failure, nor a passing test.
         }
         signal.throwIfAborted();
@@ -428,11 +448,11 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
         abort.signal.throwIfAborted();
         purse = hold(game, 'plan', text, by);
-        await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
+        await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall, o.unlimited?.has(user.id)));
         return await interruptible(abort.signal, () => module.plan!(text, abort.signal, purse));
       } catch (err) {
         if (err instanceof HttpError) throw err;
-        throw new HttpError(502, redactDiagnostic(cleanText((err as Error)?.message, 300)) || 'The genie could not plan that');
+        throw new HttpError(502, redactDiagnostic(cleanText((err as Error)?.message, 700)) || 'The genie could not plan that');
       } finally {
         clearTimeout(timer);
         try { purse?.end(); } finally { release(); }

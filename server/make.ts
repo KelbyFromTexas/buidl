@@ -12,18 +12,23 @@ import { HttpError } from './errors.ts';
 import { newId, ROOT, writeAtomic } from './files.ts';
 import type { Purse } from './ledger.ts';
 import { takePaidRun } from './limits.ts';
-import { PAID } from './services/common.ts';
-import type { Paid, Service } from './services/common.ts';
+import { PAID, VIEWS } from './services/common.ts';
+import type { Options, Paid, Service } from './services/common.ts';
 import { elevenlabs } from './services/elevenlabs.ts';
 import { meshy } from './services/meshy.ts';
 import { tripo } from './services/tripo.ts';
 import { cleanText } from './store.ts';
 import type { GenieLoader } from './wish.ts';
 
-export const MAKES = ['picture', 'effect', 'tidy', 'model', 'rig', 'voice', 'music', 'sound'] as const;
+export const MAKES = ['picture', 'effect', 'tidy', 'model', 'rig', 'voice', 'music', 'sound', 'concept', 'texture', 'sculpt', 'adjust', 'motion'] as const;
 export type Make = (typeof MAKES)[number];
-export type Job = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
+export type Job = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[]; result?: Record<string, unknown> };
 const MAX_PROMPT = 600;
+/** The Forge studio takes long descriptions; what a service cannot take is said shorter by the genie, never cut. */
+const MAX_FORGE_PROMPT = 9000, MESHY_PROMPT = 800, SHEET_PROMPT = 1500;
+const FORGE = ['sculpt', 'adjust', 'motion'] as const;
+const isForge = (k: Make): k is (typeof FORGE)[number] => (FORGE as readonly string[]).includes(k);
+type ForgeBody = { recipe?: unknown; select?: string[]; model?: unknown; rig?: string };
 export type MakerOptions = {
   load: GenieLoader;
   /** Counts a free making against the day's wishes. */
@@ -55,7 +60,7 @@ export function createMaker(o: MakerOptions) {
   if (o.tripoKey) services.push(tripo({ key: o.tripoKey, url: o.tripoUrl, creditUsd: o.tripoCreditUsd ?? 0.01, pollMs }));
   if (o.elevenKey) services.push(elevenlabs({ key: o.elevenKey, url: o.elevenUrl, voice: process.env.ELEVENLABS_VOICE }));
   /** Everything that costs money here, cheapest first. Voices are priced for the longest text. */
-  const offers = (['model', 'rig', 'voice', 'music', 'sound'] as Paid[]).flatMap((kind) => services.filter((s) => s.makes.includes(kind))
+  const offers = (['model', 'rig', 'voice', 'music', 'sound', 'concept', 'texture'] as Paid[]).flatMap((kind) => services.filter((s) => s.makes.includes(kind))
     .map((s) => ({ kind, service: s.id, name: s.name, price: s.price(kind, 'x'.repeat(MAX_PROMPT), false), fromPicture: s.price(kind, 'x'.repeat(MAX_PROMPT), true) })).sort((a, b) => a.price - b.price));
   const paidFor = (kind: Make): kind is Paid => (PAID as readonly string[]).includes(kind);
 
@@ -92,18 +97,26 @@ export function createMaker(o: MakerOptions) {
     const module = await o.load();
     const awake = !!module?.drawPicture && module.genieMode() !== 'off';
     const paid = (kind: Paid) => offers.some((x) => x.kind === kind);
-    return { picture: awake, effect: awake, tidy: !!o.blender, model: paid('model'), rig: paid('rig'), voice: paid('voice'), music: paid('music'), sound: paid('sound') };
+    return { picture: awake, effect: awake, tidy: !!o.blender, model: paid('model'), rig: paid('rig'), voice: paid('voice'), music: paid('music'), sound: paid('sound'), concept: paid('concept'), texture: paid('texture'),
+      sculpt: awake && !!module.forge, adjust: awake && !!module.forge, motion: awake && !!module.forge };
   }
 
-  async function work(job: Job, userId: string, prompt: string, source: Asset | null, service: Service | null, signal: AbortSignal, purse?: Purse): Promise<void> {
+  async function work(job: Job, userId: string, prompt: string, source: Asset | null, service: Service | null, signal: AbortSignal, purse?: Purse, options: Options = {}, body: ForgeBody = {}): Promise<void> {
     const keep = async (data: Buffer, name = job.name) => {
       const a = await addAsset(userId, name, data, job.kind);
       job.assets.push(a.id);
       photo(a);
     };
     if (service && paidFor(job.kind)) {
+      const most = job.kind === 'concept' ? SHEET_PROMPT : ['model', 'texture'].includes(job.kind) ? MESHY_PROMPT : Infinity;
+      if (prompt.length > most) {
+        const module = await o.load(), mode = module?.genieMode();
+        if (!module?.condense || !mode || mode === 'off') throw new HttpError(400, `This service takes at most ${most} characters`);
+        job.note = 'Reading the description';
+        prompt = await module.condense(mode, prompt, most, signal, purse);
+      }
       return service.run({
-        kind: job.kind, prompt, signal, source: source && { asset: source, data: (await readAsset(source.id))! },
+        kind: job.kind, prompt, signal, options, source: source && { asset: source, data: (await readAsset(source.id))! },
         say: (note, percent) => { job.note = percent ? `${note} ${Math.round(percent)}%` : note; },
         bill: (dollars) => purse?.spend(dollars),
         keep: (data, what) => keep(data, what ? `${source?.name ?? job.name} ${what}` : job.name),
@@ -112,6 +125,13 @@ export function createMaker(o: MakerOptions) {
     if (job.kind === 'tidy') { job.note = 'Tidying in Blender'; return keep(await tidy(source!, signal), `${source!.name} tidy`); }
     const module = (await o.load())!;
     const mode = module.genieMode() as 'api' | 'claude-cli';
+    if (isForge(job.kind)) {
+      job.note = { sculpt: 'The genie is modelling', adjust: 'The genie is changing the model', motion: 'The genie is animating' }[job.kind];
+      const pictures = [source && { asset: source, data: (await readAsset(source.id))! }, ...(options.more ?? [])].filter((p) => p !== null)
+        .map((p) => ({ data: p.data, type: ({ png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const)[p.asset.id.split('.')[1] as 'png'] }));
+      job.result = await module.forge!(mode, job.kind, { prompt, ...body, triangles: options.triangles, pictures }, signal, purse);
+      return;
+    }
     job.note = job.kind === 'picture' ? 'Drawing' : 'Mixing';
     return keep(await (job.kind === 'picture' ? module.drawPicture! : module.makeEffect!)(mode, prompt, signal, purse));
   }
@@ -136,14 +156,29 @@ export function createMaker(o: MakerOptions) {
       if (!kind) throw new HttpError(400, 'Pick what to make');
       if (!(await can())[kind]) throw new HttpError(503, 'This server cannot make that yet');
       const source = body.from === undefined ? null : await ownedAsset(user.id, body.from);
-      const wants = kind === 'tidy' || kind === 'rig' ? 'model' : source ? 'picture' : null;
+      const wants = kind === 'tidy' || kind === 'rig' || kind === 'texture' ? 'model' : source ? 'picture' : null;
       if (wants && source?.kind !== wants) throw new HttpError(400, `Pick a ${wants} from your library`);
-      if (source && !['tidy', 'rig', 'model'].includes(kind)) throw new HttpError(400, 'That is made from words');
-      const prompt = cleanText(body.prompt, MAX_PROMPT);
-      if (!source && !prompt) throw new HttpError(400, 'Say what it should be');
-      const able = services.filter((s) => (s.makes as readonly string[]).includes(kind)).sort((a, b) => a.price(kind as Paid, prompt, !!source) - b.price(kind as Paid, prompt, !!source));
+      if (source && !['tidy', 'rig', 'model', 'concept', 'texture', 'sculpt'].includes(kind)) throw new HttpError(400, 'That is made from words');
+      const prompt = cleanText(body.prompt, ['model', 'concept', 'texture'].includes(kind) || isForge(kind) ? MAX_FORGE_PROMPT : MAX_PROMPT);
+      if ((!source || kind === 'texture') && !prompt) throw new HttpError(400, 'Say what it should be');
+      const raw = (body.options && typeof body.options === 'object' ? body.options : {}) as Record<string, unknown>;
+      const options: Options = {
+        ...(typeof raw.triangles === 'number' && Number.isFinite(raw.triangles) ? { triangles: Math.round(Math.min(200_000, Math.max(200, raw.triangles))) } : {}),
+        ...(raw.pbr === true ? { pbr: true } : {}), ...(raw.texture === 4096 ? { texture: 4096 as const } : {}),
+        ...(raw.pose === 'a-pose' || raw.pose === 't-pose' ? { pose: raw.pose } : {}),
+        ...(kind === 'concept' ? { views: VIEWS.filter((v) => Array.isArray(raw.views) && raw.views.includes(v)) } : {}),
+      };
+      if (kind === 'concept' && !options.views!.length) options.views = ['front'];
+      if (Array.isArray(raw.more) && raw.more.length && source && ['model', 'concept', 'sculpt'].includes(kind)) {
+        options.more = await Promise.all(raw.more.slice(0, 3).map(async (id) => { const asset = await ownedAsset(user.id, id); if (asset.kind !== 'picture') throw new HttpError(400, 'Pick pictures from your library'); return { asset, data: (await readAsset(asset.id))! }; }));
+      }
+      const forgeBody: ForgeBody = isForge(kind) ? { ...(body.recipe && typeof body.recipe === 'object' ? { recipe: body.recipe } : {}), ...(Array.isArray(body.select) ? { select: body.select.filter((s) => typeof s === 'string').slice(0, 40) } : {}), ...(body.model && typeof body.model === 'object' ? { model: body.model } : {}), ...(typeof body.rig === 'string' ? { rig: body.rig.slice(0, 20) } : {}) } : {};
+      const cost = (s: Service) => s.price(kind as Paid, prompt, !!source, options);
+      const able = services.filter((s) => (s.makes as readonly string[]).includes(kind) && (s.handles?.(kind as Paid, options) ?? true)).sort((a, b) => cost(a) - cost(b));
       const service = (body.service === undefined ? able[0] : able.find((s) => s.id === body.service)) ?? null;
       if (!service && (paidFor(kind) || body.service !== undefined)) throw new HttpError(400, 'That service cannot make this here');
+      // asked before the button is pressed: nothing is started, held or counted
+      if (body.quote === true) return { price: service ? cost(service) : 0, service: service?.name ?? null } as unknown as Job;
       for (const [id, j] of jobs) if (j.status !== 'working' && Date.now() - j.at > 3600_000) jobs.delete(id);
       const busy = [...jobs.values()].filter((j) => j.status === 'working');
       if (busy.some((j) => j.userId === user.id)) throw new HttpError(409, 'One at a time: something is still being made');
@@ -152,12 +187,12 @@ export function createMaker(o: MakerOptions) {
       jobs.set(job.id, job); // claimed before the next await
       let purse: Purse | undefined;
       try {
-        if (kind !== 'tidy') purse = hold?.(kind, job.name, service && paidFor(kind) ? service.price(kind, prompt, !!source) : undefined) ?? undefined;
-        if (kind === 'picture' || kind === 'effect') await o.takeFree(user.id, ip);
+        if (kind !== 'tidy') purse = hold?.(kind, job.name, service && paidFor(kind) ? cost(service) : undefined) ?? undefined;
+        if (kind === 'picture' || kind === 'effect' || isForge(kind)) await o.takeFree(user.id, ip);
         else if (kind !== 'tidy') await takePaidRun(user.id, o.paidPerUser, o.paidPerDay);
       } catch (e) { jobs.delete(job.id); purse?.end(); throw e; }
-      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(kind === 'model' || kind === 'rig' ? 30 * 60_000 : 5 * 60_000)]);
-      void work(job, user.id, prompt, source, service, signal, purse).finally(() => purse?.end()).then(
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(['model', 'rig', 'concept', 'texture'].includes(kind) ? 30 * 60_000 : isForge(kind) ? 8 * 60_000 : 5 * 60_000)]);
+      void work(job, user.id, prompt, source, service, signal, purse, options, forgeBody).finally(() => purse?.end()).then(
         () => { job.status = 'done'; job.note = 'Ready'; },
         (e) => {
           job.status = 'failed';

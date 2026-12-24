@@ -7,6 +7,7 @@ import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
 import type { Funding } from './funding.ts';
 import { coinPicture, type Launcher } from './launch.ts';
+import { POOL } from './ledger.ts';
 import type { Ledger } from './ledger.ts';
 import type { Maker } from './make.ts';
 import { checkSyntax } from './syntax.ts';
@@ -44,12 +45,15 @@ import type { StudioRoadmapAction } from '../genie/studio-contract.ts';
 import type { createStudioRoadmaps } from './studio-roadmap.ts';
 import type { createSocialPlatform } from './social/index.ts';
 import { readStudioBrief, saveStudioBrief } from './studio-brief.ts';
+import type { createPublicData } from './public-data.ts';
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 2000;
+const MAX_PICTURE = 4 * 1024 * 1024;
 
 export type ApiOptions = {
   rooms: ReturnType<typeof createRooms>;
+  publicData: ReturnType<typeof createPublicData>;
   social: ReturnType<typeof createSocialPlatform>;
   roadmaps: ReturnType<typeof createStudioRoadmaps>;
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; oldOrigins: string[]; allowedOrigins: Set<string>;
@@ -116,11 +120,18 @@ const builderId = (gameId: string, userId: string) => `builder:${gameId}:${userI
 // Both a human-approved action and every later detached dispatch must pass the
 // same site policy. This deliberately accepts only the owner account ID, never
 // an HTTP token or a stored API credential.
-export function assertMayWish(userId: string, policy: {
+/** A guest linked to a verified wallet keeps the same account ID, just as
+ * linking email does. Require current linked proof, not merely that the user
+ * typed an address. Wallets can be detached, so do not cache this answer. */
+async function hasVerifiedLogin(userId:string, auth:Pick<Auth,'hasEmail'>):Promise<boolean> {
+  return !userId.startsWith('g_') || auth.hasEmail(userId) || (await wallets.walletsOf(userId)).length > 0;
+}
+
+export async function assertMayWish(userId: string, policy: {
   wishers: Set<string> | null; requireLoginToWish: boolean; auth: Pick<Auth, 'hasEmail'>;
-}): void {
+}): Promise<void> {
   if (policy.wishers && !policy.wishers.has(userId)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
-  if (policy.requireLoginToWish && userId.startsWith('g_') && !policy.auth.hasEmail(userId)) {
+  if (policy.requireLoginToWish && !await hasVerifiedLogin(userId, policy.auth)) {
     throw new HttpError(403, 'Sign in with email or a wallet to make wishes here');
   }
 }
@@ -224,7 +235,25 @@ export function createApi(o: ApiOptions) {
       return store.createGame({ ownerId: user.id, ...game });
     });
   }
-  function mayWish(user: User): void { assertMayWish(user.id, o); }
+  /** Whether free wishes can be made right now. Never on somebody's own Claude account: that is for them alone. */
+  const poolOpen = async () => !!o.ledger.poolSpender('') && !['claude-cli', 'off'].includes(await o.wisher.mode());
+  /** Lets somebody wish or not, and says who pays. Whoever is not named in GENIE_WISHERS has the pool and nothing else: a
+   *  game's own budget can hold test credits, which anybody can add. Where everybody may wish, the pool goes first for games
+   *  without a budget, and the site pays, as it would without a pool, whenever the pool cannot. */
+  async function mayWish(req: IncomingMessage, user: User, game: Game | null): Promise<Payer | undefined> {
+    const free = o.ledger.poolSpender(user.id);
+    if (free && o.wishers && !o.wishers.has(user.id) && await poolOpen()) {
+      if (!await hasVerifiedLogin(user.id,o.auth)) throw new HttpError(403, 'Sign in with email or a wallet to make free wishes');
+      if (byKey.has(req)) throw new HttpError(403, 'Free wishes are made in the studio, not with a key');
+      if (game && game.ownerId !== user.id) throw new HttpError(403, 'Free wishes are for your own games');
+      return { ...free, pool: true };
+    }
+    await assertMayWish(user.id,o);
+    const pays = game ? payer(req, game, user) : undefined;
+    // the site's own limits hold here, so the pool needs none for each person
+    if (free && !o.wishers && game?.ownerId === user.id && !byKey.has(req) && !o.ledger.view(game.id).on && o.ledger.poolReady() && await poolOpen()) return { ...free, day: Infinity, pool: true };
+    return pays;
+  }
 
   async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const method = req.method === 'HEAD' ? 'GET' : req.method ?? 'GET';
@@ -247,6 +276,43 @@ export function createApi(o: ApiOptions) {
       return method === m && want.length === parts.length && want.every((w, i) => w === ':' || w === parts[i]);
     };
 
+    if (is('POST', 'public-data')) {
+      // Only the trusted parent can use the bridge. The opaque game frame has
+      // no connect-src path or CORS grant to this API, and cannot use keys.
+      if (byKey.has(req)) throw new HttpError(403, 'A key cannot request public data');
+      if (req.headers.origin !== undefined && req.headers.origin !== o.appOrigin)
+        throw new HttpError(403, 'Cross-origin request refused');
+      const user=viewer(req), body=await readBody(req,2048);
+      if (Object.keys(body).some(k=>!['game','version','source','params','playKey'].includes(k)) ||
+          typeof body.game!=='string' || body.game.length>64 ||
+          !Object.hasOwn(body,'source') || !Object.hasOwn(body,'params') ||
+          (body.playKey!==undefined && (typeof body.playKey!=='string'||body.playKey.length>512)))
+        throw new HttpError(400,'Invalid public data request');
+      const v=body.version;
+      if (v!=='draft' && v!=='live' && !(typeof v==='number'&&Number.isSafeInteger(v)&&v>0&&v<=999999999))
+        throw new HttpError(400,'Invalid game version');
+      const game=await visible(body.game,user);
+      const n=await store.resolveVersion(game,v as 'draft'|'live'|number);
+      if (n===null) throw new HttpError(404,'No such version');
+      const member=!!user&&(game.ownerId===user.id||!!builders.memberOf(game.id,user.id));
+      if (v==='draft'||n!==game.live) {
+        if (!member) throw new HttpError(404,'No such version');
+      } else if ((await tokens.settings(game.id))?.door) {
+        const key=typeof body.playKey==='string'?body.playKey:null;
+        if (!o.auth.checkPlayPass(game.id,key)&&!o.auth.checkDraftKey(game.id,key))
+          throw new HttpError(403,'Open this game before requesting data');
+      }
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      res.once('close',cancel);
+      if (res.destroyed) controller.abort();
+      try {
+        const result=await o.publicData.get({source:body.source,params:body.params,ip,game:game.id,user:user?.id??null,signal:controller.signal});
+        if (!res.destroyed) return sendJson(res,200,result);
+      } finally {res.off('close',cancel);}
+      return;
+    }
+
     if (head === 'social') {
       // Social actions require a real in-person session, not an API key.
       if (byKey.has(req)) throw new HttpError(403, 'A key cannot do this');
@@ -263,7 +329,12 @@ export function createApi(o: ApiOptions) {
     if (is('GET', 'config')) {
       const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
       const closed = !!o.wishers && !(user && o.wishers.has(user.id));
-      return sendJson(res, 200, { appOrigin: o.appOrigin, oldOrigins: o.oldOrigins, gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed ? 'off' : await o.wisher.mode(), networks: o.chain.networks });
+      return sendJson(res, 200, { appOrigin: o.appOrigin, oldOrigins: o.oldOrigins, gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: closed && !(await poolOpen() && o.ledger.poolView().open) ? 'off' : await o.wisher.mode(), networks: o.chain.networks, ...(process.env.GENIE_WEB_SEARCH_ENABLED==='1'&&process.env.BRAVE_SEARCH_API_KEY?.trim()?{webResearch:true}:{}) });
+    }
+    if (is('GET', 'pool')) {
+      if (!o.ledger.poolSpender('')) return sendJson(res, 200, null);
+      const user = o.auth.verifyToken(token), { open, ...pool } = o.ledger.poolView();
+      return sendJson(res, 200, { ...pool, all: !o.wishers, open: open && await poolOpen(), mine: user ? o.ledger.usedBy(o.ledger.poolSpender(user.id)!.id) : null, coin: await o.launcher.mainCoin(), wallet: await o.launcher.poolWallet() });
     }
     if (is('POST', 'guest')) {
       if (!guests(ip)) throw new HttpError(429, 'Slow down');
@@ -361,10 +432,15 @@ export function createApi(o: ApiOptions) {
         return sendJson(res, 200, a);
       }
       if (is('POST', 'assets/make')) {
-        mayWish(user);
-        const body = await readBody(req);
-        const payer = body.game === undefined ? null : (await owned(req, String(body.game))).game;
-        return sendJson(res, 200, await o.maker.start(user, ip, body, payer ? (kind, what, price) => o.ledger.hold(payer.id, kind, what, price) : undefined));
+        const body = await readBody(req, 256 * 1024); // the Forge sends a model's description along
+        const game = body.game === undefined ? null : (await owned(req, String(body.game))).game;
+        const by = await mayWish(req, user, game);
+        const small = ['picture', 'effect', 'sculpt', 'adjust', 'motion'].includes(String(body.kind)); // the genie's own work, in the Forge too
+        if (by?.pool && (small || o.wishers)) {
+          if (!small && body.quote !== true) throw new HttpError(403, 'Free wishes pay for the genie, pictures and sound effects only');
+          return sendJson(res, 200, await o.maker.start(user, ip, body, (kind, what, price) => o.ledger.hold(POOL, kind, what, price, by)));
+        }
+        return sendJson(res, 200, await o.maker.start(user, ip, body, game ? (kind, what, price) => o.ledger.hold(game.id, kind, what, price) : undefined));
       }
       if (is('PATCH', 'assets/:')) { await assets.renameAsset(user.id, arg!, (await readBody(req)).name); return sendJson(res, 200, {}); }
       if (is('DELETE', 'assets/:')) { await assets.removeAsset(user.id, arg!); return sendJson(res, 200, {}); }
@@ -510,7 +586,8 @@ export function createApi(o: ApiOptions) {
           throw new HttpError(400, 'A valid roadmap action and revision are required');
         }
         if (action === 'approve' || action === 'advance' || action === 'resume') {
-          mayWish(user);
+          // Roadmaps are strictly owner-funded; never dispatch through the free pool.
+          await assertMayWish(user.id, o);
           // Never let a request body choose the address used by the daily and
           // concurrency limits. Scheduled jobs later reuse this trusted address.
           if (!isIP(ip)) throw new HttpError(400, 'A verified network address is required');
@@ -658,9 +735,18 @@ export function createApi(o: ApiOptions) {
       }
       if (is('GET', 'games/:/cover')) {
         const game = await visible(gid, null); // an <img> sends no token, so published games only
+        if (game.picture && await sendFile(res, store.pictureFile(game.id, game.picture), { ...APP_HEADERS, 'Cache-Control': 'public, max-age=3600' })) return;
         if (game.cover && await sendFile(res, store.coverFile(game.id), { ...APP_HEADERS, 'Cache-Control': 'public, max-age=3600' })) return;
         throw new HttpError(404, 'No cover yet');
       }
+      if (is('PUT', 'games/:/cover')) {
+        const { game } = await owned(req, gid);
+        const bytes = await readBytes(req, MAX_PICTURE);
+        const { kind, ext } = assets.inspectFile(bytes);
+        if (kind !== 'picture') throw new HttpError(400, 'Use a PNG, JPEG or WebP picture');
+        return sendJson(res, 200, await store.setPicture(game.id, { bytes, ext }));
+      }
+      if (is('DELETE', 'games/:/cover')) return sendJson(res, 200, await store.setPicture((await owned(req, gid)).game.id, null));
       if (is('GET', 'games/:/like')) {
         const user = signedIn(req);
         return sendJson(res, 200, { liked: await store.hasLiked((await visible(gid, user)).id, user.id) });
@@ -717,17 +803,16 @@ export function createApi(o: ApiOptions) {
         if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new HttpError(400, 'version must be a positive integer');
         const guard = verifiedDigest === undefined ? undefined : { base: revision(version), digest: quality.require(game.id, revision(version), verifiedDigest) };
         await store.publish(game.id, version as number | undefined, guard);
-        await packs.settle(game, (version as number | undefined) ?? game.draft);
         const now = (await store.getGame(game.id))!;
         if (now.live !== null && now.cover !== now.live) void o.wisher.cover(now.id, now.live);
         return sendJson(res, 200, now);
       }
       if (is('POST', 'games/:/wish')) {
         const { user, game } = await building(req, gid);
-        mayWish(user);
+        const pays = await mayWish(req, user, game);
         const body = await readBody(req);
         const text = wishText(body.text);
-        return o.wisher.run(req, res, ip, user, game, text, undefined, payer(req, game, user), wishRequest(body, game.draft));
+        return o.wisher.run(req, res, ip, user, game, text, undefined, pays, wishRequest(body, game.draft));
       }
       if (is('GET', 'games/:/runs')) {
         const { user, game } = await building(req, gid);
@@ -787,7 +872,7 @@ export function createApi(o: ApiOptions) {
         const { game, by } = await building(req, gid);
         const body = await readBody(req), n = revision(body.version), base = revision(body.base);
         if (o.wisher.isRunning(game.id)) throw new HttpError(409, 'Wait for the genie to finish');
-        await store.saveVersion(game.id, await store.readCode(game.id,n), 'Restored revision '+n, undefined, base, by);
+        await store.saveVersion(game.id, await store.readCode(game.id,n), 'Restored revision '+n, undefined, base, by, n);
         return sendJson(res, 200, await store.getGame(game.id));
       }
       if (is('POST', 'games/:/playtest')) {
@@ -796,20 +881,22 @@ export function createApi(o: ApiOptions) {
       }
       if (is('POST', 'games/:/plan')) {
         const { user, game } = await building(req, gid);
-        mayWish(user);
+        const pays = await mayWish(req, user, game);
         const text = wishText((await readBody(req)).text);
-        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text, payer(req, game, user)) });
+        return sendJson(res, 200, { steps: await o.wisher.plan(ip, user, game, text, pays) });
       }
       if (is('GET', 'games/:/wishes')) {
         const user = viewer(req);
         const game = await visible(gid, user);
-        return sendJson(res, 200, (await board.listWishes(game.id)).map((w) => board.publicWish(w, user)));
+        return sendJson(res, 200, (await board.listWishes(game.id))
+          .filter(w => board.canSeeWish(w, user?.id ?? null, game.ownerId, o.social.blocked))
+          .map(w => board.legacyWish(w, user, o.social.blocked)));
       }
       if (is('POST', 'games/:/wishes')) {
         const user = signedIn(req);
         const game = await visible(gid, user);
         const wish = await board.addWish(game.id, user, wishText((await readBody(req)).text));
-        return sendJson(res, 201, board.publicWish(wish, user));
+        return sendJson(res, 201, board.legacyWish(wish, user, o.social.blocked));
       }
     }
 
@@ -819,11 +906,11 @@ export function createApi(o: ApiOptions) {
       if (!wish) throw new HttpError(404, 'No such wish');
       if (sub === 'vote') {
         await visible(wish.gameId, user);
-        return sendJson(res, 200, board.publicWish(await board.vote(wish, user), user));
+        return sendJson(res, 200, board.legacyWish(await board.vote(wish, user, o.social.blocked), user, o.social.blocked));
       }
       const { game } = await owned(req, wish.gameId);
-      mayWish(user);
-      return o.wisher.run(req, res, ip, user, game, wish.text, (version) => board.markGranted(wish, version));
+      const pays = await mayWish(req, user, game);
+      return o.wisher.run(req, res, ip, user, game, wish.text, (version) => board.markGranted(wish, version), pays);
     }
 
     throw new HttpError(404, 'Not found');

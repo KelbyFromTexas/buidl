@@ -1,7 +1,7 @@
 import { isRunId, type WishContext, type WishRequest } from '../genie/run-contract.ts';
 import { HttpError } from './errors.ts';
 import { listAssets } from './assets.ts';
-import { findWish } from './board.ts';
+import { canSeeWish, findWish, type FeedbackBlocked } from './board.ts';
 import { readCode } from './store.ts';
 import type { Game } from './store.ts';
 
@@ -37,7 +37,7 @@ export function wishRequest(body: Record<string, unknown>, draft: number): WishR
 
 /** Resolve data on the server. A generated scene selection is only an opaque hint at this revision;
  * it does not give access to any arbitrary object, file, URL, player identity or save. */
-export async function resolveWishContext(game: Game, userId: string, request: WishRequest): Promise<{ suffix: string; assetIds: Set<string> }> {
+export async function resolveWishContext(game: Game, userId: string, request: WishRequest, blocked?: FeedbackBlocked): Promise<{ suffix: string; assetIds: Set<string> }> {
   const code = request.context.some((c) => c.kind === 'code') ? (await readCode(game.id, request.base)).split('\n') : [];
   const assets = request.context.some((c) => c.kind === 'asset') ? await listAssets(userId) : [];
   const entries: string[] = [];
@@ -53,7 +53,10 @@ export async function resolveWishContext(game: Game, userId: string, request: Wi
       entries.push(`Code lines ${c.from}–${c.to}:\n${redactDiagnostic(code.slice(c.from - 1, c.to).join('\n').slice(0, 4000))}`);
     } else if (c.kind === 'wish') {
       const wish = await findWish(c.id);
-      if (!wish || wish.gameId !== game.id) throw new HttpError(404, 'The referenced wish is not in this game');
+      // Owner moderation is allowed; a builder cannot bypass the board's
+      // visibility rule by attaching an old or guessed wish ID to a prompt.
+      if (!wish || wish.gameId !== game.id || !canSeeWish(wish, userId, game.ownerId, blocked ?? (() => true)))
+        throw new HttpError(404, 'The referenced wish is not in this game');
       entries.push(`Wish board ${wish.id}: ${redactDiagnostic(short(wish.text, 500))}`);
     } else if (c.kind === 'error') entries.push(`Diagnostic (user-selected): ${c.text}`);
     else entries.push(`Scene object reference ${c.id} in v${request.base} (editor selection hint; do not assume stable identity in other revisions).`);

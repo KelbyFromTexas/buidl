@@ -19,12 +19,17 @@ export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress ?? '';
 }
 
-export function takeGenieRun(userId: string, ip: string, perUser: number, perIp: number, overall: number): Promise<void> {
+/** `free`: an account with no daily limit. Its runs are counted for the record only, so they use up nobody else's. */
+export function takeGenieRun(userId: string, ip: string, perUser: number, perIp: number, overall: number, free = false): Promise<void> {
   return withLock('usage', async () => {
     const file = path.join(dataDir(), 'usage.json');
     const day = new Date().toISOString().slice(0, 10); // UTC day
     let u = await readJson<Usage>(file, { day, total: 0, users: {} });
     if (u.day !== day) u = { day, total: 0, users: {} };
+    if (free) {
+      u.users[userId] = (u.users[userId] ?? 0) + 1;
+      return writeAtomic(file, JSON.stringify(u));
+    }
     if (u.total >= overall) throw new HttpError(429, 'The genie has granted all of today\'s wishes. Try again tomorrow.');
     if ((u.users[userId] ?? 0) >= perUser) throw new HttpError(429, 'You have used all your wishes for today');
     const ips = (u.ips ??= {}); // guests are free to make, so the address is counted too
