@@ -4,6 +4,7 @@ import { auth } from './auth.ts';
 import type { GenieEvent } from './protocol.ts';
 import type { RunReceipt, WishRequest } from '../../genie/run-contract.ts';
 import { createStore } from './store.ts';
+import { recordedProgress, TEST_PASSED, TEST_REFINING } from './run-status.ts';
 
 export type ChatItem = { key: number; kind: 'wish' | 'say' | 'done' | 'error' | 'test' | 'route' | 'review'; text: string; ok?: boolean };
 /** `live` is a settings-only version: the running game takes it without restarting. */
@@ -52,7 +53,7 @@ export async function syncWishRuns(gameId: string): Promise<boolean> {
     const running = !!active || (r.running && (!r.tracked || !known));
     const completed = r.tracked && r.running && terminal && !active;
     const done = known?.events.findLast((e) => e.event.type === 'done')?.event;
-    return { receipts: list, running, ...(active ? { tracked: true, requestId: active.id, status: 'Genie is working…' } : {}),
+    return { receipts: list, running, ...(active ? { tracked: true, requestId: active.id, status: recordedProgress(active) } : {}),
       ...(completed ? { finished: r.finished + 1, status: '', ...(done?.type === 'done' && done.version && done.tweaks ? { live: { version: done.version, tweaks: done.tweaks } } : {}) } : {}) };
   });
   return !!runs.get()[key]?.running;
@@ -78,7 +79,8 @@ export async function runWish(gameId: string, text: string, wishId?: string, req
     else if (e.type === 'route') add(key, 'route', `${e.route}${e.model ? ` · ${e.model}` : ''}`);
     else if (e.type === 'test') {
       const errors = Array.isArray(e.errors) ? e.errors.map(String).slice(0, 5) : [];
-      add(key, 'test', e.ok ? 'Play test passed' : `Play test failed, trying again\n${errors.join('\n')}`, !!e.ok);
+      add(key, 'test', e.ok ? 'Playtest passed' : `Candidate needs refinement (playtest did not pass)\n${errors.join('\n')}`, !!e.ok);
+      update(key, () => ({ status: e.ok ? TEST_PASSED : TEST_REFINING }));
     } else if (e.type === 'review') {
       ended = true; add(key, 'review', String(e.summary));
     } else if (e.type === 'done') {

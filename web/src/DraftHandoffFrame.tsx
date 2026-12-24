@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { GameFrameProps, HandoffState } from './GameFrame.tsx';
 import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
+import { DraftRoomReconnect, type DraftRoomStatus } from './draft-room-reconnect.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
 import { parseFrameMessage, type Place } from './protocol.ts';
@@ -36,8 +37,8 @@ export function DraftHandoffFrame(props: Props) {
   const focusAfter = useRef<number | null>(null);
   const [render, setRender] = useState<{ active: number | null; slots: Slot[] }>({ active: null, slots: [] });
   const [phase, setPhase] = useState<Phase>('loading');
-  const [online, setOnline] = useState(true);
-  const [full, setFull] = useState(false);
+  const [roomStatus, setRoomStatus] = useState<DraftRoomStatus>('connecting');
+  const retryRoom = useRef<(fresh?: boolean) => void>(() => {});
   const [attempt, setAttempt] = useState(0);
   const [badge, setBadge] = useState('');
   const [handoff, setHandoff] = useState<HandoffState | null>(null);
@@ -46,9 +47,9 @@ export function DraftHandoffFrame(props: Props) {
   useLayoutEffect(() => {
     let closed = false, active: Slot | null = null, pending: Pending | null = null;
     let desired = requested(latest.current), failed: Want | null = null;
-    let socket: WebSocket | null = null, joined = false, helloSent = false, fullSeat = false, resume = '';
-    let retryTimer = 0, retries = 0, resyncTimer = 0, lastResync = -Infinity;
-    let sendQueue: { wire: string; t: string }[] = [];
+    let socket: WebSocket | null = null, helloSent = false, hello = '';
+    const room = new DraftRoomReconnect();
+    let retryTimer = 0, handshakeTimer = 0, resyncTimer = 0, lastResync = -Infinity;
     let sent = 0, windowStart = performance.now(), walletPending = 0;
     let heard = 0, badgeTimer = 0, initialTimer = 0;
     let tweakFlight: TweakFlight | null = null, failedTweak: Pick<TweakFlight, 'slot' | 'value'> | null = null;
@@ -76,7 +77,7 @@ export function DraftHandoffFrame(props: Props) {
     const frozen = () => !!pending?.frozen;
     const sendActive = (message: Record<string, unknown>) => {
       if (closed || !active || !active.initialized || frozen()) return;
-      post(active, message);
+      post(active, message.type === 'pause' ? { ...message, paused: room.paused(!!message.paused) } : message);
     };
     const failTweak = (flight: TweakFlight, reason: string) => {
       if (tweakFlight !== flight) return;
@@ -103,12 +104,12 @@ export function DraftHandoffFrame(props: Props) {
       sendActive({ type: 'inspect', on: !!latest.current.onInspect });
       applyTweaks();
     };
-    const initSlot = async (slot: Slot, staged: boolean, again = false) => {
+    const initSlot = async (slot: Slot, staged: boolean) => {
       try {
         const loaded = await kept.load();
         if (closed || (staged ? pending?.slot !== slot : active !== slot)) return;
         slot.initialized = true;
-        if (!staged && !again) heard = performance.now();
+        if (!staged) heard = performance.now();
         const p = latest.current.player;
         if (!post(slot, { type: 'init', player: { id: p.id, name: p.name, avatar: loaded.avatar }, save: loaded.save, graphicsQuality: latest.current.graphicsQuality ?? 'auto',
           ...(staged ? { staged: true } : { at: places.get(gameId) }) })) throw new Error('Draft frame was removed');
@@ -129,7 +130,7 @@ export function DraftHandoffFrame(props: Props) {
       pending = null; // invalidate stale frame acknowledgements before resuming
       clearTimeout(h.timer); clearTimeout(resyncTimer); resyncTimer = 0;
       if (active && h.frozen) {
-        post(active, { type: 'handoff-resume', id: h.nonce, paused: !!latest.current.paused });
+        post(active, { type: 'handoff-resume', id: h.nonce, paused: room.paused(!!latest.current.paused) });
         for (const msg of h.inbox.rollbackPackets()) post(active, { type: 'net', msg });
         heard = performance.now();
         syncProps();
@@ -142,7 +143,7 @@ export function DraftHandoffFrame(props: Props) {
     }
     const maybeCapture = () => {
       const h = pending;
-      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || tweakFlight || !joined || socket?.readyState !== WebSocket.OPEN) return;
+      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || tweakFlight || !room.joined || socket?.readyState !== WebSocket.OPEN) return;
       h.phase = 'capture';
       h.wasFocused = document.activeElement === nodes.current.get(active.id);
       h.frozen = true; // start buffering before the old frame receives capture
@@ -150,7 +151,7 @@ export function DraftHandoffFrame(props: Props) {
       if (!post(active, { type: 'handoff-capture', id: h.nonce })) abort('The running draft was removed before capture.');
     };
     const stage = () => {
-      if (closed || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
+      if (closed || !room.joined || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
       const nonce = newNonce();
       const h: Pending = { slot: createSlot(desired), nonce, phase: 'loading', inbox: new HandoffBuffer(), timer: 0, frozen: false };
       pending = h;
@@ -171,9 +172,9 @@ export function DraftHandoffFrame(props: Props) {
     };
 
     const socketSend = (wire: string, t: string) => {
-      if (socket?.readyState !== WebSocket.OPEN) return false;
+      if (socket?.readyState !== WebSocket.OPEN || !room.canRelay(t)) return false;
       if (t === 'hello') {
-        if (joined || helloSent) return true; // only one hello per connection, never per renderer
+        if (room.joined || helloSent) return true; // only one hello per connection, never per renderer
       }
       try { socket.send(wire); if (t === 'hello') helloSent = true; return true; } catch { return false; }
     };
@@ -189,19 +190,29 @@ export function DraftHandoffFrame(props: Props) {
       if (['welcome','join','leave'].includes(msg.t)) latest.current.onPlayers?.(players.size);
     };
     function connect() {
-      if (closed || socket || fullSeat) return;
+      if (closed || socket || !hello) return;
+      if (!room.canConnect(Date.now())) { setRoomStatus(room.status); return; }
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
       const key = latest.current.draftKey;
       const query = `g=${encodeURIComponent(gameId)}&v=draft${key ? '&k=' + encodeURIComponent(key) : ''}`;
-      const wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}${resume ? '&r=' + encodeURIComponent(resume) : ''}`, ['genie.room.v1']);
-      socket = wire; joined = false; helloSent = false;
+      let wire: WebSocket;
+      try { wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}`, room.protocols(!!latest.current.watch)); }
+      catch { disconnected(1006); return; }
+      socket = wire; helloSent = false;
+      clearTimeout(handshakeTimer);
+      // A browser/proxy may leave a socket CONNECTING or OPEN without a welcome.
+      // Bound both phases and detach handlers from a stale connection.
+      handshakeTimer = window.setTimeout(() => {
+        if (closed || socket !== wire || room.joined) return;
+        socket = null; helloSent = false;
+        try { wire.close(); } catch { /* stale socket cannot rejoin this preview */ }
+        disconnected(1006);
+      }, room.handshakeTimeout(Date.now()));
       wire.onopen = () => {
         if (closed || socket !== wire) return;
-        setOnline(true); setFull(false);
-        const reconnect = retries > 0; retries = 0;
-        const queued = sendQueue; sendQueue = [];
-        if (reconnect && active) void initSlot(active, false, true);
-        else for (const m of queued) socketSend(m.wire, m.t);
+        // Send only the last known hello. Do not reload the keeper, reset
+        // retry state, or transfer queued events until a verified welcome.
+        socketSend(hello, 'hello');
       };
       wire.onmessage = (e) => {
         if (closed || socket !== wire || typeof e.data !== 'string') return;
@@ -212,21 +223,22 @@ export function DraftHandoffFrame(props: Props) {
           packet = raw;
         } catch { return; }
         if (packet.t === 'welcome') {
-          if (!Object.hasOwn(packet, 'handoff') && typeof packet.resume === 'string') resume = packet.resume;
+          const token = packet.resume;
           delete packet.resume;
           if (Object.hasOwn(packet, 'handoff')) {
             // A resync response belongs to the candidate that asked for it.
             // Late/duplicate/nonmatching responses never reset the old room.
             const h = pending;
-            if (!h || h.phase !== 'resync' || packet.handoff !== h.nonce) return;
+            if (!room.joined || !h || h.phase !== 'resync' || packet.handoff !== h.nonce) return;
             roomPacket(packet); h.inbox.markWelcome(); h.phase = 'restore';
             resetTimer(h, STEP_MS, 'The new draft could not restore continuity state.');
             if (!post(h.slot, { type: 'net', msg: packet }) ||
                 !post(h.slot, { type: 'handoff-restore', id: h.nonce, state: h.captured })) abort('The new draft was removed during restoration.');
             return;
           }
-          joined = true;
-        }
+          clearTimeout(handshakeTimer); handshakeTimer = 0;
+          room.welcome(token); setRoomStatus(room.status);
+        } else if (!room.joined) return;
         roomPacket(packet);
         if (pending?.frozen) {
           if (!pending.inbox.add(packet, bytes.encode(e.data).length)) {
@@ -234,39 +246,43 @@ export function DraftHandoffFrame(props: Props) {
             if (active) post(active, { type: 'net', msg: packet });
           }
         } else if (active) post(active, { type: 'net', msg: packet });
-        if (packet.t === 'welcome') maybeCapture();
+        if (packet.t === 'welcome') { syncProps(); stage(); maybeCapture(); }
       };
       wire.onclose = (e) => {
         if (closed || socket !== wire) return;
-        socket = null; joined = false; helloSent = false; sendQueue = [];
-        if (pending) abort('The room connection dropped during this update. The previous draft was kept.');
-        setOnline(false);
-        if (e.code === 4000) { fullSeat = true; setFull(true); return; }
-        retries++;
-        retryTimer = window.setTimeout(connect, Math.min(1000 * 2 ** retries, 15000));
+        socket = null; helloSent = false;
+        disconnected(e.code);
       };
     }
+    function disconnected(code: number) {
+      clearTimeout(handshakeTimer); handshakeTimer = 0;
+      const delay = room.disconnected(code, Date.now());
+      if (pending) abort('The room connection dropped during this update. The previous draft was kept.');
+      sendActive({ type: 'pause', paused: true }); // no disconnected local authority
+      setRoomStatus(room.status);
+      players.clear(); latest.current.onPlayers?.(0);
+      clearTimeout(retryTimer); retryTimer = 0;
+      if (delay !== null) retryTimer = window.setTimeout(() => { retryTimer = 0; connect(); }, delay);
+    }
     const relay = (message: { wire: string; t: string }) => {
-      if (message.t === 'resync' || fullSeat) return; // reserved for the parent
+      if (message.t === 'resync' || !room.canRelay(message.t)) return; // no stale events before welcome
       const now = performance.now();
       if (now - windowStart > 1000) { windowStart = now; sent = 0; }
       if (++sent > RATE) return;
+      if (message.t === 'hello') hello = message.wire;
       if (socket?.readyState === WebSocket.OPEN) socketSend(message.wire, message.t);
-      else {
-        if (sendQueue.length < 20 && (message.t !== 'hello' || !sendQueue.some((m) => m.t === 'hello'))) sendQueue.push(message);
-        if (!socket && !retries) connect();
-      }
+      else if (message.t === 'hello' && !socket && !retryTimer) connect();
     };
     const resync = (h: Pending) => {
       if (closed || pending !== h || h.phase !== 'resync') return;
-      if (!joined || socket?.readyState !== WebSocket.OPEN) { abort('The room is no longer connected.'); return; }
+      if (!room.joined || socket?.readyState !== WebSocket.OPEN) { abort('The room is no longer connected.'); return; }
       const wait = Math.max(0, 260 - (performance.now() - lastResync));
       if (wait > 0) { resyncTimer = window.setTimeout(() => resync(h), wait); return; }
       lastResync = performance.now();
       if (!socketSend(JSON.stringify({ t: 'resync', nonce: h.nonce }), 'resync')) abort('The room could not provide a fresh continuity snapshot.');
     };
     const activate = (h: Pending) => {
-      if (closed || pending !== h || h.phase !== 'restore' || !active?.prepared || !joined || socket?.readyState !== WebSocket.OPEN) {
+      if (closed || pending !== h || h.phase !== 'restore' || !active?.prepared || !room.joined || socket?.readyState !== WebSocket.OPEN) {
         if (pending === h) abort('The room changed before the new draft could take over.');
         return;
       }
@@ -281,7 +297,7 @@ export function DraftHandoffFrame(props: Props) {
       // Old is still visible and still owns the socket until activation ack.
     };
     const promote = (h: Pending) => {
-      if (closed || pending !== h || h.phase !== 'activate' || !active?.prepared || !joined || socket?.readyState !== WebSocket.OPEN) {
+      if (closed || pending !== h || h.phase !== 'activate' || !active?.prepared || !room.joined || socket?.readyState !== WebSocket.OPEN) {
         if (pending === h) abort('The room changed before activation was acknowledged.');
         return;
       }
@@ -392,14 +408,14 @@ export function DraftHandoffFrame(props: Props) {
     const release = () => {
       if (closed) return;
       closed = true;
-      clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(resyncTimer);
+      clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(handshakeTimer); clearTimeout(resyncTimer);
       if (pending) clearTimeout(pending.timer);
       if (tweakFlight) clearTimeout(tweakFlight.timer);
       clearInterval(watchdog); clearTimeout(badgeTimer);
       window.removeEventListener('message', listen);
       const wire = socket; socket = null; wire?.close();
       leaveGame(gameId); kept.flush();
-      pending = null; active = null; owner.current = null; focusAfter.current = null;
+      pending = null; active = null; owner.current = null; focusAfter.current = null; retryRoom.current = () => {};
     };
     const stop = (why: 'left' | 'frozen', reason: string) => {
       release(); display(); setPhase(why);
@@ -421,7 +437,13 @@ export function DraftHandoffFrame(props: Props) {
 
     owner.current = { request, load: handleLoad, send: sendActive, applyTweaks };
     active = createSlot(desired);
-    setPhase('loading'); setOnline(true); setFull(false); setBadge('');
+    retryRoom.current = (fresh = false) => {
+      if (closed || socket) return;
+      if (!room.retry(Date.now(), fresh)) { setRoomStatus(room.status); return; }
+      clearTimeout(retryTimer); retryTimer = 0;
+      setRoomStatus(room.status); connect();
+    };
+    setPhase('loading'); setRoomStatus(room.status); setBadge('');
     window.addEventListener('message', listen); display(); announce('preparing');
     initialTimer = window.setTimeout(() => {
       if (!closed && active && !active.prepared) { setPhase('stuck'); announce('failed', desired.revision, 'The draft has not drawn a successful frame yet.'); }
@@ -469,7 +491,12 @@ export function DraftHandoffFrame(props: Props) {
         </div>
       )}
       {badge && <div className="frame-badge award" style={{ zIndex: 2 }}>{badge}</div>}
-      {!online && phase === 'running' && <div className="frame-badge" style={{ zIndex: 2 }}>{full ? 'This room is full' : 'Reconnecting…'}</div>}
+      {roomStatus !== 'connected' && phase === 'running' && <div className="frame-badge" role="status" style={{ zIndex: 2 }}>
+        {roomStatus === 'full' ? <>This room is full. <button onClick={() => retryRoom.current()}>Retry seat</button></> :
+          roomStatus === 'expired' ? <>Reconnect seat expired. Your local save is unchanged; session state may not transfer. <button onClick={() => retryRoom.current(true)}>Join fresh</button></> :
+          roomStatus === 'unavailable' ? <>Connection unavailable. <button onClick={() => retryRoom.current()}>Retry connection</button></> :
+          'Reconnecting… preview paused'}
+      </div>}
       {handoff?.revision && handoff.status !== 'running' && phase === 'running' ? (
         <div className="frame-badge" role="status" title={handoff.error} style={{ zIndex: 2, left: 'auto', right: 8, maxWidth: '80%' }}>
           {handoff.status === 'preparing' ? `Preparing v${handoff.requested}…` : `Update failed · still on v${handoff.revision}`}
