@@ -4,11 +4,12 @@ import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { assetFile, isAssetId, thumbFile } from './assets.ts';
+import { curatedAssetFile, readCuratedAsset } from './curated-assets.ts';
 import { frameCsp } from './csp.ts';
 import { isId } from './files.ts';
 import { serveLive } from './live.ts';
 import type { Live } from './live.ts';
-import { safeJoin, sendFile } from './static.ts';
+import { contentType, safeJoin, sendFile } from './static.ts';
 import { getGame, readCode, resolveVersion } from './store.ts';
 
 export type FrameOptions = {
@@ -99,6 +100,15 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
   if (asset) {
     // named by its content, so it can never go stale: a CDN in front of this path needs no purging
     const cache = asset[2] ? 'public, max-age=86400' : 'public, max-age=31536000, immutable';
+    // Licensed engine assets share the existing content-addressed URL namespace.
+    // A missing/tampered pinned asset cannot silently fall back to an unrelated library file.
+    if (!asset[2] && curatedAssetFile(asset[1]!)) {
+      const bytes = await readCuratedAsset(asset[1]!);
+      if (!bytes) return notFound(res);
+      res.writeHead(200, { ...CORS, 'Content-Type': contentType(asset[1]!), 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
+      res.end(req.method === 'HEAD' ? undefined : bytes);
+      return;
+    }
     if (isAssetId(asset[1]) && await sendFile(res, asset[2] ? thumbFile(asset[1]) : assetFile(asset[1]), { ...CORS, 'Cache-Control': cache })) return;
     return notFound(res);
   }
@@ -106,6 +116,7 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
   let file: string | null = null;
   if (p.startsWith('/engine/')) {
     file = safeJoin(o.engineDir, p.slice('/engine/'.length));
+    if (file && path.relative(o.engineDir,file).split(path.sep)[0]?.toLowerCase()==='curated-library') return notFound(res);
     if (file && !/\.(m?js|css|json|png|jpe?g|webp|svg|wasm|glb|woff2?)$/i.test(file)) file = null;
   } else {
     const three = /^\/vendor\/three\/((?:build|examples\/jsm)\/.+)$/.exec(p);

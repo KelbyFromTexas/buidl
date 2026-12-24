@@ -5,6 +5,7 @@ import type { RunEvent, RunReceipt, RunPhase, WishRequest } from '../genie/run-c
 import { dataDir } from './files.ts';
 import { HttpError } from './errors.ts';
 import { redactDiagnostic } from './wish-context.ts';
+import { cleanTweaks } from '../engine/tweaks.js';
 
 type Result = { code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[] };
 type RecordRow = { receipt: RunReceipt; result?: Result };
@@ -16,7 +17,10 @@ export function safeRunEvent(e: RunEvent): RunEvent {
     case 'test': return { type: 'test', ok: !!e.ok, errors: (e.errors ?? []).slice(0, 5).map((s) => clean(s, 1000)) };
     case 'error': return { type: 'error', message: clean(e.message, 500) };
     case 'review': return { type: 'review', summary: clean(e.summary) };
-    case 'done': return { type: 'done', version: e.version, summary: clean(e.summary), ...(e.tweaks ? { tweaks: e.tweaks } : {}) };
+    case 'done': {
+      const tweaks = cleanTweaks(e.tweaks);
+      return { type: 'done', version: e.version, summary: clean(e.summary), ...(Object.keys(tweaks).length ? { tweaks } : {}) };
+    }
   }
 }
 
