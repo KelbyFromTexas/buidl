@@ -73,3 +73,16 @@
 .academy-reading-card>div{display:flex;flex-wrap:wrap;gap:.4rem}.academy-reading-card>div a{display:inline-flex;align-items:center;min-height:36px;border:1px solid var(--academy-line);padding:.35rem .5rem;border-radius:.35rem;font-size:.75rem}
 @media(max-width:900px){.academy-reading-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.academy-reading-grid,.academy-resource-filter{grid-template-columns:minmax(0,1fr)}}
+.college-overview{border-color:#4a7771;background:linear-gradient(135deg,#142e31,#101d25)}
+.college-badge-row,.college-progress{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;justify-content:space-between;color:var(--academy-muted);font-size:.8rem}
+.college-badge{font-size:.68rem;font-weight:750;letter-spacing:.1em;color:#baf5e4;border:1px solid #5c8d7f;border-radius:999px;padding:.35rem .65rem}
+.college-agenda{list-style:none;margin:1rem 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.college-agenda a{background:#102024;border:1px solid #39534f;border-radius:.55rem;display:flex;min-width:0;gap:.7rem;min-height:48px;padding:.65rem .8rem;align-items:center;justify-content:space-between;text-decoration:none;color:var(--academy-ink);font-size:.85rem}
+.college-agenda a:hover{border-color:var(--academy-teal)}.college-agenda a small{color:var(--academy-teal);white-space:nowrap}.college-agenda a span{overflow-wrap:anywhere}
+.college-progress{border-top:1px solid #39534f;padding-top:.65rem}.college-progress small{color:var(--academy-muted)}
+.college-segment{scroll-margin-top:110px}.college-segment h3{margin:1rem 0 .35rem;font-size:1rem}
+.college-reveal{padding:.65rem .8rem;margin:.75rem 0;border:1px solid #3b5351;border-radius:.5rem;background:#12242a}.college-reveal summary,.college-recap>summary{cursor:pointer;font-weight:650;color:var(--academy-teal);min-height:44px;display:list-item;padding:.3rem .2rem}.college-reveal p{margin:.5rem 0 0}
+.college-time{display:block;color:var(--academy-teal);font-size:.68rem;font-weight:700;letter-spacing:.09em;margin-bottom:.3rem}
+.college-rubric{display:grid;gap:.5rem}.college-rubric>div{border:1px solid var(--academy-line);border-radius:.55rem;background:#102029;padding:.7rem .85rem}.college-rubric dt{font-weight:700;color:var(--academy-teal)}.college-rubric dd{margin:.25rem 0 0;color:var(--academy-muted);font-size:.9rem}
+.college-question{margin:1.25rem 0;padding:1rem 0;border-top:1px solid var(--academy-line)}.college-reflection{display:grid;gap:.5rem;color:var(--academy-muted);font-size:.85rem}.college-reflection textarea{width:100%;max-width:100%;min-height:100px;background:#0c161c;border:1px solid var(--academy-line);border-radius:.5rem;color:var(--academy-ink);padding:.7rem;font:inherit;resize:vertical}.college-recap>summary{font-size:1rem}.college-recap .academy-study-section{padding:1rem}
+@media(max-width:650px){.college-agenda{grid-template-columns:1fr}.college-segment{scroll-margin-top:20px}}

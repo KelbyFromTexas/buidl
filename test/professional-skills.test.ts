@@ -10,7 +10,7 @@ import { runCliWish } from '../genie/cli.ts';
 import type { WishInput, Tester } from '../genie/types.ts';
 
 const sample = (discipline: Discipline, suffix: string, triggers: string[]): CatalogSkill => ({ discipline, id: `${discipline}-${suffix}`, title: `${discipline} ${suffix}`, roles: ['specialist'], tags: triggers, triggers, guidance: ['Make a readable and coherent change.', 'Preserve the original controls.'], checks: ['Verify the requested behavior.'], sources: [{ title: 'Engine documentation', url: 'https://threejs.org/docs/' }] });
-const base = { gameId: 'testworld', code: 'export default {title:"Example", setup(){}, update(){}};', wish: 'Make a racing game with lap timing and touch controls', history: [], onEvent: () => {} } satisfies WishInput;
+const base = { gameId: 'testworld', code: 'export default {title:"Example", setup(){}, update(){}};', wish: 'Add lap timing and touch controls to my racing game', history: [], onEvent: () => {} } satisfies WishInput;
 
 test('all fixed built-in discipline packs have unique valid, sourced entries and immutable fingerprint', async () => {
   const catalog = await loadSkillCatalog();
