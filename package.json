@@ -13,7 +13,9 @@
     "portable:build": "vite build portable/demo",
     "portable:demo": "node portable/demo/server.mjs",
     "portable:test": "node --test test/portable-*.test.ts",
-    "test": "node --test --test-concurrency=4 test/*.test.ts"
+    "test": "node --test --test-concurrency=4 test/*.test.ts",
+    "verify:genie": "node scripts/verify-genie.mjs",
+    "verify:genie:browser": "node scripts/verify-genie.mjs --browser"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

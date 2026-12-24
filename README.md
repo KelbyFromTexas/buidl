@@ -54,6 +54,10 @@ Every meaningful build is revision-bound. Genie's **147 playbooks** cover the co
 
 The latest gameplay tests distinguish successful rendering from actual actions and observed outcomes. Passing a bounded scenario is not proof that an entire game is balanced, complete or fun; legacy games without a scenario report objective checks as unverified.
 
+### Realistic graphics foundations
+
+Use licensed, pinned industrial models and physically based surface maps from the curated library, modular interiors, motivated fixture lighting and opt-in adaptive rendering that preserves a consistent art direction. The underground facility template is a playable visual benchmark, not a claim of AAA hardware performance. Full-game AI builds require trusted gameplay and screenshot evidence; failed candidates retain the last working version. See the [engine API](engine/API.md) for capabilities and the [asset notices](THIRD_PARTY_NOTICES.md) for provenance. Before releasing Genie changes, run the [reliability gate](docs/GENIE-RELIABILITY-GATE.md): `npm run verify:genie` and `npm run verify:genie:browser`.
+
 ## Quick start (local development)
 
 Requirements: **Node.js 24 or newer**, npm, and Chrome or a compatible Chromium executable for automated browser testing. AI, external asset-generation providers, hosted accounts and blockchain services are optional.
