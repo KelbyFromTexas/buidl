@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import game from '../games-templates/expedition-world/game.js';
+import {createWorld,step} from '../engine/runtime.js';
+
+test('Far Meridian: real route controls travel across kilometres, validate terrain, finish and retry',()=>{
+ const errors:string[]=[];
+ const w=createWorld({THREE,headless:true,onError:e=>errors.push(e.message)});
+ const advance=(n=1)=>{for(let i=0;i<n;i++)step(w,game,1/60)};
+ const press=(key:string,n=4)=>{w.input.keyDown(key);advance(n);w.input.keyUp(key);advance();};
+ game.setup(w);advance(5);
+ assert.equal(w.me.data.expeditionStage,0);
+ const terrain=w.largeWorld.current;assert.ok(terrain.bounds.areaSquareMiles>999&&terrain.bounds.areaSquareMiles<=1000);
+ assert.ok(terrain.stats().desired<=25);
+ assert.ok(Math.hypot(w.me.pos.x,w.me.pos.z)<.1);
+ assert.ok(Number.isFinite(w.groundAt(24600,-24600)));
+ assert.equal(w.groundAt(26000,26000),-Infinity);
+ const before=w.me.pos.clone();press('KeyW',30);
+ assert.ok(w.me.pos.distanceTo(before)>.1,'player can walk the actual terrain');
+ press('KeyF');assert.equal(w.me.data.expeditionStage,1);
+ assert.ok(Math.abs(w.me.pos.x+8400)<.1&&Math.abs(w.me.pos.z+6200)<.1);
+ assert.ok(Math.abs(w.me.pos.y-w.groundAt(w.me.pos.x,w.me.pos.z))<.15);
+ assert.deepEqual(w.save.get(),{expedition:{version:1,stage:1}});
+ const middle=w.me.pos.clone();press('KeyF');
+ assert.equal(w.me.data.expeditionStage,2);
+ assert.ok(w.me.pos.distanceTo(middle)>30_000);
+ assert.ok(Math.abs(w.me.pos.x-24600)<.1&&Math.abs(w.me.pos.z+24600)<.1);
+ assert.ok(Math.abs(w.me.pos.y-w.groundAt(w.me.pos.x,w.me.pos.z))<.15);
+ assert.match(w.hud.items.get('expedition-progress')?.text??'',/COMPLETE/);
+ assert.ok(w.scene.children.length<1000,'not the whole map instantiated');
+ assert.ok(terrain.stats().desired<=25);
+ assert.ok(terrain.regions.stats().activeChunks<=25);
+ assert.ok(terrain.regions.stats().activeProps<=25*24+24);
+ const completedSave=w.save.get();assert.ok(JSON.stringify(completedSave).length<128);
+ press('KeyR');assert.equal(w.me.data.expeditionStage,0);
+ assert.ok(Math.hypot(w.me.pos.x,w.me.pos.z)<.1);assert.deepEqual(errors,[]);
+ // Refresh restores compact progress and geographic position, no world-sized save.
+ const restored=createWorld({THREE,headless:true,onError:e=>errors.push(e.message)});
+ restored.restoreHandoffSave(completedSave);game.setup(restored);step(restored,game,1/60);
+ assert.equal(restored.me.data.expeditionStage,2);
+ assert.ok(Math.abs(restored.me.pos.x-24600)<.1&&Math.abs(restored.me.pos.z+24600)<.1);
+ assert.equal(restored.groundAt(24600,-24600),w.groundAt(24600,-24600));
+ assert.deepEqual(errors,[]);
+ w.largeWorld.dispose();restored.largeWorld.dispose();
+});
