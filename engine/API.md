@@ -521,7 +521,7 @@ The following local helpers are available in every new world. They do not start 
 - `ui.theme('expedition'|'circuit'|'arena'|'noir')`: use a coherent type, shape and contrast preset rather than a generic overlay.
 - `ui.hud({section?,objective,stats:[{label,value,max?}]})`: compact objective/status panel, at most three stats, optional meters. Send real game values; stable readings avoid DOM churn.
 - `ui.menu({kind:'title'|'pause'|'result',eyebrow?,title,description?,actions:[{id,label,hint?}]}, id=>{ ... })`: up to four action buttons, actual keyboard, touch and menu gamepad navigation. Close with `ui.close()`; clear all with `ui.clear()`. `ui.notice(text,seconds?)` is a transient status readout. `ui.open` indicates menu state. Menus are presentation only: gameplay pause/retry/selection semantics must be implemented by your game, and other players must not be silently paused. Do not fabricate menus that look like a login or payments.
-- Use `world.hud` when you need existing action buttons, interaction prompts, map, or the declarative tester's text/bar observations. The themed UI is not a substitute for accessible, tested gameplay controls.
+- Use `world.hud` when you need existing action buttons, interaction prompts, map, or the declarative tester's text/bar observations. The tester can also observe visible UI fields using HUD keys ui:menu, ui:objective, ui:section, ui:stat:0/1/2 and ui:notice. Hidden HUD values beneath a menu are not reported. The themed UI is not a substitute for accessible, tested gameplay controls.
 
 ### Playable reference
 
