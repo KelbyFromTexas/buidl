@@ -17,3 +17,23 @@ export function writeProgress(progress:Progress,valid:Set<string>,storage?:Stora
 export function resetProgress(storage?:StorageLike):boolean{
   try{(storage??localStorage).removeItem(KEY);return true;}catch{return false;}
 }
+// College study is a new accomplishment. Preserve original lesson completions
+// under their existing key; don't silently award the new 60-minute modules.
+const COLLEGE_KEY='pump-engine-academy-college-progress-v1';
+const RESUME_KEY='pump-engine-academy-resume-v1';
+export const collegeProgressKey=COLLEGE_KEY;
+export function readCollegeProgress(valid:Set<string>,storage?:StorageLike):Progress{
+ try{const s=storage??localStorage;return checked(JSON.parse(s.getItem(COLLEGE_KEY)??'null'),valid)}catch{return empty()}
+}
+export function writeCollegeProgress(progress:Progress,valid:Set<string>,storage?:StorageLike):boolean{
+ try{const s=storage??localStorage;s.setItem(COLLEGE_KEY,JSON.stringify(checked(progress,valid)));return true}catch{return false}
+}
+export function readResume(valid:Set<string>,storage?:StorageLike):string|null{
+ try{const id=(storage??localStorage).getItem(RESUME_KEY);return id&&valid.has(id)?id:null}catch{return null}
+}
+export function writeResume(id:string,valid:Set<string>,storage?:StorageLike):boolean{
+ if(!valid.has(id))return false;try{(storage??localStorage).setItem(RESUME_KEY,id);return true}catch{return false}
+}
+export function resetCollegeProgress(storage?:StorageLike):boolean{
+ try{const s=storage??localStorage;s.removeItem(COLLEGE_KEY);s.removeItem(RESUME_KEY);return true}catch{return false}
+}
