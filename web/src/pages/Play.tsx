@@ -192,7 +192,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
     timer = setTimeout(check, 15000);
     return () => { gone = true; clearTimeout(timer); };
   }, [id, game?.live]);
-  // Invite only: arriving without a code starts your own room to invite people into.
+  // Private rooms only: arriving without a code starts your own room to invite people into.
   const inviteOnly = game?.hosting?.access === 'invite';
   useEffect(() => {
     if (inviteOnly && !room && (invitedRelease === null || invitedRelease === game?.live)) newRoom();
@@ -318,7 +318,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
               <span className="play-interstitial__mark"><PlayerIcon name="world" /></span>
               <p className="play-kicker">Player</p>
               <h2>{error ? 'Could not open world' : 'Opening…'}</h2>
-              {error ? <button className="primary" onClick={() => { setError(''); setKnock(n => n + 1); }}>Try again</button> : <p className="muted" role="status">{inviteOnly && !room ? 'Preparing your private room.' : 'Loading your session.'}</p>}
+              {error ? <button className="primary" onClick={() => { setError(''); setKnock(n => n + 1); }}>Try again</button> : <p className="muted" role="status">{inviteOnly && !room ? 'Starting your private room.' : 'Loading your session.'}</p>}
             </div>
           </div>
         ) : pass.closed ? (
@@ -380,6 +380,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
                       {typeof game.likes === 'number' && <span>{game.likes.toLocaleString()} {game.likes === 1 ? 'like' : 'likes'}</span>}
                       {game.hosting?.maxPlayers && <span>Up to {game.hosting.maxPlayers} per room</span>}
                     </div>
+                    {inviteOnly&&<p className="muted">Private rooms only. Eligible visitors can start their own room or join yours using its room link.</p>}
                     <p className="muted play-panel__hint"><kbd>Shift+Tab</kbd> returns keyboard focus from the game controls.</p>
                   </div>}
                   <div className="play-panel__share">

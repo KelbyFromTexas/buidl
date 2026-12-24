@@ -1,6 +1,6 @@
 // Discover: the front door. Featured world, ways to start, and everything published.
 import { useEffect, useState } from 'react';
-import { api, type Game, type Template } from '../api.ts';
+import { api, type Game } from '../api.ts';
 import { auth, Cancelled } from '../auth.ts';
 import { Building } from '../Builders.tsx';
 import { coverUrl, GameCards } from '../GameCards.tsx';
@@ -17,7 +17,6 @@ export { justDeleted, TEMPLATE_ART } from '../creator-state.ts'; // backward-com
 export function Home() {
   const { user, restoring } = auth.use();
   const userId = user?.id;
-  const [templates, setTemplates] = useState<Template[]>([]);
   const [top, setTop] = useState<Game[]>([]);
   const [published, setPublished] = useState<Game[] | null>(null);
   const [mine, setMine] = useState<Game[]>([]);
@@ -36,7 +35,6 @@ export function Home() {
   useEffect(() => {
     document.title = 'BUIDL · Build the game you wish existed';
     let stale = false;
-    api.templates().then(l=>{if(!stale)setTemplates(l);}, e=>{if(!stale)fail(e);});
     api.discover('', 'top').then(l=>{if(!stale)setTop(publicWorlds(l,{origin:'all',capacity:'all'}));}, e=>{if(!stale)fail(e);});
     return () => { stale = true; };
   }, []);
@@ -90,7 +88,7 @@ export function Home() {
         </section>
         <Building />
         <LandingShowcase game={featured} />
-        <LandingStarters templates={templates} />
+        <LandingStarters />
 
         <section id="worlds" className="landing-worlds" aria-labelledby="worlds-heading">
           <div className="landing-section-heading">

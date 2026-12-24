@@ -1,9 +1,10 @@
-// The signature screen: say what to build, pick a starting world, and go straight into the studio.
+// Every creation method starts from the same streamed open field.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Template } from '../api.ts';
 import { auth, Cancelled, requireUser, type Config } from '../auth.ts';
 import { Cubes } from '../Cubes.tsx';
-import { art } from '../GameCards.tsx';
+import { FreeWishes } from '../FreeWishes.tsx';
+import { OPEN_WORLD_TEMPLATE, OPEN_WORLD_TITLE } from '../../../sdk/starting-world.ts';
 import { Link, navigate, useSearch } from '../router.tsx';
 import { runWish } from '../runs.ts';
 import { Notice } from '../ui.tsx';
@@ -27,7 +28,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
   const [initial] = useState(()=>launchEntry(account.current,launch,off));
   const [templates, setTemplates] = useState<Template[]>([]);
   const [mode,setMode] = useState<LaunchMode>(initial.mode);
-  const [template, setTemplate] = useState(initial.template);
+  const template = OPEN_WORLD_TEMPLATE;
   const [title, setTitle] = useState(initial.title);
   const [text, setText] = useState(initial.text);
   const [focused, setFocused] = useState(false);
@@ -40,9 +41,9 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
   const [modSuggestion,setModSuggestion]=useState<{ids:string[],titles:string[]}|null>(null);
   const [modIssue,setModIssue]=useState('');
   const submitting = useRef(false);
-  const chosen = templates.find(t=>t.name === (mode==='manual'?'blank':template));
+  const chosen = templates.find(t=>t.name === template);
 
-  const chooseIdea = (idea: typeof launchIdeas[number]) => { setText(idea.text); if(loading||templates.some(t=>t.name===idea.template))setTemplate(idea.template); };
+  const chooseIdea = (idea: typeof launchIdeas[number]) => setText(idea.text);
   const fail = (e: unknown) => {
     if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e));
   };
@@ -54,9 +55,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
       if(stale)return;
       setTemplates(list);
       setLoading(false);
-      if(preselected && !list.some(t=>t.name===preselected)) setError('That starting world is no longer available. Choose another one below.');
-      setTemplate((t) => (list.some((x) => x.name === t) ? t : (list[0]?.name ?? t)));
-      if(!list.length) setError('No starting worlds are available yet.');
+      if(!list.some(t=>t.name===OPEN_WORLD_TEMPLATE))setError('The open field is temporarily unavailable. Try again.');
     }, e=>{if(!stale){setLoading(false);fail(e);}});
     return ()=>{stale=true;};
   }, [retry]);
@@ -79,9 +78,9 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
     setText(next);setShowIdea(true);setModSuggestion(null);setModIssue('Selected mods added to your idea. Nothing has been submitted.');
   };
   useEffect(()=>{
-    if(preselected && templates.some(t=>t.name===preselected)) { setTemplate(preselected);setMode('template'); }
-    else { const requested = new URLSearchParams(launch).get('mode'); if(requested==='template'||requested==='manual'||requested==='prompt')setMode(requested); }
-  },[launch,templates]);
+    const requested=new URLSearchParams(launch).get('mode');
+    if(requested==='prompt')setMode('prompt');else if(requested==='template'||requested==='manual'||preselected)setMode('manual');
+  },[launch,preselected]);
   useEffect(()=>{
     // Finishing sign-in transfers this form's draft to its newly authenticated account.
     if(account.current==='signed-out' && userKey!=='signed-out') {
@@ -89,7 +88,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
       account.current=userKey;
       if(!submitting.current&&!title&&!text) {
         const previous=launchEntry(userKey,launch,off);
-        setMode(previous.mode);setTemplate(previous.template);setTitle(previous.title);setText(previous.text);setShowIdea(!!previous.text);
+        setMode(previous.mode);setTitle(previous.title);setText(previous.text);setShowIdea(!!previous.text);
         return;
       }
     }
@@ -117,7 +116,7 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
       // Non-AI paths never send prompt text; preserve an unused idea in the tab for later.
       clearLaunch(account.current);
       if ((!planOnly && mode==='prompt') || !wish) clearLaunch(creator.id);
-      else writeLaunch(creator.id,{mode:off?'template':'prompt',template:chosen.name,title:'',text:wish});
+      else writeLaunch(creator.id,{mode:off?'manual':'prompt',template:chosen.name,title:'',text:wish});
       // The initial game is already playable even if the model fails or takes a while.
       // A manual starter carries the unsent concept to Studio; an AI run stores its submitted prompt in the run journal.
       if(wish && (mode!=='prompt'||planOnly)) try { sessionStorage.setItem(`buidl.wish-draft:${creator.id}:${game.id}`,JSON.stringify({text:wish,constraints:''})); } catch {}
@@ -135,21 +134,21 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
     <main className="create creator-launchpad sitewide-create">
       <div className="sitewide-creator-head">
         <div className="sitewide-creator-heading"><p className="sitewide-creator-kicker"><Link href="/games">Creator workspace</Link><span aria-hidden="true">/</span> New project</p><h1>What will you BUIDL?</h1><p className="muted">Start playing a world, then shape it into your game. Nothing is published automatically.</p>
-          {mode==='template' && <div className="sitewide-quickstart"><button type="submit" form="create-world-form" className="primary large" disabled={busy||!chosen}>{busy?'Opening Studio…':'Create & play now'}</button><span><strong>{chosen?.title??'Loading starter…'}</strong><small>No AI request · Customize below</small></span></div>}
+          {mode!=='prompt' && <div className="sitewide-quickstart"><button type="submit" form="create-world-form" className="primary large" disabled={busy||!chosen}>{busy?'Opening Studio…':'Create & play now'}</button><span><strong>{chosen?.title??'Loading open field…'}</strong><small>No AI request · Customize below</small></span></div>}
         </div>
         <div className="sitewide-genie-status"><div className="orb"><Cubes size={70} state={off ? 'sleep' : busy ? 'work' : focused ? 'listening' : 'idle'} label="Genie" /></div><div><strong>Genie</strong><small>{off ? 'AI unavailable · manual creation works' : 'AI provider configured · requests use budget rules'}</small></div></div>
       </div>
       <div className="sitewide-launch-grid">
         <div className="sitewide-launch-workflow">
       <section className="sitewide-creator-panel sitewide-method-panel" aria-label="Starting method">
-      <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">01</span><div><h2>Creation method</h2><p className="muted">Choose your starting point.</p></div></div>
+      <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">01</span><div><h2>Creation method</h2><p className="muted">Choose how you want to build. Everyone starts in the same open field.</p></div></div>
       <fieldset className="launch-modes"><legend>Start with</legend>
-        {([{id:'prompt',name:'Describe with Genie',detail:off?'AI generation is unavailable on this server':'Describe a game and request an AI build.',label:'GENIE'},{id:'template',name:'Playable starter',detail:'Fastest route into Studio. No AI request.',label:'PLAY NOW'},{id:'manual',name:'Blank world',detail:'Build manually, beginning with the arena.',label:'MANUAL'}] as const).map(m=><label className={`launch-mode${mode===m.id?' selected':''}`} key={m.id}><input type="radio" name="launch-mode" value={m.id} checked={mode===m.id} disabled={busy || (m.id==='manual' && templates.length>0 && !templates.some(t=>t.name==='blank'))} onChange={()=>setMode(m.id)} /><span className="launch-mode-copy"><small className="sitewide-mode-tag" aria-hidden="true">{m.label}</small><strong>{m.name}</strong><small>{m.detail}</small></span></label>)}
+        {([{id:'prompt',name:'Describe with Genie',detail:off?'AI generation is unavailable on this server':'Describe a game and request an AI build.',label:'GENIE'},{id:'manual',name:'Build manually',detail:'Open the 1,000-square-mile field in Studio. No AI request.',label:'PLAY FIRST'}] as const).map(m=><label className={`launch-mode${mode===m.id?' selected':''}`} key={m.id} data-tour={m.id==='manual'?'starter':undefined}><input type="radio" name="launch-mode" value={m.id} checked={mode===m.id} disabled={busy} onChange={()=>setMode(m.id)} /><span className="launch-mode-copy"><small className="sitewide-mode-tag" aria-hidden="true">{m.label}</small><strong>{m.name}</strong><small>{m.detail}</small></span></label>)}
       </fieldset></section>
       <section className="sitewide-creator-panel sitewide-project-panel" aria-label="Project setup">
         <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">02</span><div><h2>Project setup</h2><p className="muted">{mode==='prompt'?'Set the idea that Genie will work on.':'Name your world and open the editor.'}</p></div></div>
-      {off && <div className="sitewide-launch-info muted"><p>AI generation is unavailable. Choose a playable starter or blank world to create without AI.</p>{mode==='prompt'&&<button type="button" disabled={busy} onClick={()=>{setMode('template');setShowIdea(!!text.trim());}}>Switch to playable starter</button>}</div>}
-      {error && <Notice bad>{error} {!templates.length && <button type="button" onClick={()=>{setError('');setRetry(n=>n+1);}}>Retry worlds</button>}</Notice>}
+      {off && <div className="sitewide-launch-info muted"><p>AI generation is unavailable. Build manually in the open field without AI.</p>{mode==='prompt'&&<button type="button" disabled={busy} onClick={()=>{setMode('manual');setShowIdea(!!text.trim());}}>Switch to manual building</button>}</div>}
+      {error && <Notice bad>{error} {!chosen && <button type="button" onClick={()=>{setError('');setRetry(n=>n+1);}}>Retry open field</button>}</Notice>}
       {modSuggestion&&<div className="sitewide-launch-info" aria-label="Selected mod starter"><strong>Selected mods from the library</strong><p>{modSuggestion.titles.join(' · ')}</p><button type="button" disabled={busy} onClick={addMods}>Add selected mods to my idea</button></div>}
       {modIssue&&<p role="status" className="muted">{modIssue}</p>}
       <form id="create-world-form" className="composer sitewide-launch-composer" onSubmit={submit}>
@@ -166,21 +165,16 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy) void submit(e); }}
         /></label>}
+        {mode==='prompt' && <FreeWishes />}
         {mode==='prompt' && <p className="sitewide-concept-hint">Tip: describe the player's goal, the controls and how a round ends.</p>}
         {mode!=='prompt' && !showIdea && !text.trim() && <button type="button" className="quiet sitewide-idea-toggle" disabled={busy} onClick={()=>setShowIdea(true)}>+ Save an idea for later</button>}
         {mode!=='prompt' && text.trim() && <p className="launch-note">Your idea will be available in the Studio composer. It will not be sent to Genie when creating this world.</p>}
         <div className="composer-bar sitewide-project-fields">
-          <label><span>Game name <small>Optional</small></span><input value={title} maxLength={60} placeholder="Name it (optional)" aria-label="Game name" disabled={busy} onChange={(e) => setTitle(e.target.value)} /></label>
-          {mode!=='manual' && <label>
-            <span>Starting world</span>
-            <select aria-label="Starting world" value={template} disabled={busy} onChange={(e) => setTemplate(e.target.value)}>
-              {templates.map((t) => <option key={t.name} value={t.name}>{t.title}</option>)}
-            </select>
-          </label>}
+          <label data-tour="name"><span>Game name <small>Optional</small></span><input value={title} maxLength={60} placeholder="Name it (optional)" aria-label="Game name" disabled={busy} onChange={(e) => setTitle(e.target.value)} /></label>
         </div>
         <div className="sitewide-launch-submit">
-          <p className="muted" role="status">{busy?progress:mode==='prompt'?'Creates a private playable starter and submits one AI request under the project budget rules.':'Opens a playable world in Studio. No AI request.'}</p>
-          <button className="primary large" disabled={busy || !chosen || (mode==='prompt' && (off || !text.trim()))}>
+          <p className="muted" role="status">{busy?progress:mode==='prompt'?'Creates a private open field and submits one AI request under the project budget rules.':'Opens a playable world in Studio. No AI request.'}</p>
+          <button className="primary large" data-tour="make" disabled={busy || !chosen || (mode==='prompt' && (off || !text.trim()))}>
             {busy ? 'Opening Studio…' : mode==='prompt' ? 'Generate game' : 'Create world'}
           </button>
           <button type="button" disabled={busy||!chosen} onClick={e=>void submit(e,true)}>Plan a build (no AI)</button>
@@ -190,25 +184,16 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
         {launchIdeas.map((idea) => <button type="button" key={idea.title} disabled={busy} onClick={() => chooseIdea(idea)}>{idea.title}</button>)}
       </div></section>}
       <ol className="sitewide-launch-next" aria-label="What happens after creation">
-        <li><b>01</b><span><strong>Play your starting world</strong><small>Studio opens a private preview.</small></span></li>
+        <li><b>01</b><span><strong>Open your field</strong><small>Studio opens a private preview.</small></span></li>
         <li><b>02</b><span><strong>{mode==='prompt'?'Follow the Genie build':'Make your first change'}</strong><small>{mode==='prompt'?'Keep playing while Genie works.':'Use the editor, or send an idea when AI is available.'}</small></span></li>
         <li><b>03</b><span><strong>Test, then share</strong><small>Publish only when you choose.</small></span></li>
       </ol>
       </section></div>
-      <aside className="sitewide-creator-panel sitewide-world-panel" aria-label="Starting world preview">
-        <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">03</span><div><h2>Starting world</h2><p className="muted">{mode==='manual'?'A basic arena, ready for your own design.':'Choose the foundation for your project.'}</p></div></div>
-        {chosen && <div className="sitewide-world-preview"><div className="art" style={art(chosen.name)}>{TEMPLATE_ART[chosen.name] && <img src={TEMPLATE_ART[chosen.name]} alt="" />}</div><div className="sitewide-world-caption"><small>Selected starting world</small><h3>{chosen.title}</h3><p className="muted">{chosen.blurb}</p><small className="sitewide-art-caption">Illustrative starter artwork</small></div></div>}
-      {mode!=='manual' && <fieldset className="templates launch-templates"><legend>Choose starting world</legend>
-        {templates.map((t) => (
-          <label key={t.name} className={`card template launch-template${template===t.name?' selected':''}`}>
-            <input type="radio" name="starter" checked={template===t.name} value={t.name} disabled={busy} onChange={()=>setTemplate(t.name)} />
-            <div className="art" style={art(t.name)}>{TEMPLATE_ART[t.name] && <img src={TEMPLATE_ART[t.name]} alt="" loading="lazy" />}</div>
-            <div className="sitewide-template-copy"><h3>{t.title}</h3><small>{t.blurb}</small></div>
-          </label>
-        ))}
-      </fieldset>}
-      {mode==='manual' && chosen && <p className="sitewide-launch-info muted">Create without AI. The visual world editor, assets and code tools are available after you open Studio.</p>}
-      {loading && <p role="status" className="muted">Loading starting worlds…</p>}
+      <aside className="sitewide-creator-panel sitewide-world-panel" aria-label="Open field preview">
+        <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">03</span><div><h2>{OPEN_WORLD_TITLE}</h2><p className="muted">Every project starts here.</p></div></div>
+        <div className="sitewide-world-preview"><div className="art open-world-preview">{TEMPLATE_ART[OPEN_WORLD_TEMPLATE] && <img src={TEMPLATE_ART[OPEN_WORLD_TEMPLATE]} alt="Open field terrain preview" />}</div><div className="sitewide-world-caption"><small>Universal starting world</small><h3>Up to 1,000 square miles</h3><p className="muted">A clean meadow and a streamed landscape about 50.9 km per side. Nearby terrain loads as you move, not the entire map.</p><small>No prebuilt obstacles or objectives.</small></div></div>
+        <p className="sitewide-launch-info muted">Name your project, then build anything in Studio. This is a terrain foundation, not a fully authored game map.</p>
+        {loading && <p role="status" className="muted">Loading open field…</p>}
       </aside>
       </div>
     </main>
