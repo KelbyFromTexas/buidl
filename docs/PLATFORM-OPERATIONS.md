@@ -7,6 +7,12 @@ This is the detailed configuration and service reference for self-hosting. Keep 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_PROFILE` | unset | Turns the Genie on through the API |
+| `GENIE_X402` | unset | `usepod` or `blockrun`: buys every model call over x402 with USDC. Comes before any key; if its settings are wrong the Genie stays off |
+| `GENIE_X402_KEY_FILE` | unset | Key file of a wallet used for nothing else, made with `scripts/x402.ts wallet <file>` |
+| `GENIE_X402_CALL_USD` / `_WISH_USD` / `_DAY_USD` | `0.75` / `2` / `10` | The most one call may lock up, one wish may cost, and one day may take from the wallet |
+| `GENIE_OPENROUTER_KEY` | none | Buys answers from OpenRouter with this key instead of over x402. `GENIE_DAILY_BUDGET_USD` limits a day |
+| `GENIE_X402_RESERVE_USD` | 3 | Credit kept with UsePod, filled up in the background, so that wishes do not wait for the chain. It is money UsePod holds. 0 turns it off |
+| `GENIE_X402_MAX_TOKENS` | 16000 or 32000, by provider | Longest reply to ask for, 3000 to 64000 |
 | `GENIE_LOCAL_CLI` | unset | `1` uses the local `claude` CLI instead (developer machine only) |
 | `GENIE_CLI_PATH` | `claude` | The CLI executable (on Windows it must be an `.exe`, not a `.cmd` shim) |
 | `GENIE_MODEL` | `claude-opus-5-6` | Model |
@@ -15,17 +21,34 @@ This is the detailed configuration and service reference for self-hosting. Keep 
 | `GENIE_GLOBAL_DAILY_LIMIT` | `200` | Wishes per day in total (guest accounts are free to make) |
 | `GENIE_CONCURRENCY` | `4` | Wishes running at once |
 | `GENIE_IP_DAILY_LIMIT` / `GENIE_IP_CONCURRENCY` | `50` / `1` | Wishes per day and at once, per network address |
-| `GENIE_REQUIRE_LOGIN` | unset | `1` stops guests from wishing (needs Privy); recommended on a public server |
+| `GENIE_REQUIRE_LOGIN` | 1 protected, 0 local-only dev | `1` requires email or wallet verification before wishes and paid making; manual building remains available |
 | `GENIE_WISHERS` | unset | User ids, with commas. Only they can use the genie; everybody else can build by hand |
+| `GENIE_UNLIMITED` | unset | User ids, with commas. No daily wish limit for them, and their wishes use up nobody else's |
+| `MAIN_TOKEN_GAME` | unset | The id of the game whose token pays for everybody's free wishes; see "Free wishes" |
+| `POOL_WISH_USD` / `POOL_USER_DAILY_USD` | `1` / `1` | The most one free wish may cost, and one person's free wishes in a day |
 | `PROXY_SECRET` | unset | Lets in only the program in `cloudflare/`; see "Online through Cloudflare" |
 | `TRUST_PROXY` | unset | `1` behind a reverse proxy, so limits use `X-Forwarded-For` |
 | `SOCKETS_PER_IP` / `SOCKETS_PER_IP_PER_ROOM` | `16` / `6` | Multiplayer connections per network address |
+| `NODE_ENV` | unset | `production` activates protected defaults; public/paid settings also activate them |
+| `TEST_CREDITS` | 0 protected, 1 local-only dev | `0` disables issuing new test credits; never reuse a disposable test ledger for paid work |
 | `PORT` / `GAME_PORT` | `8787` / `8788` | Listening ports |
 | `HOST` | `127.0.0.1` | Listening address |
-| `APP_ORIGIN` / `GAME_ORIGIN` | from the ports | Public URLs; they must be different origins |
+| `APP_ORIGIN` / `GAME_ORIGIN` | from the ports | Different HTTP(S) origins without credentials, path, query, or fragment; use separate HTTPS sites in production |
 | `PRIVY_APP_ID` + `PRIVY_VERIFICATION_KEY` | unset | Email login with a Solana embedded wallet |
 | `DATA_DIR` | `data` | Games, wishes, limits and the token secret |
 | `TEMPLATES_DIR` | `games-templates` | Starting games |
+
+## Protected startup checklist
+
+Protected defaults apply if `NODE_ENV=production`, the bind address or any app/game/old origin is not loopback, a proxy/trusted proxy is configured, a live paid AI/asset-provider credential is configured, or real-network sends or launches are enabled by environment. A loopback-only dev install, including an injected test provider or local mock asset adapter, keeps its existing developer defaults. Explicit `0` or `1` settings take precedence for offline/manual demos and isolated test fixtures. Real paid providers, real-network transactions, or a public subscription-backed CLI refuse startup if test credits are enabled or verified login is disabled. Malformed flag values also fail startup. The local CLI remains subject to its existing local/allowlist restrictions.
+
+Before a public/paid rollout:
+
+- Set **`TEST_CREDITS=0` and `GENIE_REQUIRE_LOGIN=1`** explicitly. Review the startup policy line (only effective flags and counts, not keys or account identifiers). The server warns if explicit overrides enable guest wishes or test credits on a protected manual/offline demo; these overrides are rejected when real paid services are configured.
+- Verify email sign-in (if configured) or wallet proof, including an ordinary guest being denied wishes/making while manual building and publishing remain available. Check the exact allowlist, unlimited accounts and free-wish pool rules: an allowlist may limit access; it does not bypass verification on a protected deployment. Unlimited accounts still bypass ordinary daily wish counts, so audit their use and keep provider-side hard spending limits.
+- Test on a **separate disposable `DATA_DIR`**, without live credentials. Moving a demo balance into production is unsafe: disabling test credits prevents **new** issuance only; it does not convert or erase previously recorded test credits. Preserve the financial ledger's immutable history and reconcile any existing test-funded games explicitly before paid use.
+- Validate both HTTPS origins and old origins before exposing either listener. Startup errors release listeners and initialized services, and automated roadmap dispatch/payment maintenance waits for full app initialization. If the optional PC tester is enabled, its listener is closed when the main startup fails.
+- Use the pinned install's lifecycle-script policy; protected startup refuses the known optional vulnerable native bigint-buffer binding instead of using it. Treat the remaining package advisory and real wallet integrations as a separate release gate.
 
 ## Online through Cloudflare
 
@@ -43,6 +66,26 @@ Ordinary validated instant settings can work without model calls. Model-generate
 
 `GENIE_DAILY_BUDGET_USD` caps admission based on estimated API-list spend; an already admitted request may run beyond the remaining budget. There is no hard per-call billing guarantee. Set vendor-side limits if needed. `GENIE_FALLBACK_MODEL` is used on supported outages. `GENIE_REVIEW=1` enables optional visual review where supported. Timings, test counts and token usage are recorded in `data/genie-metrics.jsonl` without wish text. `node bench/report.mjs` produces timing percentiles. Do not invoke model-generation benchmarks without a deliberate spend budget.
 
+## Genie Compute: model calls over x402
+
+With `GENIE_X402` set, wishes, plans, pictures and effects are bought call by call with USDC on Solana (`genie/compute.ts`), with no
+API key or account. The provider names a price, the server checks it, signs one transfer from its own small wallet and gets the
+answer. The provider pays the network fee, so the wallet holds only USDC. Prices are the *most* a call can cost, so replies are kept as short as the work needs.
+
+| | `usepod` | `blockrun` |
+|---|---|---|
+| Opus 5.6 | yes | no, Opus 5.5 stands in |
+| Price | list + 10% | list |
+| What a call did not use | comes back as credit for later calls | is kept by the provider |
+| Streaming | no, so replies are kept to 16000 tokens (about 2 minutes); use a fast `GENIE_MODEL` such as `claude-sonnet-5-6` | yes |
+
+Every payment is a line in the `payments` table of `data/ledger.sqlite`, written before it leaves. One without a clear answer stops the wish and
+goes to `review`; the server then finds it on the chain by the number in its memo, within about 15 minutes. A game pays nothing for an answer
+that never came, and gets a refund line if it was charged for a payment that never landed. Only the address, coin and limits in `genie/compute.ts` are ever signed for: when a provider changes its address, calls stop until somebody checks it.
+
+`node scripts/x402.ts quote usepod` asks prices and pays nothing. `node scripts/x402.ts try usepod <key file> --pay` makes two tiny real calls, 10 cents at most.
+What is sent to the model passes through the provider, so read its terms before using it for other people's games.
+
 ## Budgets
 A game can pay for its own genie (studio, Budget). `server/ledger.ts` keeps the books in `data/ledger.sqlite`: credits and charges
 are lines that the database refuses to change or remove, in millionths of a dollar, and a balance is their sum. A game pays
@@ -52,7 +95,7 @@ under way may run over, which the site pays, so a balance never goes below zero.
 Paid making goes through one adapter per service (`server/services/`): what it can make, the most it can cost, and how to ask. That price is held,
 then settled on the credits Meshy and Tripo report, or on list prices for ElevenLabs. When two services can do a job the cheaper one is used unless
 one is named. A request that costs money is never sent twice. Work under way when the server stops is not picked up again.
-**Test credits only**: they are worth nothing, and no money comes in or goes out. The daily limits above still apply to everybody.
+**Test credits** are worth nothing. Keep them in disposable test data only. They do not prove payment and, when real providers are configured, making a wish can spend the site's money even if the game was funded with test credits. Protected defaults disable issuance; keep ordinary daily limits and provider-side caps in place.
 One server process per `DATA_DIR`: starting a second one would settle the first one's open work.
 
 ## Add-ons
@@ -103,6 +146,16 @@ of each game's own budget. A game without a budget costs its owner daily wishes 
   pays 30% to the creator and 20% to the platform in $PUMP, sells the other half for USDC on pump.fun's own market, and pays that
   half to the site for the genie and half to the game's reward pot. The wallet of `FEE_KEY_FILE` needs a little SOL for this.
   `test/pump.test.ts` runs it on pump.fun's own programs. No independent review. The terms below stay with the tokens launched on them.
+- **Free wishes**: with `MAIN_TOKEN_GAME=<game id>` the pump.fun coin of that game is the site's main token. All of its 1% is sold for
+  USDC on collection, nothing to a creator, a reward pot or the platform. The dollars go to a wallet of the pool's own, worked out from `FEE_KEY_FILE`, and the ledger writes the same
+  amount into a shared pool (`*pool`), which can pay for nothing but the genie, pictures and sound effects. It is charged what the
+  work costs at list price, without `PRICE_MARKUP`, and never goes below zero. With `GENIE_WISHERS` set, whoever is not in it is
+  paid for by the pool only, signed in with email or a wallet, on games of their own, up to `POOL_USER_DAILY_USD` a day. Without it
+  everybody may wish: the pool pays for games without a budget while it holds at least `POOL_WISH_USD`, else the site does, and
+  only the site's usual limits hold. It never opens on `GENIE_LOCAL_CLI`,
+  which is one person's own Claude account: there the pool fills and stays shut. The work itself is bought with
+  x402 from the wallet of `GENIE_X402_KEY_FILE`; what the pool forwards does not refill that wallet unless `FEES_TO` is that wallet. What wishes have used is forwarded to `FEES_TO` with the regular fee run, once it is a dollar; what is unused stays in the
+  pool's wallet. If x402 later pays straight from that wallet, this forwarding has to stop, or the work is paid for twice. Tokens that game had before keep their old terms. `GET /api/pool` shows how it is doing.
 - **Launching a token with Meteora** (`server/launch.ts`): test networks, and tokens from before pump.fun. The owner's wallet signs one transaction that makes a token and its pool on a
   Meteora bonding curve, traded for USDC. Every trade pays 2.5%. Meteora keeps 0.5%. The site's fee key (`data/claimer.json`)
   collects the other 2% and, in the same transaction, pays 0.25% to the creator's wallet and 0.5% to the game's reward pot;

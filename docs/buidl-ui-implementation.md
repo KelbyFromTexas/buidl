@@ -41,7 +41,7 @@ The platform-generated game code still executes in its isolated browser frame. T
 
 ## Suggested manual review
 1. Create an offline blank world, open Projects and check its draft label, then open Studio.
-2. Play, switch Simple/Maker, open/close Inspector and Library; the same active iframe should stay running. Open Edit world, add an object, save: the existing active room is retained through handoff.
+2. Play, open the ⋯ menu, open/close Inspector and Library; the same active iframe should stay running. Open Edit world, add an object, save: the existing active room is retained through handoff.
 3. In a configured test environment ask a small wish, attach a selection, inspect real provider/result, then reject or explicitly apply. Reload during a tracked run; never start duplicate paid work.
 4. Import a picture/model plus a deliberately invalid file; retry the failed row, tag/search the valid assets, open a model preview, close it. No charge until explicitly requesting available paid generation.
 5. Run a pinned playtest, inspect result, compare history and restore as a new draft. Publish only after confirming the passing exact digest and visualization. Never test against a live revenue-generating game first.
