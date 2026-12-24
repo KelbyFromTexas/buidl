@@ -42,6 +42,10 @@ Start with a playable open field, a simple arena, or a giant-boss starter. Add r
 | Economy (optional) | Solana wallet flows, per-game items, token gates, limited play sessions, creator budgets, spend ledger, credits/funding, supported token launch and fee collection flows, pack terms and known usage attribution. |
 | Engineering/quality | Bounded provider spend accounting, source and revision validation, route and render metrics, local Git game version support, automated test suites, fixture-only benchmark and opt-in five-game evaluation harness. |
 
+### Built-in genre mods
+
+Compose 240 executable game-rule foundations across 12 genres. Browse the catalog in Docs, select a starter combination, and use the exact modules in Genie. These are reusable gameplay state machines, not complete games or networked ranked services. See the [genre mod library guide](docs/PUMP-ENGINE-GENRE-MODS.md). The project also includes the [grillmegames design-interview skill](.agents/skills/grillmegames/SKILL.md) for a coding agent working in this repository; invoke it before building an underspecified game. It is a project skill, not a Genie wish-line mutation command.
+
 ### Genie: a game developer out of the box
 
 Genie uses the actual engine API and the current draft as context. New games requested through the creation flow must include an input-driven gameplay acceptance scenario. Generated candidates and reusable code undergo isolated testing before they replace the current draft. Failed checks feed the repair loop, and an unsuccessful candidate cannot silently remove objective assertions just to pass. Ordinary validated settings such as lighting presets, movement speed and gravity can update without rewriting the game or calling a model.
