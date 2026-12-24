@@ -15,17 +15,28 @@ function read(code: string): { steps?: PlaytestStep[]; error?: string } {
 export function createCandidateQualityGate(base: string) {
   let required = !!read(base).steps;
   let actionRequired = false;
+  let visualRequired = false;
+  let sliceRequired = false;
   const failedNames = new Set<string>();
   const sourceErrors = (steps: PlaytestStep[] | undefined, malformed?: string) => {
     if (malformed) return [malformed];
     if (required && !steps) return ['A declarative gameplay playtest contract is required for this build. Include real objective assertions; deleting the contract cannot resolve a failed gameplay check.'];
     if (!steps) return [];
+    if (sliceRequired) {
+      const stages = ['start','progress','finish','retry'] as const;
+      if (steps.length!==4 || !stages.every((stage,i) => steps[i]?.stage===stage))
+        return ['A complete-game vertical slice needs exactly four playtest stages in order: start, progress, finish, retry. Each stage must assert an observable gameplay/HUD result; labels alone do not pass.'];
+      if (steps.some(step=>step.stage!=='start' && !step.key && !step.click))
+        return ['Progress, finish and retry stages must use real key or click input and assert the resulting changed state.'];
+    }
     if (actionRequired && !steps.some(step => step.key || step.click)) return ['The gameplay contract for this build must include at least one player-input assertion (key or click) demonstrating a real gameplay effect.'];
     const names = new Set(steps.map(step => step.name));
     return [...failedNames].filter(name => !names.has(name)).map(name => `Retain the failed gameplay assertion ${JSON.stringify(name)} during repair; deleting it is not a fix.`);
   };
   return {
     requireContract() { required = true; actionRequired = true; },
+    requireVisualReview() { visualRequired = true; },
+    requireVerticalSlice() { required = true; actionRequired = true; sliceRequired = true; },
     /** Used to invalidate older passing candidates when a later attempt reveals an additional check. */
     acceptsSource(candidate: string): boolean {
       const { steps, error } = read(candidate);
@@ -35,6 +46,12 @@ export function createCandidateQualityGate(base: string) {
       const { steps, error } = read(candidate);
       if (steps) required = true;
       const errors = sourceErrors(steps, error);
+      if (visualRequired && result.ok) {
+        const visual = result.visual;
+        if (!visual || visual.method !== 'screenshot-pixels' || visual.frames.length !== 2 || visual.status === 'unverified')
+          errors.push('This complete-game build requires opening and after-play screenshot evidence. Visual completion is unverified; rerun the visual test.');
+        else if (visual.status === 'blank') errors.push('Both screenshots are nearly uniform. Repair the visible playable scene and retest; a running renderer alone is not a finished vertical slice.');
+      }
       const report = result.gameplay;
       if (steps) {
         // Check only declarative assertion names, not generic sampling observations.
@@ -69,4 +86,11 @@ export function requiresGameplayContract(wish: string): boolean {
   const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
   return builds.some(m => !/\b(?:for|of|in|from|with|character|asset|art|sprite|menu|logo|poster|icon|thumbnail|banner|screen|texture|model)\b/i.test(m[1]!))
     || /\b(?:add|implement|build|create|introduce)\s+(?:a\s+|an\s+|the\s+)?(?:scoring system|win condition|lose condition|round loop|lap timer|checkpoint system|quest system|collectible counter)\b/i.test(goal);
+}
+
+/** Only explicit new complete games receive the visual gate, not small visual or objective edits. */
+export function requiresVisualReview(wish: string): boolean {
+  const goal = wish.split(/\n\s*<(?:(?:error|selected|context|constraint|editor)_)/i)[0]!.slice(0, 2000);
+  const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
+  return builds.some(m => !/\b(?:for|of|in|from|with|character|asset|art|sprite|menu|logo|poster|icon|thumbnail|banner|screen|texture|model)\b/i.test(m[1]!));
 }

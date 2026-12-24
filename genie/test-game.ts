@@ -10,11 +10,13 @@ import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, readPla
 import type { GameplayCheck, GameplayReport, GameplaySnapshot, PlaytestStep } from './gameplay-playtest.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { frameCsp } from '../server/csp.ts';
+import { reviewScreenshots } from './visual-review.ts';
+import type { VisualReport } from './visual-review.ts';
 import { MAX_CODE_BYTES } from '../server/store.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
-export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport };
-type Options = { gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport; visual?: VisualReport };
+type Options = { visual?: boolean; gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -295,6 +297,12 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   page.on('crash', () => note('The page crashed (probably out of memory).'));
 
   let screenshot: Buffer | undefined;
+  let opening: Buffer | undefined;
+  const captureOpening = async () => {
+    if (!opts.visual) return;
+    try { opening = await bounded(page.screenshot({ type: 'png', timeout: 12_000 }), 12_000, opts.signal); }
+    catch { opts.signal?.throwIfAborted(); }
+  };
   let probe: Probe = null;
   const look = async () => (probe = parseProbe(await page.evaluate('window.__probe && window.__probe()')));
 
@@ -354,6 +362,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     }
     const booted = probe as Probe;
     if (booted?.status !== 'running') return;
+    await captureOpening();
     await sample();
     await scripted();
     if ((probe as Probe)?.status !== 'running') return;
@@ -428,6 +437,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   const bot = opts.bot ? async () => {
     await boot();
     if ((probe as Probe)?.status !== 'running') return;
+    await captureOpening();
     await sample();
     await scripted();
     if ((probe as Probe)?.status === 'running') await wander(opts.bot!);
@@ -435,7 +445,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   let froze = false;
   try {
-    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0), opts.signal);
+    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0) + (opts.visual ? 12_000 : 0), opts.signal);
   } catch (err) {
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
@@ -444,7 +454,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   if (!froze) {
     try {
-      screenshot = await bounded(page.screenshot({ type: 'png' }), 8000, opts.signal);
+      screenshot = await bounded(page.screenshot({ type: 'png', timeout: 8000 }), 8000, opts.signal);
     } catch {
       opts.signal?.throwIfAborted();
     }
@@ -465,5 +475,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     for (const c of checks) if (c.status !== 'passed') note(`Gameplay ${c.status}: ${c.name}: ${c.detail}`);
   }
   const gameplay = evidence ? summarizeGameplay(samples,checks) : undefined;
-  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay };
+  opts.signal?.throwIfAborted();
+  const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'after-play', image: screenshot }]) : undefined;
+  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, visual };
 }

@@ -4,7 +4,8 @@ import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
-import { createCandidateQualityGate, gameplayStatus, requiresGameplayContract } from './candidate-quality.ts';
+import { createCandidateQualityGate, gameplayStatus, requiresVisualReview, requiresGameplayContract } from './candidate-quality.ts';
+import { describeVisualReview } from './visual-review.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
 import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
@@ -70,6 +71,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
+    if (requiresVisualReview(o.wish)) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
     const requiredGameplay = o.requiredGameplay === true || requiresGameplayContract(o.wish);
     if (requiredGameplay) quality.requireContract();
     // Cached and reusable code still has to work with the current runtime and assets.
@@ -77,12 +79,12 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     async function verifyReuse(candidate: string) {
       o.onEvent({ type: 'status', text: 'Checking the reusable game code before applying...' });
       signal.throwIfAborted();
-      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true })));
+      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) {
-        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay)].join('\n').slice(0, 4000);
+        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeVisualReview(checked.visual)].join('\n').slice(0, 4000);
         o.onEvent({ type: 'status', text: 'The reusable code did not pass. Genie will repair the wish before applying changes.' });
       }
       return checked.ok;
@@ -141,15 +143,15 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
         let assembled: string;
         try { assembled = assemble(candidate); }
         catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true });
+        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) });
         if (checked.ok) testedSources.add(assembled);
         return checked;
       };
       if (client) return runApiWish(input, { client, test, model: m, meter: run, quality });
       return runCliWish(input, {
         test, meter: run, model: m, quality,
-        // a second look costs time, so only for big builds, and only when asked for
-        review: !m && process.env.GENIE_REVIEW === '1',
+        // Complete-game builds get one bounded visual review; other wishes require opt-in.
+        review: requiresVisualReview(o.wish) || (!m && process.env.GENIE_REVIEW === '1'),
       });
     }
     let result;
@@ -170,7 +172,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     signal.throwIfAborted();
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
-      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true })));
+      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual: requiresVisualReview(o.wish) })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
