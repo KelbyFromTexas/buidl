@@ -69,7 +69,7 @@ export function Packs({ gameOrigin }: { gameOrigin: string }) {
           <h1>Packs<span aria-hidden="true">.</span></h1>
           <p className="market-lead">Models, pictures, sounds and add-ons that people share. Put them in any of your games.</p>
         </div>
-        <div className="market-heading-callout"><span className="market-overline">BUILD TOGETHER</span><p>Find reusable content or share your own work. Review the licence and requested terms before adding a pack.</p></div>
+        <div className="market-heading-callout"><span className="market-overline">BUILD TOGETHER</span><p>Find reusable content or share your own work. Review the licence and requested terms before adding a pack.</p><Link href="/mods">Explore built-in game mods ↗</Link></div>
       </header>
       {error && <Notice bad>{error}</Notice>}
       {said && <Notice>{said.text} {said.game && <Link href={`/g/${said.game}`}>Open the game</Link>}</Notice>}

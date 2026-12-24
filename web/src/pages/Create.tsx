@@ -7,6 +7,7 @@ import { art } from '../GameCards.tsx';
 import { Link, navigate, useSearch } from '../router.tsx';
 import { runWish } from '../runs.ts';
 import { Notice } from '../ui.tsx';
+import {appendModWish, modLaunchIds, modStarterWish} from '../mod-launch.ts';
 import { clearLaunch, launchEntry, launchIdeas, launchRunId, writeLaunch, TEMPLATE_ART, type LaunchMode } from '../creator-state.ts';
 import '../sitewide-create-games.css';
 
@@ -36,6 +37,8 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
   const [loading, setLoading] = useState(true);
   const [retry,setRetry] = useState(0);
   const [error, setError] = useState('');
+  const [modSuggestion,setModSuggestion]=useState<{ids:string[],titles:string[]}|null>(null);
+  const [modIssue,setModIssue]=useState('');
   const submitting = useRef(false);
   const chosen = templates.find(t=>t.name === (mode==='manual'?'blank':template));
 
@@ -57,6 +60,24 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
     }, e=>{if(!stale){setLoading(false);fail(e);}});
     return ()=>{stale=true;};
   }, [retry]);
+  useEffect(()=>{
+    let gone=false;setModSuggestion(null);setModIssue('');
+    const ids=modLaunchIds(launch);
+    if(!ids.length)return;
+    void api.genreMods().then(c=>{
+      if(gone)return;
+      const selected=ids.map(id=>c.mods.find(m=>m.id===id)).filter(m=>m!==undefined);
+      if(selected.length!==ids.length)setModIssue('Some linked mods are no longer available. Only current catalog entries can be added.');
+      if(selected.length)setModSuggestion({ids:selected.map(m=>m.id),titles:selected.map(m=>m.title)});
+    },()=>{if(!gone)setModIssue('The mod library is unavailable. Your existing idea is unchanged.');});
+    return()=>{gone=true;};
+  },[launch]);
+  const addMods=()=>{
+    if(!modSuggestion)return;
+    const next=appendModWish(text,modStarterWish(modSuggestion.ids));
+    if(next===undefined){setModIssue('Your current idea is too long to append the selected mods. Shorten it first or copy the mod IDs from Mods.');return;}
+    setText(next);setShowIdea(true);setModSuggestion(null);setModIssue('Selected mods added to your idea. Nothing has been submitted.');
+  };
   useEffect(()=>{
     if(preselected && templates.some(t=>t.name===preselected)) { setTemplate(preselected);setMode('template'); }
     else { const requested = new URLSearchParams(launch).get('mode'); if(requested==='template'||requested==='manual'||requested==='prompt')setMode(requested); }
@@ -129,6 +150,8 @@ function Launchpad({ config,userKey }: { config:Config;userKey:string }) {
         <div className="sitewide-panel-title"><span className="sitewide-section-index" aria-hidden="true">02</span><div><h2>Project setup</h2><p className="muted">{mode==='prompt'?'Set the idea that Genie will work on.':'Name your world and open the editor.'}</p></div></div>
       {off && <div className="sitewide-launch-info muted"><p>AI generation is unavailable. Choose a playable starter or blank world to create without AI.</p>{mode==='prompt'&&<button type="button" disabled={busy} onClick={()=>{setMode('template');setShowIdea(!!text.trim());}}>Switch to playable starter</button>}</div>}
       {error && <Notice bad>{error} {!templates.length && <button type="button" onClick={()=>{setError('');setRetry(n=>n+1);}}>Retry worlds</button>}</Notice>}
+      {modSuggestion&&<div className="sitewide-launch-info" aria-label="Selected mod starter"><strong>Selected mods from the library</strong><p>{modSuggestion.titles.join(' · ')}</p><button type="button" disabled={busy} onClick={addMods}>Add selected mods to my idea</button></div>}
+      {modIssue&&<p role="status" className="muted">{modIssue}</p>}
       <form id="create-world-form" className="composer sitewide-launch-composer" onSubmit={submit}>
         {(mode==='prompt'||showIdea||!!text.trim()) && <label className="sitewide-composer-prompt"><span>{mode==='prompt'?'Game concept':'Saved idea (optional, no AI request)'} <small>{text.length}/2000</small></span>
           <textarea
