@@ -7,7 +7,7 @@ import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { POOL } from './ledger.ts';
 import type { Ledger, Purse, Spender } from './ledger.ts';
-import { takeGenieRun } from './limits.ts';
+import { guestWish, takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory, MAX_CODE_BYTES, getGame } from './store.ts';
 import type { Game } from './store.ts';
@@ -40,6 +40,7 @@ export type GenieModule = {
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal, spec?: TestSpec): Promise<Playtest & { screenshot?: Buffer; players?: number; messages?: Record<string,number> }>;
   grantWish(o: {
+    starterCode?: string;
     gameId: string; code: string; wish: string; researchWish?: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
     requiredGameplay?: boolean; studioContext?: string; studioStage?: StudioStageContext;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
@@ -70,6 +71,7 @@ async function tokenNote(gameId: string): Promise<string | undefined> {
 export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
   unlimited?: Set<string>; // accounts with no daily limit
+  guestLimit?: (userId: string) => Promise<number | null>; // how many wishes somebody without a login gets; null for everybody else
   feedbackBlocked?: FeedbackBlocked; // trusted social visibility policy for references
 };
 
@@ -204,6 +206,8 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         if (!purse) throw new HttpError(402, 'An enabled funded project budget is required for this roadmap');
       } else purse = hold(game, 'wish', text, by);
       await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall, !detached && o.unlimited?.has(user.id)));
+      const guest = await o.guestLimit?.(user.id) ?? null;
+      if (guest !== null) await interruptible(abort.signal, () => guestWish(user.id, ip, guest, true));
       abort.signal.throwIfAborted();
       transport?.open();
       const transmit = (e: GenieEvent) => transport?.transmit(safeRunEvent(e));
@@ -233,6 +237,8 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           return module.grantWish({
             gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), researchWish: text, history, memory, tokenSettings,
             ...(tracked?.intent === 'new-game' || studioStage?.firstPlayable === true ? {requiredGameplay:true} : {}),
+            // only an untouched starter may be thrown away: never a remix, never a game with changes
+            ...(tracked?.intent === 'new-game' && game.draft === 1 && game.remixOf === undefined ? {starterCode:code} : {}),
             ...(studioContext ? {studioContext} : {}), ...(studioStage ? {studioStage} : {}),
             assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
             signal: abort.signal,

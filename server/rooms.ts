@@ -26,9 +26,12 @@ const MAX_SESSIONS = 5000;
 const CODE = /^[a-z0-9]{4,12}$/;
 const HANDOFF_NONCE = /^[A-Za-z0-9_-]{1,64}$/;
 const RESYNC_MS = 250; // full room snapshots are larger than ordinary state messages
+const AWAY_WAIT_MS = 3_000; // how long a newcomer waits for an away host to hand over the things in the world
 
-type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown };
-type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; reserved: Set<string>; shared: unknown; kept: unknown };
+/** `away`: their page is hidden. `wait`: runs while they are too new to take over from an away host. */
+type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown; away: boolean; wait?: ReturnType<typeof setTimeout> };
+/** `host`: the player who runs the shared world, or '' in a room without players. */
+type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; host: string; reserved: Set<string>; shared: unknown; kept: unknown };
 /** Where a room's kept world lives, and what was there when this player arrived. */
 type World = { game: string; key: string; revision: number | 'draft'; kept: unknown };
 type Session = { base: string; key: string; id: string; expires: number; state: unknown; timer?: ReturnType<typeof setTimeout> };
@@ -104,8 +107,25 @@ export function createRooms(o: {
     for (const p of room.players.values()) if (p.id !== except) send(p.ws, text);
     for (const ws of room.watchers) send(ws, text);
   }
-  // Map keeps insertion order, so the first player is the earliest one still here.
-  const hostId = (room: Room) => room.players.keys().next().value as string | undefined;
+  function endWait(player: Player): void {
+    clearTimeout(player.wait);
+    player.wait = undefined;
+  }
+  /** The host stays while they are here and looking. Otherwise the earliest player who is looking takes over;
+   * a hidden page stops running the game. Map keeps insertion order, so "earliest" is the first found. */
+  function elect(room: Room): void {
+    const current = room.players.get(room.host);
+    const players = [...room.players.values()];
+    if (!current?.away) players.forEach(endWait); // the host is back or gone: nobody has to wait any more
+    if (current && !current.away) return;
+    // With everyone away an away host stays; a host who left is still replaced.
+    const next = players.find((p) => !p.away && !p.wait) ?? current ?? players[0];
+    const id = next?.id ?? '';
+    if (id === room.host) return;
+    room.host = id;
+    players.forEach(endWait);
+    broadcast(room, { t: 'host', hostId: id });
+  }
 
   /** A dropped player goes back where they were; others fill the busiest public room that has space. */
   function place(base: string, isPublic: boolean, want: Want, back: Session | undefined): string {
@@ -137,7 +157,7 @@ export function createRooms(o: {
     const key = place(base, isPublic, want, back);
     occupied(key); // retire expired reservations before acquiring the room
     let room = rooms.get(key);
-    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), reserved: new Set(), shared: {}, kept: world?.kept ?? null }));
+    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), host: '', reserved: new Set(), shared: {}, kept: world?.kept ?? null }));
     const seats = want.watch ? room.watchers : room.sockets;
     const reclaim = !!back && (room.players.has(back.id) || room.reserved.has(want.resume!));
     if (want.watch ? seats.size >= WATCH_CAP : occupied(key) - Number(reclaim) >= want.cap) {
@@ -200,15 +220,21 @@ export function createRooms(o: {
           watching = true;
           clearTimeout(idleTimer);
           return send(ws, JSON.stringify({
-            t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: hostId(r) ?? '', watching: true,
+            t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: r.host, watching: true,
             players: others(), shared: r.shared, kept: r.kept, seat: isPublic ? Number(key.split('#')[1] ?? 0) + 1 : 0,
           }));
         }
         if (back && (back.expires <= Date.now() || sessions.get(want.resume!) !== back)) return ws.close(4004, 'Resume expired');
         const old = back ? r.players.get(back.id) : undefined;
         const id = back?.id ?? randomBytes(6).toString('hex');
-        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: old?.state ?? back?.state ?? null };
+        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: old?.state ?? back?.state ?? null, away: false };
         r.players.set(me.id, me); // replacing an active id retains host order
+        if (!r.players.has(r.host)) r.host = me.id;
+        else if (!back && r.players.get(r.host)!.away) {
+          const joined = me;
+          joined.wait = setTimeout(() => { endWait(joined); elect(r); }, AWAY_WAIT_MS);
+          joined.wait.unref();
+        }
         if (old) { r.sockets.delete(old.ws); old.ws.terminate(); }
         const game = base.slice(0, base.indexOf(':'));
         statsOf(game).peak = Math.max(statsOf(game).peak, online(game));
@@ -218,7 +244,7 @@ export function createRooms(o: {
           sessions.set(token, { base, key, id, expires: Infinity, state: null });
         }
         send(ws, JSON.stringify({
-          t: 'welcome', id: me.id, hostId: hostId(r), resume: token || undefined,
+          t: 'welcome', id: me.id, hostId: r.host, resume: token || undefined,
           players: others(),
           shared: r.shared, kept: r.kept,
           resumed: !!back, seat: isPublic ? Number(key.split('#')[1] ?? 0) + 1 : 0,
@@ -226,6 +252,7 @@ export function createRooms(o: {
         if (!old) broadcast(r, { t: 'join', player: { id: me.id, name: me.name, avatar: me.avatar, state: me.state } }, me.id);
         // Watchers can be here before the first player, including after everybody left.
         if (!old && r.players.size === 1 && r.watchers.size) broadcast(r, { t: 'host', hostId: me.id }, me.id);
+        elect(r); // a resumed player is looking again, and may be the only one who is
       } else if (r.players.get(me.id) !== me) return;
       else if (m.t === 'resync') {
         // A handoff rehydrates the next iframe while the owning parent retains
@@ -240,18 +267,21 @@ export function createRooms(o: {
           || now - lastResync < RESYNC_MS) return;
         lastResync = now;
         send(ws, JSON.stringify({
-          t: 'welcome', handoff: m.nonce, id: me.id, hostId: hostId(r),
+          t: 'welcome', handoff: m.nonce, id: me.id, hostId: r.host,
           players: others(), shared: r.shared, kept: r.kept,
         }));
+      } else if (m.t === 'away' && typeof m.on === 'boolean' && Object.keys(m).length === 2) {
+        me.away = m.on;
+        elect(r);
       } else if (m.t === 'state' && m.s !== undefined) {
         me.state = m.s;
         broadcast(r, { t: 'state', id: me.id, s: m.s }, me.id);
       } else if (m.t === 'shared' && m.s !== undefined) {
-        if (hostId(r) !== me.id) return;
+        if (r.host !== me.id) return;
         r.shared = m.s;
         broadcast(r, { t: 'shared', s: m.s }, me.id);
       } else if (m.t === 'keep' && m.s !== undefined) {
-        if (hostId(r) !== me.id || Buffer.byteLength(JSON.stringify(m.s)) > 6 * 1024) return;
+        if (r.host !== me.id || Buffer.byteLength(JSON.stringify(m.s)) > 6 * 1024) return;
         r.kept = m.s;
         broadcast(r, { t: 'kept', s: m.s }, me.id);
         // overflow rooms ("#2") never write, so they cannot overwrite the main world
@@ -292,12 +322,11 @@ export function createRooms(o: {
           session.timer.unref();
         } else releaseSession(token);
       }
+      if (me) endWait(me);
       if (me && r.players.get(me.id) === me) {
-        const wasHost = hostId(r) === me.id;
         r.players.delete(me.id);
         broadcast(r, { t: 'leave', id: me.id });
-        const next = hostId(r);
-        if (wasHost) broadcast(r, { t: 'host', hostId: next ?? '' });
+        elect(r);
       }
       retireRoom(key, r);
     });
@@ -407,14 +436,31 @@ export function createRooms(o: {
     }
     return activity;
   }
+  /** Players in public rooms right now, by game and then version. Drafts, private rooms, watchers and held seats are left out. */
+  function playing(): Map<string, Record<number, number>> {
+    const found = new Map<string, Record<number, number>>();
+    for (const [key, room] of rooms) {
+      if (!room.players.size || key.includes(':p:')) continue;
+      const [game, version] = key.split('#')[0]!.split(':') as [string, string];
+      const n = Number(version); // "draft" is not a number
+      if (!Number.isInteger(n)) continue;
+      const by = found.get(game) ?? {};
+      by[n] = (by[n] ?? 0) + room.players.size;
+      found.set(game, by);
+    }
+    return found;
+  }
+
   return {
     upgrade,
     snapshot,
     publicActivity,
+    playing,
     close(): void {
       closing = true;
       clearInterval(heartbeat);
       for (const token of sessions.keys()) releaseSession(token);
+      for (const room of rooms.values()) room.players.forEach(endWait);
       for (const ws of wss.clients) ws.terminate();
       wss.close();
     },

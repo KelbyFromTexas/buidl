@@ -136,15 +136,15 @@ export async function createAuth(o: { dataDir: string; privyAppId?: string; priv
     async useEmail(token: unknown, user: User | null): Promise<User> {
       let sub: string | null = null;
       try { sub = typeof token === 'string' ? privySubject(token) : null; } catch { /* not a token */ }
-      if (sub === null) throw new HttpError(401, 'That email login is not valid. Try again.');
+      if (sub === null) throw new HttpError(401, 'That login is not valid. Try again.');
       const subject = sub;
       return withLock('emails', async () => {
         const known = Object.hasOwn(emails, subject);
         const account = accountOf(subject);
         if (known && (!user || user.id === account.id)) return account;
-        if (known) throw new HttpError(409, 'That email belongs to another account. Sign out and sign in with it.');
+        if (known) throw new HttpError(409, 'That login belongs to another account. Sign out and sign in with it.');
         const owner = user ?? account;
-        if (hasEmail(owner.id)) throw new HttpError(409, 'This account has an email already');
+        if (hasEmail(owner.id)) throw new HttpError(409, 'This account has a Google or email login already');
         const next = { ...emails, [subject]: { userId: owner.id, name: owner.name, at: Date.now() } };
         await writeAtomic(emailFile, JSON.stringify(next));
         emails = next;

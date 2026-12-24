@@ -3,12 +3,15 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { squeezeText } from './compress.ts';
 import { assetFile, isAssetId, thumbFile } from './assets.ts';
 import { curatedAssetFile, readCuratedAsset } from './curated-assets.ts';
 import { frameCsp } from './csp.ts';
 import { isId } from './files.ts';
 import { serveLive } from './live.ts';
 import type { Live } from './live.ts';
+import { needsWebGL, webgpuPage } from './webgpu.ts';
+import { withPreloads } from './preload.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import { getGame, readCode, resolveVersion } from './store.ts';
 
@@ -63,19 +66,24 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
     } catch {
       return notFound(res, 503);
     }
+    if (url.searchParams.get('gpu') === '1' && process.env.GENIE_WEBGPU !== '0' && !needsWebGL(await readCode(hit.id, hit.number))) html = webgpuPage(html);
     const values: Record<string, string> = {
       __APP_ORIGIN__: o.appOrigin,
       __GAME_URL__: `${o.gameOrigin}/game/${hit.id}/${hit.version}/game.js${hit.query}`,
     };
     html = html.replace(/__APP_ORIGIN__|__GAME_URL__/g, (m) => values[m]!);
+    // Tags and not a Link header: the game's address may carry a draft key, which stays inside the page.
+    html = await withPreloads(html, o.engineDir, o.threeDir, values.__GAME_URL__!);
+    const page = await squeezeText(req.headers['accept-encoding'], html);
     res.writeHead(200, {
+      ...page.headers,
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': frameCsp(html, o.gameOrigin, o.appOrigin),
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
     });
-    res.end(req.method === 'HEAD' ? undefined : html);
+    res.end(req.method === 'HEAD' ? undefined : page.body);
     return;
   }
 
@@ -85,14 +93,15 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
     if (!hit) return notFound(res);
     // Read the exact version authorized above, even if a draft or live alias
     // changes between resolution and the file read. Numeric iframe URLs stay pinned.
-    const code = await readCode(hit.id, hit.number);
+    const code = await squeezeText(req.headers['accept-encoding'], await readCode(hit.id, hit.number));
     res.writeHead(200, {
+      ...code.headers,
       'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       ...CORS,
     });
-    res.end(req.method === 'HEAD' ? undefined : code);
+    res.end(req.method === 'HEAD' ? undefined : code.body);
     return;
   }
 

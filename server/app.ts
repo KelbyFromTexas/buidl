@@ -6,10 +6,11 @@ import type { Duplex } from 'node:stream';
 import { isIP, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createSocialPlatform } from './social/index.ts';
-import { createApi, assertMayWish } from './api.ts';
+import { createApi, assertMayWish, hasVerifiedLogin } from './api.ts';
 import { createAuth } from './auth.ts';
 import { dataDir, isId, ROOT } from './files.ts';
 import { gameData, closeGameData } from './game-data.ts';
+import { flush as flushProblems } from './player-problems.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRelay, RELAY } from './relay.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
@@ -53,7 +54,7 @@ export type ServerOptions = {
   helloTimeoutMs?: number; idleTimeoutMs?: number;
   ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number;
-  trustProxy?: boolean; requireLoginToWish?: boolean;
+  trustProxy?: boolean; requireLoginToWish?: boolean; guestWishes?: number;
   wishers?: string[]; unlimited?: string[]; proxySecret?: string;
   live?: Live | null;
   publicData?: PublicDataOptions;
@@ -183,6 +184,7 @@ export async function startServers(o: ServerOptions = {}) {
   const storage = dataDir();
   gameData(storage); // migrate old boards and shop books before accepting requests
   own(6, 'game data', () => closeGameData(storage));
+  own(5, 'player problem reports', async () => { await flushProblems(); });
   let ready = false;
   own(0, 'admission', () => { ready = false; });
   const unavailable = (res: ServerResponse) => { res.writeHead(503, {'Cache-Control':'no-store'}); res.end(); };
@@ -217,6 +219,8 @@ export async function startServers(o: ServerOptions = {}) {
     auth, wishers: wishers.length ? new Set(wishers) : null,
     requireLoginToWish,
   };
+  const guestWishes = o.guestWishes ?? num(env.GENIE_GUEST_WISHES, 0);
+  if (!Number.isSafeInteger(guestWishes) || guestWishes < 0) throw new Error('GENIE_GUEST_WISHES must be a whole number, 0 or more');
   const trustProxy = proxySecret ? true : o.trustProxy ?? env.TRUST_PROXY === '1';
   const proof = Buffer.from(proxySecret);
   function letIn(req: IncomingMessage): boolean {
@@ -251,6 +255,7 @@ export async function startServers(o: ServerOptions = {}) {
   own(3, 'payment reviewer', async () => { await reviewing; });
   const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
     unlimited,
+    guestLimit: async (id) => requireLoginToWish && guestWishes > 0 && !await hasVerifiedLogin(id, auth) ? guestWishes : null,
     feedbackBlocked: (a,b) => social.blocked(a,b),
     perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
     perIp: o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50),
@@ -356,7 +361,7 @@ export async function startServers(o: ServerOptions = {}) {
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
     trustProxy, live,
-    requireLoginToWish: wishPolicy.requireLoginToWish,
+    requireLoginToWish: wishPolicy.requireLoginToWish, guestWishes,
     wishers: wishPolicy.wishers,
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
@@ -404,7 +409,7 @@ export async function startServers(o: ServerOptions = {}) {
     // Safe for local startup output, never keys, URLs or account identifiers.
     settings: {
       publicFacing: policy.publicFacing, paidProvider: policy.paidProvider, protectedDeployment: policy.protectedDeployment,
-      testCredits, requireLoginToWish, emailLogin: !!auth.privyAppId, restrictedWishers: wishers.length > 0,
+      testCredits, requireLoginToWish, guestWishes, emailLogin: !!auth.privyAppId, restrictedWishers: wishers.length > 0,
       unlimitedAccounts: unlimited.size, freePool: !!mainGame,
     },
   };
