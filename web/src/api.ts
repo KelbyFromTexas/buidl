@@ -31,6 +31,8 @@ export type Multiplayer = {
   owner: null | { watching: number; privateRooms: number; privatePlayers: number; messages: number; bytes: number; peak: number; since: number };
 };
 export type Template = { name: string; title: string; blurb: string };
+export type GenreMod = {id:string; title:string; summary:string; genre:string; version:1; defaults:Record<string,unknown>; requires:string[]; incompatible:string[]; commands:Record<string,string>};
+export type GenreCatalog = {version:1;genres:Record<string,string>;recipes:Record<string,string[]>;mods:GenreMod[]};
 export type Version = { n: number; note: string; at: number; by?: string };
 /** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
 export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null;
@@ -163,6 +165,7 @@ export const api = {
   putSave: (id: string, data: unknown, keepalive = false) => send(`${g(id)}/save`, { data }, 'PUT', keepalive),
   award: (game: string, id: string, title: string) => post(`${g(game)}/achievements`, { id, title }),
   templates: () => get<Template[]>('/api/templates'),
+  genreMods: () => get<GenreCatalog>('/api/genre-mods'),
   games: (mine = false) => get<Game[]>(`/api/games${mine ? '?mine=1' : ''}`),
   game: (id: string) => get<Game>(g(id)),
   create: (title: string, template: string) => post<Game>('/api/games', { title, template }),
