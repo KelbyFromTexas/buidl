@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, lazy, Suspense, type ReactNode } from 'react';
 import '../sitewide-docs-tools.css';
 import { Link, useSearch } from '../router.tsx';
-import { Academy } from '../learn/Academy.tsx';
+const Academy = lazy(() => import('../learn/Academy.tsx').then(m => ({default:m.Academy})));
 import { GenreModsCatalog } from '../GenreModsCatalog.tsx';
 
 const A = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
@@ -154,7 +154,7 @@ export function Docs() {
     return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync);};
   },[search]);
   const reference=new URLSearchParams(search).get('view')==='reference' || PARTS.some(([id])=>id===hash);
-  return reference?<DocsReference/>:<Academy/>;
+  return reference?<DocsReference/>:<Suspense fallback={<main className="home"><p role="status">Loading the learning library…</p></main>}><Academy/></Suspense>;
 }
 function DocsReference() {
   const [tocOpen, setTocOpen] = useState(wideToc);
