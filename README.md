@@ -44,7 +44,7 @@ Start with a playable open field, a simple arena, or a giant-boss starter. Add r
 
 ### Built-in genre mods
 
-Compose 240 executable game-rule foundations across 12 genres. Browse the dedicated Mods page (/mods), filter the catalog, select a starter combination and carry it into Create or Genie. These are reusable gameplay state machines, not complete games or networked ranked services. See the [genre mod library guide](docs/PUMP-ENGINE-GENRE-MODS.md). The project also includes the [grillmegames design-interview skill](.agents/skills/grillmegames/SKILL.md) for a coding agent working in this repository; invoke it before building an underspecified game. It is a project skill, not a Genie wish-line mutation command.
+Compose 240 executable game-rule foundations across 12 genres. Browse the official gameplay packs on the Packs page (/packs), filter the catalog, select a starter combination and carry it into Create or Genie. These are reusable gameplay state machines, not complete games or networked ranked services. See the [genre mod library guide](docs/PUMP-ENGINE-GENRE-MODS.md). The project also includes the [grillmegames design-interview skill](.agents/skills/grillmegames/SKILL.md) for a coding agent working in this repository; invoke it before building an underspecified game. It is a project skill, not a Genie wish-line mutation command.
 
 ### Genie: a game developer out of the box
 
