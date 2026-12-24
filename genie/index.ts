@@ -13,9 +13,12 @@ import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
 import { meter } from './metrics.ts';
 import { planSteps } from './plan.ts';
+import { noteInWish } from './prompt.ts';
 import { professionalContext } from './professional-skills.ts';
 import {techniquePrompt} from './technique-library.ts';
 import { planWish } from './route.ts';
+import { RESTING } from '../server/tester-words.ts';
+import { testerThere, waits } from './remote.ts';
 import type { Classify, Plan } from './route.ts';
 import { writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
@@ -32,6 +35,14 @@ export { drawPicture, makeEffect, photograph } from './make.ts';
 export { condense, forge } from './forge.ts';
 
 const WISH_TIMEOUT_MS = 20 * 60_000;
+const DUO_NEEDS_MS = 3 * 60_000;
+const REPAIR_NEEDS_MS = 5 * 60_000;
+const REPAIR_TURNS = 6;
+const TIME_UP = 'Time ran out, so this is the last version that worked. Wish again to continue.';
+const HEADS_UP = ' Heads-up: with two players it showed an error, so test it with a friend before you publish.';
+const NOT_STARTED = 'The test robot is resting, so I did not start your wish. No AI work was done and your game was not changed. Try again soon.';
+const ROBOT_LEFT = 'The test robot went to rest, so this is the last version that worked. Wish again to continue.';
+const isResting = (err: unknown) => err instanceof GenieError && err.message === RESTING;
 
 function isLoopback(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -63,14 +74,27 @@ export function genieMode(): 'api' | 'claude-cli' | 'off' {
 }
 
 /** Turns a wish into a tested game.js. Throws an Error with a player-readable message on failure. */
-export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pick<Anthropic, 'messages'>; searchFetch?: typeof fetch } = {}): Promise<WishResult> {
+export async function grantWish(o: WishInput, deps: {
+  test?: Tester; client?: Pick<Anthropic, 'messages'>; duo?: typeof testDuo; searchFetch?: typeof fetch;
+  /** Stands in for the look for the computer that tests games. */
+  there?: typeof testerThere;
+  /** Stands in for the time limit: its signal, and the milliseconds left. */
+  deadline?: { signal: AbortSignal; left(): number };
+} = {}): Promise<WishResult> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
-  const deadline = AbortSignal.timeout(o.studioStage?STUDIO_STAGE_TIMEOUT_MS:WISH_TIMEOUT_MS);
+  const limit = o.studioStage ? STUDIO_STAGE_TIMEOUT_MS : WISH_TIMEOUT_MS;
+  const endsAt = Date.now() + limit;
+  const deadline = deps.deadline?.signal ?? AbortSignal.timeout(limit);
+  const left = deps.deadline?.left ?? (() => endsAt - Date.now());
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
   const run = meter(o.purse); // defer Chrome launch until a candidate passes source preflight
   const tester = deps.test ?? testGame;
+  // a stand-in tester means no browser here, so two players are only tried when a stand-in for that is given too
+  const duo = deps.duo ?? (deps.test ? undefined : testDuo);
+  const there = deps.there ?? (deps.test ? undefined : testerThere);
   let ok = false;
+  let kept: string | null = null; // the assembled version to hand over if time runs out
   try {
     signal.throwIfAborted();
     o.onEvent({ type: 'status', text: 'Preparing the update…' });
@@ -94,13 +118,31 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     }
     const addons = o.owner && !webResearch ? await library(o.owner) : [];
     signal.throwIfAborted();
+    const team = selectStudioTeam(o);
+    const { full: premium, visual, gameplay: requiredGameplay } = team.verification;
+    // Work that cannot be tested is thrown away, so look for the tester before anything is paid for.
+    if (there && !(await there(0, signal))) {
+      o.onEvent({ type: 'status', text: 'Waiting for the test robot...' });
+      if (!(await there(waits.wish, signal))) {
+        // Only a settings change needs neither a test nor a model.
+        const { code, assemble } = gameSource(o.code);
+        const noModel = async (): Promise<never> => { throw new GenieError(RESTING); };
+        const plan = requiredGameplay || o.studioStage ? null : await planWish(o.wish, code, noModel, signal, addons)
+          .catch((err) => { if (isResting(err)) return null; throw err; });
+        signal.throwIfAborted();
+        if (plan?.route !== 'instant') throw new GenieError(NOT_STARTED);
+        run.m.route = 'instant';
+        o.onEvent({ type: 'route', route: 'instant' });
+        ok = true;
+        return { code: assemble(writeTweaks(code, plan.tweaks)), summary: plan.summary!, tweaks: plan.tweaks };
+      }
+    }
+    signal.throwIfAborted();
     // errors come from one particular run, so wishes about them are never reused
     const key = webResearch || o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o, addons));
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
-    const team=selectStudioTeam(o);
-    const {full:premium,visual,gameplay:requiredGameplay}=team.verification;
     if(visual)quality.requireVisualReview();
     if(premium)quality.requireVerticalSlice();
     if(requiredGameplay)quality.requireContract();
@@ -208,28 +250,37 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     // Test and apply the same fully assembled source, including editor layout and settings.
     const testedSources = new Set<string>();
+    const test: Tester = async (candidate, opts) => {
+      let assembled: string;
+      try { assembled = assemble(candidate); }
+      catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
+      const checked = preflight(assembled) ?? await tester(assembled, { ...opts, quick: false, gameplay: true, visual });
+      if (checked.ok) testedSources.add(assembled);
+      return checked;
+    };
+    const bought = () => ({ meter: run, ...(!deps.client && { replyTokens: openRouterKey() ? undefined : compute()?.replyTokens }) });
+    let builtWith: string | undefined;
+    function onPassing(candidate: string | null) {
+      const full = candidate === null ? null : assemble(candidate);
+      kept = full !== null && testedSources.has(full) ? full : null;
+    }
     function build(m?: string) {
       o.onEvent({ type: 'route', route: run.m.route, model: m ?? (process.env.GENIE_MODEL || DEFAULT_MODEL) });
-      const test: Tester = async (candidate, opts) => {
-        let assembled: string;
-        try { assembled = assemble(candidate); }
-        catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-        const checked = preflight(assembled)??await tester(assembled, { ...opts, quick: false, gameplay: true, visual });
-        if (checked.ok) testedSources.add(assembled);
-        return checked;
-      };
-      if (client) return runApiWish(input, { client, test, model: m, meter: run, quality, ...(!deps.client && { replyTokens: openRouterKey() ? undefined : compute()?.replyTokens }) });
+      builtWith = m;
+      kept = null; // a new attempt: what an abandoned one passed is not handed over
+      if (client) return runApiWish(input, { ...bought(), client, test, model: m, quality, onPassing });
       return runCliWish(input, {
         test, meter: run, model: m, quality,
         // Complete-game builds get one bounded visual review; other wishes require opt-in.
         review: visual || (!m && process.env.GENIE_REVIEW === '1'),
       });
     }
-    let result;
+    let result: WishResult;
     try {
       result = await build(model);
     } catch (err) {
-      if (signal.aborted || err instanceof BudgetError || o.purse?.empty()) throw err;
+      // with no tester, another model could only write code that nothing can check
+      if (signal.aborted || err instanceof BudgetError || o.purse?.empty() || isResting(err)) throw err;
       if (model && (err instanceof GenieError || isDown(err))) {
         run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
         o.onEvent({ type: 'status', text: 'Escalating to a more capable builder…' });
@@ -241,6 +292,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       } else throw err;
     }
     signal.throwIfAborted();
+    const written = result.code; // as the model wrote it, which is what a repair works on
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
       const checked = quality.check(result.code, preflight(result.code)??await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual })));
@@ -249,14 +301,73 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) throw new GenieError('The final assembled game did not pass verification. Your game was not changed.');
     }
+    // Every game is multiplayer, so new code is tried with company too. Nothing found here loses what passed alone.
+    let faulty = false;
+    if (duo && !result.partial && left() >= DUO_NEEDS_MS) {
+      o.onEvent({ type: 'status', text: 'Trying it with two players...' });
+      // The game's own faults, none, or null when the check could not be made.
+      const company = async (candidate: string): Promise<string[] | null> => {
+        try {
+          // its own limit, so a tester that never answers does not hold a finished game until time runs out
+          const limit = AbortSignal.any([signal, AbortSignal.timeout(DUO_NEEDS_MS)]);
+          const seen = await run.time('test', () => duo(candidate, 8, limit));
+          o.signal?.throwIfAborted();
+          const faults = seen.errors.filter((e) => /^Player [12]:/.test(e));
+          return faults.length ? faults : seen.ok ? [] : null;
+        } catch {
+          o.signal?.throwIfAborted();
+          return null;
+        }
+      };
+      const repair = async (client: Pick<Anthropic, 'messages'>, faults: string[]): Promise<string | null> => {
+        const report = faults.join('\n').slice(0, 600).replaceAll('<', ' ');
+        const block = `\n\nWith two players in the game it showed these errors. Fix them and keep everything else.\n<error_output>\n${report}\n</error_output>`;
+        try {
+          const fixed = await runApiWish(
+            { ...input, code: written, wish: noteInWish(o.wish, block), candidateDiagnostics: '' },
+            { ...bought(), client, test, model: builtWith, quality: createCandidateQualityGate(written), maxTurns: REPAIR_TURNS },
+          );
+          o.signal?.throwIfAborted();
+          const full = assemble(fixed.code);
+          if (fixed.partial || !testedSources.has(full)) return null;
+          const again = await company(full);
+          return again && !again.length ? full : null;
+        } catch (err) {
+          o.signal?.throwIfAborted();
+          console.error('genie two-player repair:', (err as Error).message);
+          return null; // the version that passed alone stands
+        }
+      };
+      const faults = await company(result.code);
+      if (!faults) o.onEvent({ type: 'status', text: 'The two-player check could not finish, so please try it with a friend.' });
+      else if (faults.length) {
+        // the page reads a failed test as "trying again", so it is only said when that is true
+        let fixed: string | null = null;
+        if (client && !o.purse?.empty() && left() >= REPAIR_NEEDS_MS) {
+          o.onEvent({ type: 'test', ok: false, errors: faults });
+          fixed = await repair(client, faults);
+        } else o.onEvent({ type: 'status', text: 'With two players it showed an error.' });
+        faulty = !fixed;
+        if (fixed) o.onEvent({ type: 'test', ok: true, errors: [] });
+        result = fixed ? { ...result, code: fixed } : { ...result, summary: result.summary + HEADS_UP };
+      }
+    }
     ok = true;
-    // kept for next time, after the player already has their game
-    if (o.owner && !result.partial && !webResearch) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
-    if (key && !result.partial) await remember(key, o.gameId, result).catch(() => {});
+    // kept for next time, after the player already has their game; never a version with a known fault
+    if (o.owner && !result.partial && !faulty && !webResearch) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
+    if (key && !result.partial && !faulty) await remember(key, o.gameId, result).catch(() => {});
     return result;
   } catch (err) {
     if (o.signal?.aborted) throw new GenieError('The wish was cancelled.');
+    if (deadline.aborted && kept !== null && !o.studioStage) {
+      ok = true;
+      return { code: kept, partial: true, summary: TIME_UP };
+    }
     if (deadline.aborted) throw new GenieError(o.studioStage?'The roadmap stage reached its 10-minute time limit. No unverified candidate was applied. Try a smaller stage.':'The Genie took too long. Please try again.');
+    if (isResting(err) && kept !== null && !o.studioStage) {
+      ok = true;
+      return { code: kept, partial: true, summary: ROBOT_LEFT };
+    }
     throw friendly(err);
   } finally {
     await run.save(ok).catch(() => {});

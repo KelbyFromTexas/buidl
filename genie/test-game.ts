@@ -4,11 +4,11 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Browser, Route } from 'playwright-core';
+import type { Browser, CDPSession, Route } from 'playwright-core';
 import { launchChrome } from './browser.ts';
 import { isRemote, remote } from './remote.ts';
-import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, readPlaytest, summarizeGameplay } from './gameplay-playtest.ts';
-import type { GameplayCheck, GameplayReport, GameplaySnapshot, PlaytestStep } from './gameplay-playtest.ts';
+import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, parsePhoneScreen, PHONE_PROBE, phoneControls, phoneKeys, readPlaytest, summarizeGameplay } from './gameplay-playtest.ts';
+import type { GameplayCheck, GameplayReport, GameplaySnapshot, PhoneScreen, PlaytestStep } from './gameplay-playtest.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { curatedAssetFile, readCuratedAsset } from '../server/curated-assets.ts';
 import { frameCsp } from '../server/csp.ts';
@@ -33,6 +33,8 @@ const BOOT_MS = 15_000;
 const MIN_FRAMES = 5;
 const MAX_ERRORS = 10;
 const MAX_PARALLEL = 2;
+/** A viewport this narrow is tested as a phone: with touch, the on-screen stick and buttons. */
+const TOUCH_WIDTH = 500;
 
 let running = 0;
 const queue: Array<() => void> = [];
@@ -291,8 +293,10 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   };
 
   const viewport = opts.viewport ?? { width: 800, height: 450 };
+  const touch = !!opts.viewport && opts.viewport.width <= TOUCH_WIDTH;
   const context = await browser.newContext({
     viewport,
+    ...(touch && { hasTouch: true, isMobile: true }),
     serviceWorkers: 'block',
     acceptDownloads: false,
   });
@@ -306,6 +310,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   await context.addInitScript(GUARD);
   await context.addInitScript(NO_POINTER_LOCK);
   if (evidence) await context.addInitScript(GAMEPLAY_PROBE);
+  if (touch) await context.addInitScript(PHONE_PROBE);
   const page = await context.newPage();
   context.on('page', (p) => { if (p !== page) void p.close().catch(() => {}); });
   page.on('pageerror', (err) => note(err.stack || err.message));
@@ -372,6 +377,82 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     if (result && samples.length < 48) samples.push(result);
     return result;
   };
+  // Fingers, as a phone sends them. The controls are only found and pressed, never changed.
+  let cdp: CDPSession | undefined;
+  const fingers = new Set<number>();
+  const seenButtons = new Set<string>();
+  const pressedButtons = new Set<number | 'prompt'>();
+  let stickUsed = false;
+  const finger = async (type: 'touchStart' | 'touchMove' | 'touchEnd', id: number, x: number, y: number) => {
+    cdp ??= await context.newCDPSession(page);
+    if (type === 'touchStart') fingers.add(id);
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [{ id, x, y }] });
+    if (type === 'touchEnd') fingers.delete(id);
+  };
+  /** Cancelled, not ended: a finger left down by an error must not turn into a tap. */
+  const liftAll = async () => {
+    if (!cdp || !fingers.size) return;
+    fingers.clear();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  };
+  const tap = async (x: number, y: number, ms = 80) => {
+    await finger('touchStart', 2, x, y);
+    await sleep(ms);
+    await finger('touchEnd', 2, x, y);
+  };
+  const phone = async (): Promise<PhoneScreen> => {
+    const screen = parsePhoneScreen(await page.evaluate('window.__phone && window.__phone()'));
+    for (const code of screen.codes) if (seenButtons.size < 100) seenButtons.add(code);
+    stickUsed ||= screen.stick && fingers.has(1);
+    return screen;
+  };
+  const stickAt = { x: viewport.width * .22, y: viewport.height * .6 };
+  const holdStick = async (dx: number, dz: number) => {
+    await finger('touchStart', 1, stickAt.x, stickAt.y);
+    await finger('touchMove', 1, stickAt.x + dx * 60, stickAt.y + dz * 60);
+  };
+  const liftStick = (dx: number, dz: number) => finger('touchEnd', 1, stickAt.x + dx * 60, stickAt.y + dz * 60);
+  const drag = async (from: [number, number], to: [number, number], ms: number) => {
+    const at = (t: number): [number, number] => [viewport.width * (from[0] + (to[0] - from[0]) * t), viewport.height * (from[1] + (to[1] - from[1]) * t)];
+    await finger('touchStart', 2, ...at(0));
+    for (let i = 1; i <= 4; i++) await finger('touchMove', 2, ...at(i / 4));
+    await sleep(ms);
+    await finger('touchEnd', 2, ...at(1));
+  };
+  const playByTouch = async (pace: number) => {
+    const middle = () => tap(viewport.width / 2, viewport.height / 2);
+    await sleep(500 * pace);
+    await middle();
+    for (const [i, [dx, dz]] of ([[0, -1], [1, 0], [0, 1], [-1, 0]] as const).entries()) {
+      await holdStick(dx, dz);
+      await sleep(350 * pace);
+      await phone();
+      await liftStick(dx, dz);
+      if (i < 2) await sample();
+    }
+    // the right side of the screen looks around
+    await drag([.8, .4], [.58, .52], 200 * pace);
+    // one press each, looked up again every time: a press may bring new buttons or take some away
+    for (let n = 0; n < 12; n++) {
+      const next = (await phone()).buttons.find((b) => !pressedButtons.has(b.id));
+      if (!next) break;
+      await tap(next.x, next.y, 60 + 100 * pace);
+      pressedButtons.add(next.id);
+      await sleep(80);
+    }
+    const { prompt } = await phone();
+    if (prompt) {
+      await tap(prompt.x, prompt.y, 60 + 100 * pace);
+      pressedButtons.add('prompt');
+    }
+    await sleep(600 * pace);
+    await middle();
+    await sleep(400 * pace);
+    await phone();
+    await look();
+    await sample();
+  };
+
   const scripted = async () => {
     if (!steps || !checks) return;
     for (const step of steps) {
@@ -381,6 +462,11 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
         await page.keyboard.down(step.key);
         await sleep(step.holdMs);
         await page.keyboard.up(step.key);
+      } else if (step.click && touch) {
+        // A tap: a finger held for long is not a click.
+        const ms = Math.min(step.holdMs, 100);
+        await tap(viewport.width * Math.min(.999, step.click[0]), viewport.height * Math.min(.999, step.click[1]), ms);
+        await sleep(step.holdMs - ms);
       } else if (step.click) {
         await page.mouse.move(viewport.width * Math.min(.999, step.click[0]), viewport.height * Math.min(.999, step.click[1]));
         await page.mouse.down();
@@ -398,6 +484,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       const check=checkStep(step,before,after);
       checks.push(check);
       if(check.status==='passed'&&(step.stage==='progress'||(!steps.some(s=>s.stage==='progress')&&(step.key||step.click)))) await captureFrame('progress');
+      if (touch) await phone();
       await look();
       if ((probe as Probe)?.status !== 'running') break;
     }
@@ -423,6 +510,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
     // a small edit gets a shorter run
     const pace = opts.quick ? 0.4 : 1;
+    if (touch) return playByTouch(pace);
     // Play a little: move, jump, look around, click, press the usual action keys.
     await sleep(500 * pace);
     await page.mouse.click(viewport.width / 2, viewport.height / 2);
@@ -455,11 +543,34 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     let n = opts.seed ?? 1;
     const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
     const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]!;
-    await page.mouse.click(viewport.width / 2, viewport.height / 2);
+    if (touch) await tap(viewport.width / 2, viewport.height / 2);
+    else await page.mouse.click(viewport.width / 2, viewport.height / 2);
     await look();
     const first = (probe as Probe)?.frames ?? 0;
     const from = Date.now();
     while (Date.now() - from < seconds * 1000) {
+      if (touch) {
+        // The same draws every turn, whatever is on screen, so that a seed repeats.
+        const [dx, dz] = pick([[0, -1], [0, -1], [-1, 0], [0, 1], [1, 0]] as [number, number][]);
+        const which = rand(), looks = rand() < 0.3, hold = 200 + rand() * 600;
+        const a: [number, number] = [0.55 + rand() * 0.35, 0.2 + rand() * 0.35], b: [number, number] = [0.55 + rand() * 0.35, 0.2 + rand() * 0.35];
+        await holdStick(dx, dz);
+        const { buttons, prompt } = await phone();
+        const targets = [...buttons, ...(prompt ? [{ id: 'prompt' as const, ...prompt }] : [])];
+        const target = targets[Math.floor(which * targets.length)];
+        if (target) {
+          await tap(target.x, target.y, 60);
+          pressedButtons.add(target.id);
+        }
+        if (looks) await drag(a, b, 0);
+        await sleep(hold);
+        await phone();
+        await liftStick(dx, dz);
+        await look();
+        if (samples.length < 24) await sample();
+        if ((probe as Probe)?.status !== 'running') break;
+        continue;
+      }
       const move = pick(['KeyW', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
       await page.keyboard.down(move);
       await page.keyboard.press(pick(['Space', 'KeyE', 'KeyF', 'KeyQ', 'KeyR', 'ShiftLeft', 'Digit1']), { delay: 40 });
@@ -505,6 +616,9 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
     else if (!errors.size) throw err; // the tester broke, not the game
+  } finally {
+    // on every way out, so that no finger is left on the glass
+    await bounded(liftAll(), 2000).catch(() => {});
   }
 
   if (!froze) {
@@ -529,7 +643,8 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     for (const step of steps.slice(checks.length)) checks.push({ name:step.name,status:'unverified',detail:'Not reached due to an earlier runtime error or timeout.' });
     for (const c of checks) if (c.status !== 'passed') note(`Gameplay ${c.status}: ${c.name}: ${c.detail}`);
   }
-  const gameplay = evidence ? summarizeGameplay(samples,checks) : undefined;
+  const phoneLine = touch && evidence ? phoneControls(phoneKeys(code, seenButtons), { stick: stickUsed, buttons: pressedButtons.size }) : undefined;
+  const gameplay = evidence ? summarizeGameplay(samples, checks, phoneLine) : undefined;
   opts.signal?.throwIfAborted();
   const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'progress', image: progress }],sceneCraft) : undefined;
   return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, visual, ...(opts.visual ? {visualEvidence:{opening,progress}} : {}) };

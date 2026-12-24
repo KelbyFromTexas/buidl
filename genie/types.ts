@@ -28,6 +28,8 @@ export type WishInput = {
   requiredPremium?: boolean;
   gameId: string;
   code: string;
+  /** The unchanged starting world of a brand new game; set only for a new-game request. */
+  starterCode?: string;
   wish: string;
   history: { wish: string; summary: string }[];
   /** Lasting facts noted on earlier wishes. */
