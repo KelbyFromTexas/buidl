@@ -10,6 +10,8 @@ import { Link, navigate } from '../router.tsx';
 import { Notice, ShareLink } from '../ui.tsx';
 import { ProveWallet } from '../WalletDesk.tsx';
 import { WishBoard } from '../WishBoard.tsx';
+import { GameChat } from '../social/Chat.tsx';
+import { CreatorCommunity } from '../social/CreatorCommunity.tsx';
 import '../sitewide-play.css';
 import { GraphicsQualitySelect } from '../GraphicsQuality.tsx';
 import { useGraphicsQuality } from '../graphics-preferences.ts';
@@ -84,6 +86,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const [availableRelease, setAvailableRelease] = useState<number | null | undefined>(undefined);
   const [drawer, setDrawer] = useState(false);
   const [info, setInfo] = useState(false);
+  const [chat,setChat] = useState(false);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const panelOpener = useRef<HTMLElement | null>(null);
@@ -111,20 +114,21 @@ export function Play({ config, id }: { config: Config; id: string }) {
     location.assign(`/p/${id}?${new URLSearchParams(params)}`);
   };
   const newRoom = () => go({ room: Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('') });
-  const closePanels = () => { setLobby(false); setDrawer(false); setTrading(false); setInfo(false); };
-  const openPanel = (which: 'lobby' | 'wishes' | 'trade' | 'info', opener: HTMLElement) => {
-    const already = which === 'lobby' ? lobby : which === 'wishes' ? drawer : which === 'trade' ? trading : info;
+  const closePanels = () => { setLobby(false); setDrawer(false); setTrading(false); setInfo(false); setChat(false); };
+  const openPanel = (which: 'lobby' | 'wishes' | 'trade' | 'info' | 'chat', opener: HTMLElement) => {
+    const already = which === 'lobby' ? lobby : which === 'wishes' ? drawer : which === 'trade' ? trading : which==='chat'?chat:info;
     closePanels();
     if (!already) {
       panelOpener.current = opener;
       if (which === 'lobby') setLobby(true);
       else if (which === 'wishes') setDrawer(true);
       else if (which === 'trade') setTrading(true);
+      else if (which==='chat') setChat(true);
       else setInfo(true);
     }
   };
   const dismissPanel = () => { closePanels(); panelOpener.current?.focus({ preventScroll: true }); };
-  const activePanel = lobby ? 'lobby' : trading ? 'trade' : drawer ? 'wishes' : info ? 'info' : null;
+  const activePanel = lobby ? 'lobby' : trading ? 'trade' : drawer ? 'wishes' : info ? 'info' : chat?'chat':null;
   useEffect(() => {
     const change = () => setFullscreen(document.fullscreenElement === stage.current);
     document.addEventListener('fullscreenchange', change);
@@ -241,7 +245,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
   const releaseMoved = availableRelease !== undefined;
   const staleInvite = invitedRelease !== null && game.live !== null && invitedRelease !== game.live;
   const sharePath = !releaseMoved && !staleInvite && (room || assignedSeat || seat) ? roomInvitePath(id, room, assignedSeat || seat, game.live ?? undefined) : playPath(game);
-  const panelTitle = activePanel === 'lobby' ? 'Multiplayer lobby' : activePanel === 'trade' ? 'Game token' : activePanel === 'wishes' ? 'Wish board' : 'World information';
+  const panelTitle = activePanel === 'lobby' ? 'Multiplayer lobby' : activePanel === 'trade' ? 'Game token' : activePanel === 'wishes' ? 'Creator updates & feedback' : activePanel==='chat'?'Public game chat':'World information';
   return (
     <main className="play sitewide-play" ref={stage}>
       <div className="bar play-toolbar">
@@ -268,9 +272,10 @@ export function Play({ config, id }: { config: Config; id: string }) {
           <div className="play-control-group" role="group" aria-label="World">
             {live && <button className="play-like" aria-pressed={liked} onClick={like}><PlayerIcon name="heart" />{liked ? 'Liked' : 'Like'} · {game.likes ?? 0}</button>}
             {owner && <Link className="button" href={`/g/${id}`}><PlayerIcon name="edit" />Edit</Link>}
-            <button onClick={remix}><PlayerIcon name="remix" />Remix</button>
+            {(owner||game.remixAllowed!==false)&&<button onClick={remix}><PlayerIcon name="remix" />Remix</button>}
             <button aria-expanded={info} aria-controls="play-side-panel" onClick={e => openPanel('info', e.currentTarget)}><PlayerIcon name="info" />Info &amp; share</button>
-            <button aria-expanded={drawer} aria-controls="play-side-panel" onClick={e => openPanel('wishes', e.currentTarget)}><PlayerIcon name="wish" />Wishes</button>
+            <button aria-expanded={drawer} aria-controls="play-side-panel" onClick={e => openPanel('wishes', e.currentTarget)}><PlayerIcon name="wish" />Feedback</button>
+            {live&&!game.unlisted&&<button aria-expanded={chat} aria-controls="play-side-panel" onClick={e=>openPanel('chat',e.currentTarget)}>Chat</button>}
             {coin && <button className="play-token-control" aria-expanded={trading} aria-controls="play-side-panel" onClick={e => openPanel('trade', e.currentTarget)}><PlayerIcon name="token" />Buy {coin}</button>}
           </div>
           <div className="play-control-group"><GraphicsQualitySelect quality={graphicsQuality} onChange={setGraphicsQuality} /></div>
@@ -363,6 +368,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
             <div className="play-panel__content">
               {activePanel === 'lobby' && <Lobby gameId={id} here={players} onJoin={(n) => go(n ? { seat: String(n) } : {})} onPrivate={newRoom} />}
               {activePanel === 'trade' && <Trade gameId={id} />}
+              {activePanel==='chat'&&live&&!game.unlisted&&<GameChat key={id+':'+session} gameId={id}/>}
               {(activePanel === 'info' || activePanel === 'wishes') && (
                 <>
                   {activePanel === 'info' && <div className="play-panel__world">
@@ -387,7 +393,7 @@ export function Play({ config, id }: { config: Config; id: string }) {
                     </p>
                   )}
                   {owner && <Shares id={id} />}
-                  {activePanel === 'wishes' && <WishBoard gameId={id} />}
+                  {activePanel === 'wishes' && (game.unlisted||game.live===null ? <WishBoard gameId={id}/> : <CreatorCommunity key={id+':'+session} gameId={id} owner={owner}/>)}
                 </>
               )}
             </div>

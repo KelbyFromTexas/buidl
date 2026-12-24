@@ -16,6 +16,7 @@ import { consumeLive, useRun, runWish, syncWishRuns } from '../runs.ts';
 import { geniePresentation } from '../run-status.ts';
 import type { WishContext, WishRequest } from '../../../genie/run-contract.ts';
 import { RunTimeline } from '../RunTimeline.tsx';
+import { CreatorCommunity } from '../social/CreatorCommunity.tsx';
 import { AdaptiveStudio } from '../AdaptiveStudio.tsx';
 import { CreatorOnboarding } from '../CreatorOnboarding.tsx';
 import { DiscoveryMetadata } from '../DiscoveryMetadata.tsx';
@@ -57,9 +58,9 @@ function StudioToolIcon({ name }: { name: keyof typeof STUDIO_TOOL_ICONS }) {
 type PreviewTarget = { gameId: string; code: number; draft: number; live?: { version: number; tweaks: Record<string, unknown> } };
 type VisibleDraft = { gameId: string; code: number; draft: number };
 
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'release' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'release' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | 'community' | null;
 const TRAY = new Set<Drawer>(['history','board','test','assets']);
-const TITLES: Record<Exclude<Drawer,null>,string> = { history:'History', board:'Wish board', test:'Playtest lab', details:'Project details', release:'Release', code:'Code', inspect:'Diagnostics & settings', edit:'World editor', assets:'Content library', token:'Token', budget:'Budget', builders:'Builders', multiplayer:'Multiplayer' };
+const TITLES: Record<Exclude<Drawer,null>,string> = { history:'History', board:'Wish board', test:'Playtest lab', details:'Project details', release:'Release', code:'Code', inspect:'Diagnostics & settings', edit:'World editor', assets:'Content library', token:'Token', budget:'Budget', builders:'Builders', multiplayer:'Multiplayer', community:'Creator community' };
 const draftKeyFor=(id:string)=>`buidl.wish-draft:${auth.get().user?.id??'guest'}:${id}`;
 const draftText=(id:string,field:'text'|'constraints')=>{try{const d=JSON.parse(sessionStorage.getItem(draftKeyFor(id))??'null');return typeof d?.[field]==='string'?d[field].slice(0,field==='text'?MAX_WISH:800):'';}catch{return '';}};
 
@@ -428,8 +429,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           <button onClick={() => { if (window.confirm('Restart the playable preview and reset your current position?')) { forgetPlace(id); restart(); } }}><StudioToolIcon name="restart" />Restart</button>
         </div>
         <GraphicsQualitySelect quality={graphicsQuality} onChange={setGraphicsQuality} />
-        <label className="creator-project-menu"><span className="muted">Project</span><select aria-label="Project tools" value={drawer && ['builders','multiplayer','details','token','budget','release'].includes(drawer) ? drawer : tray==='board' ? 'board' : ''} onChange={(e)=>setDrawer((e.target.value || null) as Drawer)}>
-          <option value="">Tools…</option><option value="builders">Builders</option><option value="board">Wish board</option>{owner && <><option value="multiplayer">Multiplayer</option><option value="details">Details</option><option value="release">Release</option><option value="token">Token</option><option value="budget">Budget</option></>}
+        <label className="creator-project-menu"><span className="muted">Project</span><select aria-label="Project tools" value={drawer && ['builders','multiplayer','details','token','budget','release','community'].includes(drawer) ? drawer : tray==='board' ? 'board' : ''} onChange={(e)=>setDrawer((e.target.value || null) as Drawer)}>
+          <option value="">Tools…</option><option value="builders">Builders</option><option value="board">Wish board</option>{owner && <><option value="multiplayer">Multiplayer</option><option value="details">Details</option><option value="community">Community</option><option value="release">Release</option><option value="token">Token</option><option value="budget">Budget</option></>}
         </select></label>
       </nav>
       <CreatorOnboarding gameId={id} previewReady={previewReady} draft={game.draft} onEdit={() => setDrawer('edit')} onTest={testIt} tested={!!report && report !== 'playing' && report.ok && (report as Playtest & {version?:number}).version===game.draft} locked={locked || busy || report==='playing'} />
@@ -510,6 +511,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               <Budget gameId={id} finished={run.finished} />
             ) : drawer === 'release' ? (
               <ReleaseDesk game={game} owner={owner} playing={playing?.draft} ready={previewReady} busy={busy||locked} onChanged={saved}/>
+            ) : drawer === 'community' && owner ? (
+              <CreatorCommunity gameId={id} owner={true}/>
             ) : drawer === 'details' ? (
               <><Details key={game.slug} game={game} busy={busy} onSave={(d) => change(() => api.details(id, d))} onUnpublish={() => setDrawer('release')}
                 onCopy={() => change(async () => navigate(`/g/${(await api.remix(id)).id}`))}
