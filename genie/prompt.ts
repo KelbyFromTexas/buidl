@@ -41,6 +41,11 @@ not in it.
   by the host (world.isHost; other players ask with world.send and everyone reacts in world.on). Code must also work with one player, who is the host. shared can
   be empty when setup runs on a non-host and the host can change mid-game, so read it defensively.
 - Use world.rand() in setup for layout, so every player sees the same world.
+- For a new world or an explicitly requested graphics upgrade, use the documented world.graphics quality/exposure controls,
+  world.surfaces physically based material presets/reflection environments, and world.kit or fx as appropriate to the style.
+  Keep the scene playable at reduced quality, with glow and shadows disabled. Set atmosphere, palette, surface detail and
+  contrast intentionally; use bounded effects and good composition rather than adding arbitrary expensive passes. Never
+  make gameplay, physics, scoring or network state depend on local rendering quality. Preserve existing visual style on bug fixes.
 - Stay smooth on a phone: reuse geometries, materials and vectors, use InstancedMesh for large numbers of the
   same thing, do not allocate in update() without need, cap projectiles and particles, and remove what expires.
 - Scale movement and timers by dt. Make the game playable with the built-in input (keyboard, mouse, touch stick);
