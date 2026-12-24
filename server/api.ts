@@ -42,6 +42,7 @@ import { wishRequest } from './wish-context.ts';
 import { isRunId } from '../genie/run-contract.ts';
 import type { StudioRoadmapAction } from '../genie/studio-contract.ts';
 import type { createStudioRoadmaps } from './studio-roadmap.ts';
+import type { createSocialPlatform } from './social/index.ts';
 import { readStudioBrief, saveStudioBrief } from './studio-brief.ts';
 
 const MAX_BODY = 64 * 1024;
@@ -49,6 +50,7 @@ const MAX_TEXT = 2000;
 
 export type ApiOptions = {
   rooms: ReturnType<typeof createRooms>;
+  social: ReturnType<typeof createSocialPlatform>;
   roadmaps: ReturnType<typeof createStudioRoadmaps>;
   auth: Auth; chain: Chain; launcher: Launcher; funding: Funding; ledger: Ledger; wisher: Wisher; maker: Maker; gamesRepo: GamesRepo | null; gameOrigin: string; appOrigin: string; oldOrigins: string[]; allowedOrigins: Set<string>;
   webDir: string; writesPerMinute: number; readsPerMinute: number; guestsPerMinute: number; maxGamesPerUser: number;
@@ -245,6 +247,19 @@ export function createApi(o: ApiOptions) {
       return method === m && want.length === parts.length && want.every((w, i) => w === ':' || w === parts[i]);
     };
 
+    if (head === 'social') {
+      // Social actions require a real in-person session, not an API key.
+      if (byKey.has(req)) throw new HttpError(403, 'A key cannot do this');
+      const decoded = parts.slice(1).map(segment => {
+        let value: string;
+        try {value=decodeURIComponent(segment);} catch {throw new HttpError(400,'Invalid path');}
+        if (!value || value.length>256 || /[\/\\\p{Cc}]/u.test(value)) throw new HttpError(400,'Invalid path');
+        return value;
+      });
+      const result=await o.social.handle(decoded[0] ?? '',{method,parts:decoded.slice(1),query:url.searchParams,user:viewer(req),body:()=>readBody(req,16*1024)});
+      return sendJson(res,result.status??200,result.body);
+    }
+
     if (is('GET', 'config')) {
       const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
       const closed = !!o.wishers && !(user && o.wishers.has(user.id));
@@ -367,9 +382,17 @@ export function createApi(o: ApiOptions) {
       const user = signedIn(req);
       const mine = async (p: players.Profile) => ({
         ...p,
-        friends: await Promise.all(p.friends.map(async (id) => {
+        friends: await Promise.all(p.friends.filter(id=>!o.social.blocked(user.id,id)).map(async (id) => {
+          // Legacy friend codes are personal bookmarks, not approval to reveal
+          // someone's unpublished game progress. Only opted-in listed awards.
           const f = await players.findProfile(id);
-          return { id, name: f?.name ?? 'Gone', achievements: Object.values(f?.achievements ?? {}).reduce((n, g) => n + Object.keys(g).length, 0) };
+          let achievements=0;
+          if(f&&o.social.canShowAchievements(id)){
+            const ids=Object.keys(f.achievements??{});
+            const listed=await Promise.all(ids.map(gid=>store.getGame(gid)));
+            for(let n=0;n<ids.length;n++)if(listed[n]?.live!=null&&!listed[n]?.unlisted)achievements+=Object.keys(f.achievements[ids[n]!]??{}).length;
+          }
+          return { id, name: f?.name ?? 'Gone', achievements };
         })),
       });
       if (is('GET', 'me')) return sendJson(res, 200, await mine(await players.myProfile(user)));
@@ -377,7 +400,9 @@ export function createApi(o: ApiOptions) {
       if (is('PUT', 'me')) return sendJson(res, 200, await mine(await players.setAvatar(user, (await readBody(req)).avatar)));
       if (is('POST', 'me/friends')) {
         const body = await readBody(req);
-        return sendJson(res, 200, await mine(await players.setFriend(user, String(body.id ?? '').trim(), body.remove !== true)));
+        const target=String(body.id??'').trim();
+        if(body.remove!==true&&o.social.blocked(user.id,target))throw new HttpError(404,'No player with that code');
+        return sendJson(res, 200, await mine(await players.setFriend(user, target, body.remove !== true)));
       }
     }
     if (head === 'games' && (sub === 'save' || sub === 'achievements')) {
@@ -645,7 +670,10 @@ export function createApi(o: ApiOptions) {
         const game = await visible(gid, user);
         if (game.live === null) throw new HttpError(400, 'That game is not published');
         const on = (await readBody(req)).on !== false;
-        return sendJson(res, 200, { liked: on, likes: await store.like(game.id, user.id, on) });
+        const before=await store.hasLiked(game.id,user.id);
+        const likes=await store.like(game.id,user.id,on);
+        if(on&&!before&&!game.unlisted&&!byKey.has(req))o.social.recordActivity(game.id,user.id,'like');
+        return sendJson(res, 200, { liked: on, likes });
       }
       if (is('POST', 'games/:/played')) {
         const game = await visible(gid, viewer(req));

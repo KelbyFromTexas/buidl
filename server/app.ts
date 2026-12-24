@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { isIP, type AddressInfo } from 'node:net';
 import path from 'node:path';
+import { createSocialPlatform } from './social/index.ts';
 import { createApi, assertMayWish } from './api.ts';
 import { createAuth } from './auth.ts';
 import { dataDir, ROOT } from './files.ts';
@@ -213,8 +214,9 @@ export async function startServers(o: ServerOptions = {}) {
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
 
+  const social = createSocialPlatform(rooms);
   const api = createApi({
-    rooms, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, roadmaps, appOrigin, gameOrigin, oldOrigins, allowedOrigins,
+    rooms, social, auth, chain, launcher, funding, ledger, maker, gamesRepo, wisher, roadmaps, appOrigin, gameOrigin, oldOrigins, allowedOrigins,
     webDir: o.webDir ?? path.join(ROOT, 'web', 'dist'),
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
@@ -266,6 +268,7 @@ export async function startServers(o: ServerOptions = {}) {
       appServer.closeAllConnections();
       gameServer.closeAllConnections();
       await Promise.all(closed);
+      await social.close();
       await roadmaps.close();
       await wisher.closeRunLog();
       closeGameData(storage);
