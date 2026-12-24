@@ -24,7 +24,7 @@ The dependency lockfiles identify runtime and development packages, each governe
 
 ## Curated environment assets (CC0)
 
-All seven content-addressed files in `engine/curated-library/` are adaptations of open assets distributed by their original creators through Poly Haven. Their source and local hashes, original input sizes, individual creator credits, physical dimensions and map roles are retained in `engine/curated-assets-catalog.js`. These assets are **not** relicensed under MIT. They remain available under the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/); see the [original asset license](https://polyhaven.com/license) for the source's terms. Attribution is optional under CC0 and provided here for provenance.
+The 51 static model and texture files in `engine/curated-library/` are adaptations of open assets distributed by their original creators through Poly Haven. Their source and local hashes, original input sizes, individual creator credits, physical dimensions and map roles are retained in `engine/curated-assets-catalog.js`. These assets are **not** relicensed under MIT. They remain available under the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/); see the [original asset license](https://polyhaven.com/license) for the source's terms. Attribution is optional under CC0 and provided here for provenance.
 
 - [Barrel 03](https://polyhaven.com/a/barrel_03), Serhii Khromov: packed into a self-contained GLB with embedded 1K PBR textures.
 - [Utility Box 02](https://polyhaven.com/a/utility_box_02), James Ray Cock: packed into a self-contained GLB with embedded 1K PBR textures.
@@ -32,6 +32,31 @@ All seven content-addressed files in `engine/curated-library/` are adaptations o
 - [Concrete Floor Damaged 01](https://polyhaven.com/a/concrete_floor_damaged_01), Rob Tuytel: 1K color, OpenGL normal, roughness and ambient occlusion maps.
 
 JPEG maps are re-encoded (quality 88, no chroma subsampling) to limit transfer size; the original source checksums and the adapted SHA-256 digests are both recorded. No external website or provider is contacted by a running game.
+
+Additional photographed material sets (CC0):
+- [Leafy Grass](https://polyhaven.com/a/leafy_grass), Charlotte Baglioni / Poly Haven: 1K color, normal, roughness and AO.
+- [Forest Floor](https://polyhaven.com/a/forest_floor), eye-candy.xyz / Poly Haven: 1K color, normal, roughness and AO.
+- [Rock Surface](https://polyhaven.com/a/rock_surface), Amal Kumar / Poly Haven: 1K color, normal, roughness and AO.
+- [Asphalt 02](https://polyhaven.com/a/asphalt_02), Rob Tuytel / Poly Haven: 1K color, normal, roughness and AO.
+- [Brick Wall 001](https://polyhaven.com/a/brick_wall_001), Rob Tuytel / Dimitrios Savva / Poly Haven: 1K color, normal, roughness and AO.
+- [Wood Planks](https://polyhaven.com/a/wood_planks), Amal Kumar / Poly Haven: 1K color, normal, roughness and AO.
+- [Sand 02](https://polyhaven.com/a/sand_02), Charlotte Baglioni / Poly Haven: 1K color, normal, roughness and AO.
+- [Snow 01](https://polyhaven.com/a/snow_01), Rob Tuytel / Poly Haven: 1K color, normal, roughness and AO.
+
+Additional authored static GLB environment models (CC0, 1K embedded PBR maps, original mesh data unchanged):
+- [Rock 07](https://polyhaven.com/a/rock_07), Jenelle van Heerden.
+- [Tree Stump 01](https://polyhaven.com/a/tree_stump_01), Rob Tuytel.
+- [Fern 02](https://polyhaven.com/a/fern_02), Rob Tuytel and Rico Cilliers.
+- [Dead Tree Trunk](https://polyhaven.com/a/dead_tree_trunk), Rob Tuytel.
+- [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) and [Street Lamp 02](https://polyhaven.com/a/street_lamp_02), Josh Dean.
+- [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier), Amal Kumar.
+- [Wooden Crate 01](https://polyhaven.com/a/wooden_crate_01) and [Planter Box 01](https://polyhaven.com/a/planter_box_01), James Ray Cock.
+- [Old Tyre](https://polyhaven.com/a/old_tyre) and [Rollershutter Door](https://polyhaven.com/a/rollershutter_door), MP.
+- [Large Castle Door](https://polyhaven.com/a/large_castle_door), Tina.
+
+## Curated animated humanoid (CC0)
+
+- `quaternius-mannequin`: unchanged Godot GLB from **Universal Animation Library (Standard)**, authored by [Quaternius](https://quaternius.com/packs/universalanimationlibrary.html). The [creator's original OpenGameArt upload](https://opengameart.org/content/universal-animation-library) and its bundled License.txt explicitly dedicate the asset to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). The archive member, download URI, archive size and hashes, extracted GLB SHA-256, and reviewed clip names are recorded in the catalog. Material colors and all source mesh/rig/animation data are original and unchanged.
 
 ## Technical knowledge references
 

@@ -12,13 +12,19 @@ Pump Engine is an open-source, self-hostable platform for creating, playing, tes
 
 > The main web platform and runtime are usable today. The separately maintained portable runtime is an opt-in developer prototype, not a claim of native console, mobile or VR support. The screenshots and concept art represent the project, not a guarantee of AI-generated visual quality.
 
+## Visual quality and live public data
+
+The engine includes 52 hash-pinned, freely licensed curated assets: 16 authored GLBs (including an optional rigged humanoid with 12 vetted clips) and 36 PBR scan maps. New worlds can use blended measured-scale terrain, bounded streamed vegetation, deterministic analytic sky and fog, adaptive two-cascade sun shadows, and terrain-aware locomotion. Optional cached reflection zones, approximate static baked irradiance, UV lightmaps, dielectric water, rain/snow, decals, projected LODs, instancing and spatial reconstruction provide a richer visual toolbox. Existing games retain their style. See the [premium graphics roadmap and authoring guide](docs/PUMP-ENGINE-PREMIUM-GRAPHICS.md) for the actual implemented capabilities and remaining renderer work.
+
+Genie can perform explicitly requested public web research once an operator configures its search provider. Running games can request approved read-only sources such as encyclopedia facts through a bounded server-side broker. Direct external network access remains blocked; external data does not control authoritative game state. See the [public data and research guide](docs/PUMP-ENGINE-PUBLIC-DATA.md) and [asset library guide](docs/PUMP-ENGINE-CURATED-ASSETS.md).
+
 ## What you can build
 
-Start with a playable open field, a simple arena, or a giant-boss starter. Add racing, traversal, cooperative objectives, combat, physics interactions, puzzles, platforming, quests, inventories, progression, UI and your own game rules. The engine provides building blocks; a game's depth and finish depend on its authored logic, content and testing.
+Every new project starts in an unobstructed open field with almost 1,000 square miles of streamed terrain available to build on. Add racing, traversal, cooperative objectives, combat, physics interactions, puzzles, platforming, quests, inventories, progression, UI and your own game rules. The engine provides building blocks; a game's depth and finish depend on its authored logic, content and testing.
 
 ### The creation loop
 
-1. **Create** a private playable world from a template, a blank arena, or a prompt. AI generation is optional and submitted explicitly.
+1. **Create** a private playable world from the universal open field, manually or with a prompt. AI generation is optional and submitted explicitly.
 2. **Build** with Genie, the visual scene editor, assets, reusable game features, or the embedded code editor. Bring collaborators into your draft workspace.
 3. **Play** while a change is prepared; the current draft remains live until a compatible, tested replacement is ready.
 4. **Test** the exact revision, review real gameplay observations, fix broken mechanics, compare checkpoints, and restore a known-good version when needed.
@@ -31,7 +37,7 @@ Start with a playable open field, a simple arena, or a giant-boss starter. Add r
 | AI game development | Streaming wish execution; settings, quick edits and deep builds; scoped context and constraints; bounded repair, cache and reusable feature installation; reload-safe wish journal, cancel, review/apply and version history. |
 | Professional game craft | 147 task-aware playbooks spanning game design, engineering, art/audio, world/content, player experience and production/QA. Automatic specialist guidance, planning, visible acceptance checks and per-project art direction. |
 | Game runtime | Real browser 3D, adaptive local graphics tiers, filmic color/exposure, budgeted shadows and optional glow, procedural surface materials and reflection probes, improved terrain/sky/nature and bounded VFX, rigs/animation, physics, movement, cameras, interactions, shared objects, NPC behavior and HUD. |
-| Creation Studio | Simple/Maker modes, project dashboard, searchable scene hierarchy, object properties, multi-selection, transform/placement tools, snapping, camera views, editor undo, code editing, contextual attachments and revision explorer. |
+| Creation Studio | Full-screen game with one typing line and a tools menu, project dashboard, searchable scene hierarchy, object properties, multi-selection, transform/placement tools, snapping, camera views, editor undo, code editing, contextual attachments and revision explorer. |
 | Assets | Personal/project library, import and upload validation, interactive GLB previews, image/audio previews, tags, favorites, collections, saved search, reusable add-ons and licensed community packs. Optional configured generation providers support paid model, rig, art/audio and related jobs. |
 | Playtest and release | Isolated real-Chromium test runs, explicit new-game scenarios, observable gameplay checks, seeded solo/duo/mobile viewport profiles, diagnostics, performance statistics, cancellation, exact-revision test receipts, reviewed release gate and restore-as-new checkpoint. |
 | Live iteration | Transactional draft iframe handoff, prepare/verify/activate/rollback, compatible position and runtime state transfer, retained connection and room snapshot, optional game-owned JSON capture/restore hooks. |
@@ -70,7 +76,7 @@ Optional seeded, finite chunk-streamed worlds support up to approximately 1,000 
 
 ### Multiplayer community
 
-Discover games by connected players in their current public rooms and recent public community activity. Friends can form a persistent party and explicitly follow its leader into another published world. The player directory uses opt-in public profiles, separate discoverability, achievement visibility and contact controls. Game chat, private messages, blocking, reports, creator feedback with votes and roadmap statuses, owner announcements, public release history, creator-controlled remix permissions, weekly game jams and multiplayer event RSVPs give creators and players a shared home. See the [community guide](docs/PUMP-ENGINE-COMMUNITY.md) for access, retention and testing details.
+Discover games by connected players in their current public rooms and recent public community activity. Friends can form a persistent party and explicitly follow its leader into another published world. The player directory uses opt-in public profiles, separate discoverability, achievement visibility and contact controls. Players customize their avatar, bio, banner, theme, pattern and accent, pin up to six published games and six earned achievements, and optionally showcase their real creator-team roles. Game-reported awards are labeled separately from platform-recorded milestones; private projects remain private. Game chat, private messages, blocking, reports, creator feedback with votes and roadmap statuses, owner announcements, public release history, creator-controlled remix permissions, weekly game jams and multiplayer event RSVPs give creators and players a shared home. See the [community guide](docs/PUMP-ENGINE-COMMUNITY.md) for access, retention and testing details.
 
 ### Free game development academy
 
@@ -78,7 +84,7 @@ The Docs route (/docs) is a free, self-paced game-development academy: 48 one-ho
 
 ## Quick start (local development)
 
-Requirements: **Node.js 24 or newer**, npm, and Chrome or a compatible Chromium executable for automated browser testing. AI, external asset-generation providers, hosted accounts and blockchain services are optional.
+Requirements: **Node.js 24 or newer**, **npm 11.21.3 or newer**, and Chrome or a compatible Chromium executable for automated browser testing. AI, external asset-generation providers, hosted accounts and blockchain services are optional.
 
 ```bash
 git clone https://github.com/KelbyFromTexas/buidl.git
@@ -88,7 +94,9 @@ npm run build
 npm run dev
 ```
 
-Open `http://localhost:8787`. Untrusted game code runs on the separate game origin `http://127.0.0.1:8788`. Use those two distinct origins; do not collapse them into one hostname/origin in production. Without a configured model, use **Playable starter** or **Blank world** and edit manually; no AI request is made.
+Use the pinned npm release for a reproducible clean dependency install (older npm 11 versions may reject optional peer lock entries): `npx --yes npm@11.21.3 ci`. The project disables dependency lifecycle scripts, including the vulnerable optional native bigint-buffer build. Do not turn these scripts on or manually compile the optional binding in production. See [dependency safety and deployment verification](docs/RELEASE-HARDENING.md).
+
+Open `http://localhost:8787`. Untrusted game code runs on the separate game origin `http://127.0.0.1:8788`. Use those two distinct origins; do not collapse them into one hostname/origin in production. Without a configured model, choose **Build manually** and edit the open field; no AI request is made. Legacy named templates stay available through the explicit developer API and in existing saved games.
 
 For a hot-reloading UI development session, set `APP_ORIGIN=http://localhost:5173` and run `npm run dev` and `npx vite web` in separate terminals. Start with a fresh, disposable data directory when testing changes.
 
@@ -99,6 +107,7 @@ Copy [`.env.example`](.env.example) to `.env` and fill in only the integrations 
 | Setting | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_PROFILE` | Enable API-backed Genie (provider usage may incur charges). |
+| `GENIE_X402`, `GENIE_X402_KEY_FILE` | Buy model calls one by one with USDC over x402, without an API key; see [operations](docs/PLATFORM-OPERATIONS.md). |
 | `GENIE_LOCAL_CLI=1` | Enable the configured local developer CLI on a private loopback installation; not a public shared account. |
 | `GENIE_MODEL`, `GENIE_FAST_MODEL`, `GENIE_ROUTER_MODEL`, `GENIE_FALLBACK_MODEL` | Select provider models and routing behavior. |
 | `GENIE_DAILY_BUDGET_USD`, `GENIE_DAILY_LIMIT`, `GENIE_GLOBAL_DAILY_LIMIT`, `GENIE_CONCURRENCY` | Configure spend admission and request limits. An already admitted provider call may exceed its estimate. |

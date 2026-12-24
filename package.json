@@ -4,7 +4,8 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "npm": ">=11.21.3"
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env server/main.ts",
@@ -33,6 +34,8 @@
     "@solana/kit": "^8.7.0",
     "@solana/web3.js": "1.99.0",
     "@wallet-standard/app": "^1.1.1",
+    "@x402/core": "^2.35.0",
+    "@x402/svm": "^2.35.0",
     "bn.js": "5.2.5",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
@@ -47,12 +50,27 @@
     "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
   },
   "overrides": {
     "@meteora-ag/dynamic-bonding-curve-sdk": {
       "typescript": "$typescript"
+    },
+    "es-toolkit": "1.53.1",
+    "semver": "7.8.6",
+    "viem": "2.58.15",
+    "@solana/web3.js": {
+      "jayson": "5.1.0"
+    },
+    "@coral-xyz/anchor": {
+      "toml": "5.0.1"
+    },
+    "@reown/appkit-wallet": {
+      "zod": "4.6.7"
     }
-  }
+  },
+  "packageManager": "npm@11.21.3"
 }

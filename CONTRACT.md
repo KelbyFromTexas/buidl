@@ -131,6 +131,7 @@ The server saves the version and emits `done`; genie only returns the code. It n
 - Provider `api` (when `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_PROFILE` set): official
   `@anthropic-ai/sdk`, model `GENIE_MODEL` default `claude-opus-5-6`, manual tool loop (write_game, edit_game, test_game
   returning errors + screenshot image).
+- With `GENIE_X402` the `api` provider's client buys each call over x402 (`genie/compute.ts`); `genieMode()` is `api`, or `off` when its settings are wrong.
 - Provider `claude-cli` (only when `GENIE_LOCAL_CLI=1`; for one developer's machine, never a public server): spawn
   `claude -p` with `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, a system prompt,
   input on stdin, no shell; model returns a full game.js in one fenced block; test, feed errors back, up to 3 tries.
