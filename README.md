@@ -66,6 +66,10 @@ Use licensed, pinned industrial models and physically based surface maps from th
 
 Optional seeded, finite chunk-streamed worlds support up to approximately 1,000 square miles (51 km square) with analytic character collision, local LODs, streamed regional props, bounded sparse state, and local multiplayer presentation interest. Try the playable Far Meridian starting world to travel between distant survey stations. The [large-world guide](docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) describes the current limits; this is not an unlimited world, a fully authored map or a larger player-cap claim.
 
+### Multiplayer community
+
+Discover games by connected players in their current public rooms and recent public community activity. Friends can form a persistent party and explicitly follow its leader into another published world. The player directory uses opt-in public profiles, separate discoverability, achievement visibility and contact controls. Game chat, private messages, blocking, reports, creator feedback with votes and roadmap statuses, owner announcements, public release history, creator-controlled remix permissions, weekly game jams and multiplayer event RSVPs give creators and players a shared home. See the [community guide](docs/PUMP-ENGINE-COMMUNITY.md) for access, retention and testing details.
+
 ### Free game development academy
 
 The Docs route (/docs) is now a learning library: 48 original lessons across game design, engineering, art and audio, worlds/levels, player experience, and production/QA. Every lesson includes concepts, worked examples, hands-on practice, measurable acceptance criteria, a self-check, and further reading. The reading room indexes original primary-source links and their associated lessons. Learning progress is stored locally; reading, checking answers and copying an exercise prompt never submits an AI request. The previous engine reference remains at /docs?view=reference, including existing section anchors.
