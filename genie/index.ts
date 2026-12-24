@@ -4,7 +4,7 @@ import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
-import { createCandidateQualityGate, gameplayStatus, requiresVisualReview, requiresGameplayContract } from './candidate-quality.ts';
+import { createCandidateQualityGate, gameplayStatus } from './candidate-quality.ts';
 import { describeVisualReview } from './visual-review.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
 import { FALLBACK_MODEL, isDown } from './cost.ts';
@@ -16,7 +16,9 @@ import { planWish } from './route.ts';
 import type { Classify, Plan } from './route.ts';
 import { writeTweaks } from '../engine/tweaks.js';
 import { testDuo } from './duo.ts';
-import { testGame, warmBrowser } from './test-game.ts';
+import { testGame } from './test-game.ts';
+import { preflightSource } from './preflight.ts';
+import { advisoryRequest, cleanAdvisory, configuredAdvisors, selectStudioTeam, specialistLabel, studioTeamGuidance, STUDIO_STAGE_TIMEOUT_MS, STUDIO_REVIEW_TIMEOUT_MS, STUDIO_REVIEW_TOKENS, MAX_STUDIO_REVIEWS } from './studio-team.ts';
 import { BudgetError, GenieError } from './types.ts';
 import type { Purse, Tester, WishInput, WishResult } from './types.ts';
 
@@ -56,9 +58,9 @@ export function genieMode(): 'api' | 'claude-cli' | 'off' {
 export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pick<Anthropic, 'messages'> } = {}): Promise<WishResult> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
-  const deadline = AbortSignal.timeout(WISH_TIMEOUT_MS);
+  const deadline = AbortSignal.timeout(o.studioStage?STUDIO_STAGE_TIMEOUT_MS:WISH_TIMEOUT_MS);
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
-  const run = meter(o.purse, deps.test ? undefined : warmBrowser);
+  const run = meter(o.purse); // defer Chrome launch until a candidate passes source preflight
   const tester = deps.test ?? testGame;
   let ok = false;
   try {
@@ -71,18 +73,23 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
-    // The incoming flag is set by Studio's tracked new-game creation flow.
-    // The derived gameplay flag below also covers objective-only edits, which must not get the full-game gate.
-    const premium = o.requiredPremium === true || o.requiredGameplay === true || requiresVisualReview(o.wish);
-    if (premium) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
-    const requiredGameplay = premium || requiresGameplayContract(o.wish);
-    if (requiredGameplay) quality.requireContract();
+    const team=selectStudioTeam(o);
+    const {full:premium,visual,gameplay:requiredGameplay}=team.verification;
+    if(visual)quality.requireVisualReview();
+    if(premium)quality.requireVerticalSlice();
+    if(requiredGameplay)quality.requireContract();
+    const preflight=(candidate:string)=>{
+      const errors=[...new Set([...preflightSource(candidate,true),...quality.sourceDiagnostics(candidate)])].slice(0,12);
+      if(!errors.length)return null;
+      o.onEvent({type:'status',text:'Static preflight found source issues before browser validation.'});
+      return {ok:false as const,errors};
+    };
     // Cached and reusable code still has to work with the current runtime and assets.
     // Run the same local gameplay gate; it never calls or charges a model.
     async function verifyReuse(candidate: string) {
       o.onEvent({ type: 'status', text: 'Checking the reusable game code before applying...' });
       signal.throwIfAborted();
-      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual: premium })));
+      const checked = quality.check(candidate, preflight(candidate)??await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
@@ -111,9 +118,9 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
     }, estimate(router, Buffer.byteLength(system) + Buffer.byteLength(text), 300));
-    // An explicit game build may not be reduced to a cosmetic hot tweak or a saved add-on
-    // by the cheap classifier. Go directly to the bounded builder in this case.
-    let plan: Plan = requiredGameplay ? { route: 'deep' } : await planWish(o.wish, code, classify, signal, addons);
+    // Explicit game builds and approved roadmap stages require candidate evidence, not
+    // a classifier-selected cosmetic hot tweak or unverified saved add-on. Ordinary wishes retain free rules.
+    let plan: Plan = (requiredGameplay||o.studioStage) ? { route: 'deep' } : await planWish(o.wish, code, classify, signal, addons);
     signal.throwIfAborted();
     run.m.route = plan.route;
     o.onEvent({ type: 'route', route: plan.route });
@@ -135,9 +142,41 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     }
     input.requiredGameplay = requiredGameplay;
     input.requiredPremium = premium;
+    input.studioGuidance=studioTeamGuidance(team);
+    if(o.studioStage)o.onEvent({type:'status',text:`Roadmap stage ${o.studioStage.index+1} / ${o.studioStage.total}: up to 10 minutes, measured validation required.`});
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const craft = await professionalContext(o.wish);
     o.onEvent({ type: 'status', text: craft.included.length ? `Applying professional playbooks: ${craft.included.map(s=>s.title).join('; ')}` : 'Applying professional game design and quality guidance…' });
+    // A single source writer, with local specialist guidance by default. Model
+    // advisory reviews are explicit opt-in, sequential (meter reservations are
+    // not concurrency-safe), read-only, capped and budgeted with the builder.
+    o.onEvent({type:'status',text:team.specialists.length?'One builder with local specialist guidance: '+team.specialists.map(specialistLabel).join(', ')+'.':'One builder selected for this change.'});
+    if(configuredAdvisors()&&client&&team.specialists.length){
+      const model=SMALL_MODEL();
+      for(const role of team.specialists.slice(0,MAX_STUDIO_REVIEWS)){
+        signal.throwIfAborted();
+        const {system,input:reviewInput}=advisoryRequest(role,{...o,code});
+        const noteSignal=AbortSignal.any([signal,AbortSignal.timeout(STUDIO_REVIEW_TIMEOUT_MS)]);
+        const started=performance.now();
+        try{
+          const text=await run.time('model',async()=>{
+            const m=await client.messages.create({model,max_tokens:STUDIO_REVIEW_TOKENS,system,messages:[{role:'user',content:reviewInput}]},{signal:noteSignal});
+            run.use({input:m.usage.input_tokens+(m.usage.cache_creation_input_tokens??0),output:m.usage.output_tokens,cacheRead:m.usage.cache_read_input_tokens??0},model);
+            return m.content.map(b=>b.type==='text'?b.text:'').join('');
+          },estimate(model,Buffer.byteLength(system)+Buffer.byteLength(reviewInput),STUDIO_REVIEW_TOKENS));
+          signal.throwIfAborted();
+          const advice=cleanAdvisory(text);
+          if(advice){
+            input.studioGuidance=(input.studioGuidance+'\nModel advisory observation ('+specialistLabel(role)+', not a verified test): '+advice).slice(0,6000);
+            o.onEvent({type:'status',text:`${specialistLabel(role)} model advisory completed in ${Math.round(performance.now()-started)} ms; builder reviewing.`});
+          }else o.onEvent({type:'status',text:specialistLabel(role)+' model advisory returned no usable text; local guidance retained.'});
+        }catch(error){
+          signal.throwIfAborted();
+          o.onEvent({type:'status',text:specialistLabel(role)+' model advisory unavailable; retaining local guidance.'});
+          if(error instanceof BudgetError||o.purse?.empty())break;
+        }
+      }
+    }
     const model = plan.route === 'fast' ? FAST_MODEL() : undefined;
     // Test and apply the same fully assembled source, including editor layout and settings.
     const testedSources = new Set<string>();
@@ -147,7 +186,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
         let assembled: string;
         try { assembled = assemble(candidate); }
         catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true, visual: premium });
+        const checked = preflight(assembled)??await tester(assembled, { ...opts, quick: false, gameplay: true, visual });
         if (checked.ok) testedSources.add(assembled);
         return checked;
       };
@@ -155,7 +194,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return runCliWish(input, {
         test, meter: run, model: m, quality,
         // Complete-game builds get one bounded visual review; other wishes require opt-in.
-        review: premium || (!m && process.env.GENIE_REVIEW === '1'),
+        review: visual || (!m && process.env.GENIE_REVIEW === '1'),
       });
     }
     let result;
@@ -176,7 +215,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     signal.throwIfAborted();
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
-      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual: premium })));
+      const checked = quality.check(result.code, preflight(result.code)??await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
@@ -189,7 +228,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     return result;
   } catch (err) {
     if (o.signal?.aborted) throw new GenieError('The wish was cancelled.');
-    if (deadline.aborted) throw new GenieError('The Genie took too long. Please try again.');
+    if (deadline.aborted) throw new GenieError(o.studioStage?'The roadmap stage reached its 10-minute time limit. No unverified candidate was applied. Try a smaller stage.':'The Genie took too long. Please try again.');
     throw friendly(err);
   } finally {
     await run.save(ok).catch(() => {});

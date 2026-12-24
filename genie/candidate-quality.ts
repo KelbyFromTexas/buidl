@@ -45,6 +45,7 @@ export function createCandidateQualityGate(base: string) {
     requireVisualReview() { visualRequired = true; },
     requireVerticalSlice() { required = true; actionRequired = true; sliceRequired = true; },
     /** Used to invalidate older passing candidates when a later attempt reveals an additional check. */
+    sourceDiagnostics(candidate:string):string[]{ const {steps,error}=read(candidate);return sourceErrors(steps,error); },
     acceptsSource(candidate: string): boolean {
       const { steps, error } = read(candidate);
       return !sourceErrors(steps, error).length;
@@ -56,7 +57,7 @@ export function createCandidateQualityGate(base: string) {
       if (visualRequired && result.ok) {
         const visual = result.visual;
         if (!visual || visual.method !== 'screenshot-pixels' || visual.frames.length !== 2 || visual.status === 'unverified')
-          errors.push('This complete-game build requires opening and progress screenshot evidence. Visual completion is unverified; rerun the visual test.');
+          errors.push('This build requires opening and progress screenshot evidence. Visual completion is unverified; rerun the visual test.');
         else if (visual.status === 'blank') errors.push('A screenshot has a nearly uniform playable area. Repair the visible scene and retest; a running renderer alone is not a finished vertical slice.');
       }
       const report = result.gameplay;

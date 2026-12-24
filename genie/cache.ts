@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Addon } from '../engine/addons.js';
 import type { WishInput, WishResult } from './types.ts';
 import { GAMEPLAY_TEST_POLICY_VERSION } from './gameplay-playtest.ts';
+import { STUDIO_TEAM_POLICY_VERSION, configuredAdvisors } from './studio-team.ts';
 import { loadSkillCatalog } from './professional-skills.ts';
 
 const MAX_ENTRIES = 300;
@@ -17,7 +18,7 @@ export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<stri
   const [engine, { fingerprint }] = await Promise.all([readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8'), loadSkillCatalog()]);
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
   // Version 5 invalidates entries granted before premium screenshot and vertical-slice verification.
-  const context = [5, GAMEPLAY_TEST_POLICY_VERSION, engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.requiredPremium === true, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription];
+  const context = [6, GAMEPLAY_TEST_POLICY_VERSION, STUDIO_TEAM_POLICY_VERSION, configuredAdvisors(), engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.requiredPremium === true, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription, o.studioStage, o.studioContext?.slice(0,6000)];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 
