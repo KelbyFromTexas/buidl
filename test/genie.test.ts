@@ -311,7 +311,7 @@ test('testGame', { skip: !chrome && 'engine not built', timeout: 180_000 }, asyn
     const started = Date.now();
     const r = await testGame(game(`while (true) {}`), { timeoutMs: 6000 });
     assert.equal(r.ok, false);
-    assert.match(r.errors.join(), /froze/);
+    assert.match(r.errors.join(), /validation timed out/i);
     assert.ok(Date.now() - started < 30_000);
   });
   await t.test('WebRTC sends nothing, and hostile probes stay small', async () => {

@@ -23,6 +23,18 @@ const renamed = bad.replace('Earn score','Easy check');
 const fixed = bad.replace('bad','fixed');
 const wish = (over: Partial<WishInput> = {}): WishInput => ({gameId:'fixture', code:BASE, wish:'add score', history:[], onEvent(){}, ...over});
 const plain: TestResult = {ok:true,errors:[]};
+const completeSteps=[
+  {name:'Ready',stage:'start',expect:{shared:'score',equals:0}},
+  {name:'Reach goal',stage:'progress',key:'KeyE',expect:{shared:'score',equals:1}},
+  {name:'Finish',stage:'finish',key:'KeyF',expect:{shared:'won',equals:true}},
+  {name:'Retry',stage:'retry',key:'KeyR',expect:{shared:'score',equals:0}}
+];
+const complete=fixed.replace(scoreTest,'export const playtest='+JSON.stringify({version:1,steps:completeSteps})+';');
+const completeReport=(status:'observed'|'blank'='observed'):TestResult=>({...plain,
+  gameplay:{contract:true,samples:8,checks:completeSteps.map(s=>({name:s.name,status:'passed',detail:'Observed state transition'}))},
+  visual:{version:1,method:'screenshot-pixels',status,notes:[],frames:(['opening','progress'] as const).map(phase=>({phase,sha256:'a'.repeat(64),width:96,height:54,luminanceRange:status==='blank'?0:120,contrast:status==='blank'?0:20,occupiedTiles:status==='blank'?0:36,totalTiles:48,centerOccupiedTiles:status==='blank'?0:18,centerContrast:status==='blank'?0:20,status}))
+}});
+
 function observed(name:string,status:'passed'|'failed'|'unverified', ok = status === 'passed'): TestResult {
   return {ok, errors:ok?[]:['Gameplay check failed: no progress'], gameplay:{contract:true,samples:3,checks:[
     {name:'Simulation progress',status:'passed',detail:'10 frames'}, {name,status,detail:'actual score is 0'},
@@ -150,11 +162,11 @@ test('real grantWish path requires a playtest on complete-game requests and test
   const client=fakeClient([
     {stop:'tool_use',content:[tool('write_game',{code:removed})]},
     {stop:'end_turn',content:[say('Done')]},
-    {stop:'tool_use',content:[tool('write_game',{code:fixed})]},
+    {stop:'tool_use',content:[tool('write_game',{code:complete})]},
     {stop:'end_turn',content:[say('Fixed')]},
   ],requests);
   client.messages.create=()=>assert.fail('long wish should not classify');
-  const result=await grantWish(wish({code:original,wish:'Build a kart racing game. '+'Describe a real score and finish line. '.repeat(8)}),{client,test:async(c,o)=>{assert.equal(o?.gameplay,true);assert.equal(o?.quick,false);seen.push(c);return readPlaytest(c)?observed('Earn score','passed'):plain;}});
+  const result=await grantWish(wish({code:original,wish:'Build a kart racing game. '+'Describe a real score and finish line. '.repeat(8)}),{client,test:async(c,o)=>{assert.equal(o?.gameplay,true);assert.equal(o?.quick,false);seen.push(c);assert.equal(o?.visual,true);return readPlaytest(c)?completeReport():plain;}});
   assert.equal(seen.length,2);assert.equal(seen.at(-1),result.code);
   assert.deepEqual(readLayout(result.code),layout);assert.deepEqual(readTweaks(result.code),{sky:'night'});
   assert.match(JSON.stringify(requests[0].messages),/requires a valid declarative gameplay playtest contract/);
@@ -169,15 +181,66 @@ test('strict game intent skips any instant or add-on classifier shortcut while o
     ['A multiplayer kart circuit',true,{route:'addon',name:'fixture-score'}],
   ] as const){
     const requests:any[]=[],seen:string[]=[];let classified=0;
-    const client=fakeClient([{stop:'tool_use',content:[tool('write_game',{code:fixed})]},{stop:'end_turn',content:[say('Built')]}],requests);
+    const client=fakeClient([{stop:'tool_use',content:[tool('write_game',{code:complete})]},{stop:'end_turn',content:[say('Built')]}],requests);
     client.messages.create=async()=>{classified++;return {content:[{type:'text',text:JSON.stringify(wrongRoute)}],usage:{input_tokens:1,output_tokens:1}};};
     const o=wish({wish:idea,requiredGameplay:explicit});
-    const result=await grantWish(o,{client,test:fakeTest(seen)});
-    assert.equal(result.code,fixed);assert.deepEqual(seen,[fixed]);assert.equal(classified,0);
+    const result=await grantWish(o,{client,test:async(c,opts)=>{seen.push(c);assert.equal(opts?.visual,true);return completeReport();}});
+    assert.equal(result.code,complete);assert.deepEqual(seen,[complete]);assert.equal(classified,0);
     assert.match(JSON.stringify(requests[0].messages),/requires a valid declarative gameplay playtest contract/);
   }
   const o=wish({wish:'make it night'});
   assert.notEqual(await cacheKey(o),await cacheKey({...o,requiredGameplay:true}));
   const instant=await grantWish({...o,purse:{spend(){assert.fail('ordinary instant must not spend')},empty:()=>true}},{client:noModel,test:async()=>assert.fail('ordinary instant should not launch a browser')});
   assert.deepEqual(instant.tweaks,{sky:'night'});
+});
+
+test('CLI full-game visual gate permits one repair and rejects a second blank candidate',async()=>{
+ let calls=0,tests=0;
+ await assert.rejects(runCliWish(wish({wish:'Create a platformer'}),{
+   ask:async()=>{calls++;return '```js\n'+complete.replace('fixed','fixture'+calls)+'\n```\nReady.';},
+   test:async(_c,opts)=>{assert.equal(opts?.visual,true);tests++;return completeReport('blank');}
+ }),/did not pass visual QA after repair/);
+ assert.equal(calls,2);assert.equal(tests,2);
+});
+test('API observes gameplay and visual evidence; a running-but-blank build is never returned',async()=>{
+ const requests:any[]=[];
+ const client=fakeClient([
+   {stop:'tool_use',content:[tool('write_game',{code:complete}),tool('test_game')]},
+   {stop:'tool_use',content:[tool('write_game',{code:complete.replace('fixed','repair')}),tool('test_game')]},
+ ],requests);
+ let tests=0;
+ await assert.rejects(runApiWish(wish({wish:'Create a platformer'}),{client,test:async(_c,opts)=>{assert.equal(opts?.visual,true);tests++;return completeReport('blank');}}),/could not get that wish working/);
+ assert.equal(tests,2);assert.equal(requests.length,2);
+});
+
+test('API does not rerender an unchanged failed candidate repeatedly; last good remains protected',async()=>{
+ const requests:any[]=[],seen:string[]=[];
+ const client=fakeClient([
+   {stop:'tool_use',content:[tool('write_game',{code:bad}),tool('test_game')]},
+   {stop:'tool_use',content:[tool('test_game')]},
+   {stop:'tool_use',content:[tool('write_game',{code:fixed}),tool('test_game')]},
+   {stop:'end_turn',content:[say('Fixed')]},
+ ],requests);
+ const result=await runApiWish(wish(),{client,test:fakeTest(seen)});
+ assert.equal(result.code,fixed);assert.deepEqual(seen,[bad,fixed]);
+ assert.match(JSON.stringify(requests[2].messages),/Candidate is unchanged since its previous validation/);
+});
+test('CLI retry avoids duplicate tests against unchanged candidate and still permits a real repair',async()=>{
+ let input:string[]=[];const seen:string[]=[];
+ const replies=[bad,bad,fixed].map(c=>'```js\n'+c+'\n```\nReady.');
+ const result=await runCliWish(wish(),{test:async(c,o)=>fakeTest(seen)(c.trim(),o),ask:async(_s,i)=>{input.push(i);return replies.shift()!;}});
+ assert.equal(result.code.trim(),fixed);assert.deepEqual(seen,[bad,fixed]);
+ assert.match(input[2]!,/Candidate is unchanged since its previous validation/);
+});
+
+test('a raw validation timeout is retried exactly once against the same source, never accepted without passing evidence',async()=>{
+ const requests:any[]=[];
+ const client=fakeClient([
+   {stop:'tool_use',content:[tool('write_game',{code:fixed}),tool('test_game')]},
+   {stop:'tool_use',content:[tool('test_game')]},
+   {stop:'tool_use',content:[tool('test_game')]},
+ ],requests);
+ let tests=0;
+ await assert.rejects(runApiWish(wish(),{client,test:async()=>{tests++;return {ok:false,errors:['Game preview validation timed out; the scene may be too heavy or the test host under pressure. No successful validation was observed.']};}}),/could not get that wish working/);
+ assert.equal(tests,2);
 });

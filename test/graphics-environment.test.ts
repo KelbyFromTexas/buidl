@@ -137,4 +137,11 @@ test('terrain grain follows local graphics quality through a stable uniform', ()
     assert.equal(land.material.version, version);
     assert.equal(land.material.customProgramCacheKey(), key);
   }
+  world.graphics.configure({ quality: 'low', preserveArt: true });
+  world.kit.updateGraphics(world.camera);
+  assert.equal(grain.value, 1, 'preserveArt keeps terrain detail on low');
+  assert.equal(land.material.version, version);
+  world.graphics.configure({ preserveArt: false });
+  world.kit.updateGraphics(world.camera);
+  assert.equal(grain.value, 0, 'legacy low-tier fallback is restored');
 });
