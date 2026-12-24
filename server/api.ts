@@ -2,6 +2,7 @@
 import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
 import { parseDiscoveryFilters } from '../sdk/discovery.ts';
+import { publicGenreCatalog } from '../genie/genre-mods.ts';
 import * as assets from './assets.ts';
 import type { GamesRepo } from './git.ts';
 import type { Funding } from './funding.ts';
@@ -348,6 +349,7 @@ export function createApi(o: ApiOptions) {
       return sendJson(res, 200, await metrics.summary());
     }
     if (is('GET', 'templates')) return sendJson(res, 200, await store.listTemplates());
+    if (is('GET', 'genre-mods')) return sendJson(res, 200, publicGenreCatalog());
 
     if (head === 'me') {
       const user = signedIn(req);
