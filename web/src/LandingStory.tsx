@@ -95,7 +95,7 @@ export function LandingFooter() {
     </div>
     <div className="landing-footer-bottom">
       <div><Link className="landing-footer-brand" href="/">BUIDL<span aria-hidden="true">.</span></Link><p>AI-assisted game creation.</p></div>
-      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/">Discover</Link><Link href="/mods">Mods</Link><Link href="/packs">Marketplace</Link><Link href="/docs">Documentation</Link></nav>
+      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/">Discover</Link><Link href="/packs">Packs</Link><Link href="/docs">Documentation</Link></nav>
     </div>
   </footer>;
 }
