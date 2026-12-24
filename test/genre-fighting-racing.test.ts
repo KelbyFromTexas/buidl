@@ -1,0 +1,76 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mods as fight} from '../engine/genre-mods/fighting.js';
+import {mods as race} from '../engine/genre-mods/racing.js';
+import {createGenreMods} from '../engine/genre-mods/runtime.js';
+const by=new Map([...fight,...race].map(m=>[m.id,m]));
+const E=(type:string,fields={})=>({type,...fields});
+const N=(name:string,n:number)=>Array.from({length:n},()=>E(name));
+function check(id:string,events:any[],expect:Record<string,unknown>,config={}) {
+ test(id,()=>{const m=by.get(id)!;assert.ok(m);const initial=m.initial(config);
+ const run=()=>events.reduce((s,e)=>m.reduce(structuredClone(s),e,config),structuredClone(initial));
+ const s=run();for(const [k,v] of Object.entries(expect))assert.deepEqual(s[k],v,k);
+ const service=createGenreMods({shared:{},isHost:true});const handle=service.install(id,{config});
+ for(const event of events)assert.equal(handle.command(event).ok,true,'public command accepted');
+ assert.deepEqual(handle.state(),s,'public runtime dispatch matches direct reducer');
+ assert.deepEqual(s,run(),'deterministic replay');assert.deepEqual(m.reduce(structuredClone(s),E('unbound'),config),s,'unknown event');assert.deepEqual(JSON.parse(JSON.stringify(s)),s);});
+}
+const f=(id:string,e:any[],v:Record<string,unknown>,c={})=>check('fighting.'+id,e,v,c);
+const r=(id:string,e:any[],v:Record<string,unknown>,c={})=>check('racing.'+id,e,v,c);
+f('fighter-selection',[E('pick',{slot:2}),E('lock'),E('pick',{slot:3})],{slot:2,locked:true});
+f('facing-footwork',[E('step',{direction:1,opponentX:-1})],{x:.25,facing:-1});
+f('frame-data',[E('attack'),...N('frame',7),E('attack')],{phase:'active',left:2});
+f('hitboxes',[E('sample',{attack:{x:2,y:2,w:1,h:1},hurt:{x:1,y:1,w:2,h:2}})],{hit:true});
+f('input-buffer',[E('press',{move:'jab'}),E('frame'),E('press',{move:'cross'}),E('frame'),E('consume')],{queue:[],last:'cross'},{frames:2});
+f('cancel-routes',['jab','cross','hook'].map(move=>E('contact',{move,landed:true})),{completed:1,length:0,left:0});
+f('directional-attacks',[E('strike',{direction:1,facing:-1})],{move:'retreat-strike'});
+f('guard-height',[E('guard',{height:'low'}),E('contact',{height:'low'})],{blocked:true,guard:'low'});
+f('parry-counter',[E('parry'),E('frame'),E('contact')],{counter:true,left:0,cooldown:14});
+f('clinch',[E('grab',{distance:.5}),E('escape'),E('grab',{distance:3})],{outcome:'escaped',left:0});
+f('stance-feints',[E('wind'),E('feint'),E('feint')],{winding:false,stance:'closed',energy:85});
+f('combat-meter',[E('exert'),...N('land',5),E('special'),E('special')],{stamina:88,meter:0,specials:1});
+f('signature-techniques',[E('select',{fighter:'frost'}),E('use'),E('select',{fighter:'spark'})],{fighter:'frost',move:'glacier',left:30});
+f('knockdown-recovery',[E('knockdown'),...N('frame',30),E('knockdown')],{phase:'protected',left:8});
+f('ring-boundaries',[E('move',{x:30})],{x:5,rope:true});
+f('round-judges',[...Array.from({length:3},()=>E('score',{side:0,kind:'hit'})),E('score',{side:1,kind:'down'}),E('bell')],{cards:[0,null,1]});
+f('tournament-bracket',[E('start',{entrants:['a','b','c','d']}),...['d','b','c','b'].map(winner=>E('win',{winner}))],{champion:'b',next:[],field:[]});
+f('training-dummy',[E('contact',{recovery:11,stun:15}),E('frame')],{blocking:true,advantage:4});
+f('combo-replay',[E('record',{move:'jab'}),E('record',{move:'cross'}),E('step'),E('step'),E('rewind'),E('step')],{index:1,shown:'jab',inputs:['jab','cross']});
+f('rating-match',[...['a','b','c'].map((id,i)=>E('join',{id,rating:[100,150,110][i]})),E('match')],{pair:['a','c'],queue:[{id:'b',rating:150}]});
+r('drive-controller',[E('drive',{dt:1,throttle:1,steer:0,brake:0})],{speed:10,z:10,x:0});
+r('surface-grip',[E('sample',{surface:'wet',steer:-1})],{surface:'wet',grip:.65,steer:-.65});
+r('drift-traction',[E('slide',{slip:.8,dt:.5}),E('slide',{slip:.1,dt:.5})],{chain:0,bank:40,drifting:false});
+r('boost-energy',[E('drive',{boost:true,dt:1}),E('drive',{boost:false,dt:.5})],{energy:80,multiplier:1});
+r('vehicle-build',[E('fit',{tires:'gravel',gears:'short'})],{grip:1.2,acceleration:1.08});
+r('track-checkpoints',[E('sample',{t:.125}),...[2,0,1,2,3].map(index=>E('cross',{index}))],{x:5,z:-1.25,next:0,laps:1});
+r('lap-timer',[E('tick',{dt:.25}),E('sector',{index:0}),E('tick',{dt:.5}),E('sector',{index:1})],{best:.75,last:{time:.75,splits:[.25,.5]},time:0},{sectors:2});
+r('race-position',[E('update',{id:'a',lap:1,progress:.4}),E('update',{id:'b',lap:2,progress:.1})],{order:[{id:'b',lap:2,progress:.1},{id:'a',lap:1,progress:.4}]});
+r('ai-racers',[E('sense',{error:-.25,curve:1,speed:50})],{steer:-.5,throttle:0,brake:1});
+r('catch-up',[E('gap',{distance:10000})],{multiplier:1.12},{enabled:true});
+r('starting-grid',[E('seed',{ids:['p','q']})],{slots:[{id:'p',x:-2,z:0},{id:'q',x:2,z:-2}]});
+r('race-penalties',[E('assess',{id:'x',reason:'cut'}),E('assess',{id:'x',reason:'cut'})],{seconds:3,incidents:['x']});
+r('damage-repair',[E('change',{amount:-150}),E('change',{amount:50})],{condition:50,pace:.7});
+r('offroad',[E('travel',{soft:true,dt:1}),E('travel',{soft:false,dt:.5})],{bog:.4-.3,pace:1-.65*(.4-.3)});
+r('track-hazards',[E('contact'),E('tick',{dt:.5})],{left:1.5,grip:.45});
+r('time-trial-ghost',[E('record',{time:0,x:2,z:3}),E('record',{time:2,x:6,z:-1}),E('seek',{time:1})],{ghost:{x:4,z:1}});
+r('pit-stops',[E('enter',{inPit:true,speed:2}),E('exit'),...Array.from({length:3},()=>E('tick',{dt:1}))],{status:'ready',left:0,stops:1});
+r('race-camera',[E('follow',{speed:60,dt:1})],{distance:6+4*(1-Math.exp(-4)),fov:60+15*(1-Math.exp(-4))});
+r('championship',[E('finish',{ids:['a','b']}),E('finish',{ids:['b','a']}),E('finish',{ids:['a','b']})],{complete:true,round:2,table:[{id:'a',points:3},{id:'b',points:3}]},{rounds:2});
+r('race-results',[E('finish',{id:'a',time:12,penalty:1}),E('finish',{id:'a',time:9,penalty:2}),E('finish',{id:'b',time:10,penalty:0})],{rows:[{id:'b',total:10},{id:'a',total:11}]});
+
+test('expired and missed contacts break the cancel route instead of crediting an unearned combo',()=>{
+ const m=by.get('fighting.cancel-routes')!, c={window:2},s=m.initial(c);
+ for(const e of [E('contact',{move:'jab',landed:true}),...N('frame',2),E('contact',{move:'cross',landed:true}),E('contact',{move:'hook',landed:true}),E('contact',{move:'jab',landed:true}),E('contact',{move:'cross',landed:false}),E('contact',{move:'hook',landed:true})])m.reduce(s,e,c);
+ assert.equal(s.completed,0);assert.equal(s.length,0);
+});
+test('track rejects nonexistent gates and a malformed spline without moving the sampled car',()=>{
+ const m=by.get('racing.track-checkpoints')!,s=m.initial({}),before=structuredClone(s);
+ m.reduce(s,E('cross',{index:1}),{});m.reduce(s,E('sample',{t:.1}),{points:[[0,0],[1,2],['bad',3]]});assert.deepEqual(s,before);
+});
+test('ghost interpolation clamps to both endpoints and bounded recordings fit the default runtime state budget',()=>{
+ const m=by.get('racing.time-trial-ghost')!, c={limit:1e5},s=m.initial(c);
+ for(let i=0;i<1000;i++)m.reduce(s,E('record',{time:i/60,x:i/3,z:-i/7}),c);
+ assert.equal(s.points.length,128);assert.ok(Buffer.byteLength(JSON.stringify(s))<16384);
+ m.reduce(s,E('seek',{time:-1}),c);assert.equal(s.ghost.x,0);
+ m.reduce(s,E('seek',{time:1000}),c);assert.equal(s.ghost.x,s.points.at(-1).x);
+});
