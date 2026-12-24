@@ -16,6 +16,7 @@ import { consumeLive, useRun, runWish, syncWishRuns } from '../runs.ts';
 import { geniePresentation } from '../run-status.ts';
 import type { WishContext, WishRequest } from '../../../genie/run-contract.ts';
 import { RunTimeline } from '../RunTimeline.tsx';
+import { AdaptiveStudio } from '../AdaptiveStudio.tsx';
 import { CreatorOnboarding } from '../CreatorOnboarding.tsx';
 import { DiscoveryMetadata } from '../DiscoveryMetadata.tsx';
 import { PlaytestLab, RevisionExplorer, ReleaseDesk } from '../StudioQuality.tsx';
@@ -526,6 +527,9 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         </div></section>}
       {genieOpen && <section className="creator-panel creator-genie" aria-label="Genie collaborator"><div className="creator-panel-head"><strong>Genie</strong><button className="quiet" type="button" onClick={()=>setGenieOpen(false)}>Collapse</button></div>
       <div className="creator-panel-body">
+      {owner&&<AdaptiveStudio key={id+':'+user?.id} gameId={id} draft={game.draft} off={off} locked={locked} initialGoal={text}
+        initiallyOpen={new URLSearchParams(location.search).get('studio')==='adaptive'} finished={run.finished}
+        onBudget={()=>setDrawer('budget')} onRefreshReceipts={()=>{void syncWishRuns(id).catch(()=>{});void refresh();}} />}
       <form className="creator-composer" onSubmit={submit}>
         {/* The bubble carries the greeting; this line repeats only what matters if the game cannot show it. */}
         {(genie.mood !== 'idle' || off) && (
