@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {launchChrome} from '../genie/browser.ts';
 import {startServers} from '../server/app.ts';
 
-test('production /mods: 240 built-ins, page navigation, 12 category filters and safe Create handoff desktop and mobile',{timeout:150000},async t=>{
+test('production /packs: 240 built-ins in 12 official genre packs, community shelf and safe Create handoff desktop and mobile',{timeout:150000},async t=>{
  if(!existsSync(new URL('../web/dist/index.html',import.meta.url)))return t.skip('Build web app first');
  let browser;try{browser=await launchChrome();}catch(e){if(process.env.GENIE_CHROME_PATH)throw e;return t.skip('Chromium unavailable');}
  const env=Object.fromEntries(['DATA_DIR','APP_ORIGIN','GAME_ORIGIN','TEMPLATES_DIR'].map(k=>[k,process.env[k]]));
@@ -23,18 +23,33 @@ test('production /mods: 240 built-ins, page navigation, 12 category filters and 
    page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()==='POST'&&/\/api\/(games|.*wish)/.test(new URL(r.url()).pathname))writes.push(r.url());});
    await page.goto(server.appOrigin+'/create');await page.getByRole('button',{name:'Save an idea for later'}).click();
    await page.getByLabel('Describe your game').fill('Keep my private idea.');
-   await page.getByRole('navigation',{name:'Main'}).getByRole('link',{name:'Mods',exact:true}).click();
-   await page.waitForURL('**/mods');
-   await page.getByRole('heading',{name:'Mods',exact:true}).waitFor();
+   await page.getByRole('navigation',{name:'Main'}).getByRole('link',{name:'Packs',exact:true}).click();
+   await page.waitForURL('**/packs');
+   await page.getByRole('heading',{name:'Packs',exact:true}).waitFor();
    const catalog=page.getByRole('region',{name:'Built-in genre mods'});
-   await catalog.getByText('1–24 of 240 · 240 available').waitFor();assert.equal(await catalog.locator('.genre-mods-card').count(),24);
+   await catalog.getByText('1–24 of 240 · 240 available').waitFor();
+   await page.getByRole('heading',{name:'Community packs',exact:true}).waitFor();
+   await page.getByLabel('Search packs',{exact:true}).waitFor();
+   const shelf=catalog.getByLabel('Official genre packs');
+   assert.equal(await shelf.getByRole('button').count(),12);
+   if(size.w===1280){
+     for(const button of await shelf.getByRole('button').all()){
+       assert.match(await button.innerText(),/20 mods · Built-in/);
+       await button.click();
+       await catalog.getByText('20 displayed · 240 available').waitFor();
+       assert.equal(await catalog.locator('.genre-mods-card').count(),20);
+     }
+     await catalog.getByLabel('Genre',{exact:true}).selectOption('all');
+     await catalog.getByText('1–24 of 240 · 240 available').waitFor();
+   }
+   assert.equal(await catalog.locator('.genre-mods-card').count(),24);
    if(shots)await page.screenshot({path:path.join(shots,'mods-'+size.w+'.png')});
    await catalog.getByRole('button',{name:'Next',exact:true}).click();await catalog.getByText('25–48 of 240 · 240 available').waitFor();
    await catalog.getByLabel('Genre',{exact:true}).selectOption('cards');await catalog.getByText('20 displayed · 240 available').waitFor();
    await catalog.getByRole('button',{name:'Select recommended genre starter'}).click();assert.match(await catalog.getByLabel('Starter wish').inputValue(),/cards.deck-builder/);
-   await catalog.getByLabel('Search',{exact:true}).fill('deck-builder');await catalog.getByText('1 displayed · 240 available').waitFor();
+   await catalog.getByLabel('Search built-in mods',{exact:true}).fill('deck-builder');await catalog.getByText('1 displayed · 240 available').waitFor();
    await catalog.getByText('Configuration & commands',{exact:true}).click();assert.match(await catalog.innerText(),/world\.mods\.install\("cards\.deck-builder"\)/);
-   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),'Mods overflows '+size.w);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),'Packs overflows '+size.w);
    await catalog.getByRole('link',{name:'Use in new game'}).click();
    await page.waitForURL('**/create?mods=*');
    await page.getByRole('button',{name:'Add selected mods to my idea'}).waitFor();
