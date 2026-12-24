@@ -8,6 +8,7 @@ const HP_BASE = 1800, HP_PER_PLAYER = 1200;
 const CORE_DAMAGE = 30, BODY_DAMAGE = 4;
 const FIRE_EVERY = 0.28;
 const AIM_ASSIST = 0.15;                      // radians
+const HINT = 'Shoot its core. Jump the shockwave.';
 const DUR = { idle: 1.2, slam: 2.4, rain: 2.6, stomp: 2.8, open: 3.8 };
 const IMPACT = { slam: 1.6, rain: 1.6, stomp: 1.2 };
 const SLAM_RADIUS = 4.5, METEOR_RADIUS = 2.8, WAVE_SPEED = 17;
@@ -254,8 +255,9 @@ function buildEffects(world) {
 }
 
 // ---------------------------------------------------------------- host: runs the fight
+/** Who is in the fight. Someone who only watches is not. */
 function everyone(world) {
-  return [world.me, ...world.players.values()];
+  return [...(world.spectating ? [] : [world.me]), ...world.players.values()];
 }
 
 function startFight(world) {
@@ -330,7 +332,7 @@ function runHost(world, dt) {
 // ---------------------------------------------------------------- every player
 function hurt(world, damage, fromX, fromZ) {
   const { me } = world;
-  if (me.data.down || safeFor > 0) return;
+  if (world.spectating || me.data.down || safeFor > 0) return;
   me.data.hp = Math.max(0, me.data.hp - damage);
   const dx = me.pos.x - fromX, dz = me.pos.z - fromZ, d = Math.hypot(dx, dz) || 1;
   me.vel.x += (dx / d) * 16;
@@ -506,25 +508,41 @@ function runAttack(world, dt) {
   }
 }
 
+// touch screens have little room: shorter names, but full ones where two would read the same
+function shortNames(rows) {
+  const cut = (s, n) => { const c = Array.from(s); return c.length > n + 1 ? c.slice(0, n).join('') + '…' : s; };
+  const short = rows.map(({ name }) => {
+    const [, word, num] = name.match(/^(\S+)\s(?:.*\s)?(\d{1,6})$/) ?? [];
+    return num ? `${cut(word, 10 - num.length)} ${num}` : cut(name, 9);
+  });
+  rows.forEach((r, i) => { if (short.indexOf(short[i]) === short.lastIndexOf(short[i])) r.name = short[i]; });
+}
+
 function drawHud(world, open) {
   const s = world.shared, { me, hud } = world;
+  const watching = world.spectating === true;
   const percent = Math.ceil((s.hp / s.max) * 100);
   hud.bar('boss', s.hp / s.max, `THE COLOSSUS  ${percent}%`, 'top');
-  hud.bar('hp', me.data.hp / 100, `HP ${me.data.hp}`, 'bottom');
-  if (s.phase === 'fight') {
-    hud.text('tip', open ? 'CORE EXPOSED! SHOOT THE CHEST' : s.atk.type === 'stomp' ? 'Jump the shockwave!' : 'Stay out of the red circles', 'top');
+  if (watching) hud.clear('hp');
+  else hud.bar('hp', me.data.hp / 100, `HP ${me.data.hp}`, 'bottom');
+  if (s.phase === 'fight' && !watching) {
+    // an upright phone keeps the top clear for the team list
+    const low = world.input.touch && world.players.size && world.camera.aspect < 0.7;
+    hud.text('tip', open ? 'CORE EXPOSED! SHOOT THE CHEST' : s.atk.type === 'stomp' ? 'Jump the shockwave!' : 'Stay out of the red circles', low ? 'bottom' : 'top');
   } else hud.clear('tip');
 
   const board = everyone(world)
     .map((p) => ({ name: p === me ? 'You' : p.name, hp: p.data.down ? 'DOWN' : p.data.hp ?? 100, score: s.score?.[p.id] ?? 0 }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 6);
-  if (world.players.size) hud.text('board', board.map((r) => `${r.name}  ${r.score}  (${r.hp})`).join('\n'), 'top-left');
+  if (world.input.touch) shortNames(board);
+  // alone, your own row says nothing; a watcher wants to see even one player
+  if (watching ? board.length : world.players.size) hud.text('board', board.map((r) => (world.input.touch ? `${r.name} ${r.score} (${r.hp})` : `${r.name}  ${r.score}  (${r.hp})`)).join('\n'), 'top-left');
   else hud.clear('board');
 
   if (s.phase === 'win') hud.text('big', `THE COLOSSUS FALLS\nNext one rises in ${Math.ceil(s.wait)}`, 'center');
   else if (s.phase === 'lose') hud.text('big', `WIPED OUT\nTry again in ${Math.ceil(s.wait)}`, 'center');
-  else if (me.data.down) hud.text('big', `You are down (${Math.ceil(downFor)})\nA friend can touch you to help`, 'center');
+  else if (me.data.down && !watching) hud.text('big', `You are down (${Math.ceil(downFor)})\nA friend can touch you to help`, 'center');
   else hud.clear('big');
 }
 
@@ -547,7 +565,7 @@ export default {
     me.pitch = 0.17;
     heal(world);
     Object.assign(controller, { mode: 'third', speed: 9, jump: 9.5, gravity: 24, distance: 8, shoulder: 1.1, crosshair: true, actionLabel: 'FIRE' });
-    world.hud.toast('Shoot its core. Jump the shockwave.');
+    world.hud.toast(HINT);
 
     world.on('hit', (data, from) => {
       const s = world.shared;
@@ -571,6 +589,13 @@ export default {
 
   update(world, dt) {
     const { me, shared: s, input, controller } = world;
+    const watching = world.spectating === true; // a later welcome can change it
+    controller.crosshair = !watching; // nothing to aim with
+    if (watching) {
+      // setup could not know yet: take back the hint meant for players
+      const i = world.hud.toasts.findIndex((t) => t.text === HINT);
+      if (i >= 0) world.hud.toasts.splice(i, 1);
+    }
     if (world.isHost) runHost(world, dt);
     if (!s.atk) {
       world.hud.text('tip', 'Waking the giant...', 'top');
@@ -578,11 +603,11 @@ export default {
     }
 
     if (s.phase !== lastPhase) {
-      if (s.phase === 'fight' && lastPhase) heal(world);
+      if (s.phase === 'fight' && lastPhase && !watching) heal(world);
       if (s.phase === 'win') {
         world.sound('win');
         world.burst(v.set(0, 8, 0), { color: 0xffd166, count: 200, speed: 18, life: 2.4, size: 0.4 });
-        heal(world);
+        if (!watching) heal(world);
       }
       if (s.phase === 'lose') world.sound('lose');
       lastPhase = s.phase;
@@ -594,10 +619,11 @@ export default {
       world.sound('coin');
     }
     safeFor -= dt;
-    if (me.data.down) {
+    const down = !watching && me.data.down;
+    if (down) {
       downFor -= dt;
       if (downFor <= 0) heal(world);
-    } else {
+    } else if (!watching) {
       // touch a fallen friend to revive them
       for (const p of world.players.values()) {
         if (p.data.down && cooldown <= 0 && p.pos.distanceTo(me.pos) < 2) {
@@ -606,8 +632,8 @@ export default {
         }
       }
     }
-    controller.speed = me.data.down ? 0 : 9;
-    controller.jump = me.data.down ? 0 : 9.5;
+    controller.speed = down ? 0 : 9; // this also moves a watcher's camera
+    controller.jump = down ? 0 : 9.5;
     for (const p of everyone(world)) {
       const body = world.avatar(p.id);
       if (body) body.rotation.z = p.data.down ? Math.PI / 2.2 : 0;
@@ -616,14 +642,16 @@ export default {
     // stay on the arena floor and out of the giant's legs
     const d = Math.hypot(me.pos.x, me.pos.z) || 1;
     const keep = Math.max(s.phase === 'win' ? 0 : BOSS_RADIUS, Math.min(ARENA - 0.5, d));
-    me.pos.x *= keep / d;
-    me.pos.z *= keep / d;
+    if (!watching) {
+      me.pos.x *= keep / d;
+      me.pos.z *= keep / d;
+    }
 
     runAttack(world, dt);
     animateBoss(world, dt, open);
 
     cooldown -= dt;
-    if (!me.data.down && s.phase === 'fight' && cooldown <= 0 && (input.mouse.down || input.mouse.clicked || input.down('KeyF'))) {
+    if (!watching && !me.data.down && s.phase === 'fight' && cooldown <= 0 && (input.mouse.down || input.mouse.clicked || input.down('KeyF'))) {
       cooldown = FIRE_EVERY;
       fire(world);
     }
