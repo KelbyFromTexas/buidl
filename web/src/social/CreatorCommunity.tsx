@@ -5,7 +5,7 @@ import './creator-community.css';
 
 type Status = 'open'|'planned'|'in-progress'|'released'|'declined';
 const STATUS: Record<Status,string> = {open:'Open',planned:'Planned','in-progress':'In progress',released:'Released',declined:'Not planned'};
-type Feedback = {id:string;name:string;text:string;at:number;votes:number;voted:boolean;status:Status};
+type Feedback = {id:string;name:string;text:string;at:number;votes:number;voted:boolean;canVote:boolean;status:Status};
 type Announcement = {id:string;title:string;body:string;at:number};
 type Community = {listed:boolean;remixAllowed:boolean;feedback:Feedback[];announcements:Announcement[];releases:{version:number;at?:number}[]};
 const date = (at:number) => new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(at);
@@ -89,7 +89,7 @@ export function CreatorCommunity({gameId,owner}: {gameId:string;owner:boolean}) 
             <button disabled={busy||!feedback.trim()}>Post feedback</button>
           </form>
           {data.feedback.length===0?<p>No feedback yet. Be the first.</p>:<ul className="cc-list">{data.feedback.map(f=><li key={f.id}>
-            <div className="cc-feedback-row"><button type="button" aria-label={`Vote, ${f.votes} votes so far`} aria-pressed={f.voted} disabled={busy||f.voted} onClick={()=>void act('/feedback/'+f.id+'/vote')}>▲ {f.votes}</button><span className="cc-status" data-status={f.status}>{STATUS[f.status]}</span></div>
+            <div className="cc-feedback-row"><button type="button" aria-label={`Vote, ${f.votes} votes so far`} aria-pressed={f.voted} disabled={busy||f.voted||f.canVote===false||f.status==='released'} onClick={()=>void act('/feedback/'+f.id+'/vote')}>▲ {f.votes}</button><span className="cc-status" data-status={f.status}>{STATUS[f.status]}</span></div>
             <p className="cc-content">{f.text}</p><small>{f.name} · {date(f.at)}</small>
             {owner&&<label className="cc-status-edit">Roadmap status<select aria-label="Roadmap status" value={f.status} disabled={busy} onChange={e=>void act('/feedback/'+f.id+'/status',{status:e.target.value},'PUT')}>{Object.entries(STATUS).map(([k,label])=><option value={k} key={k}>{label}</option>)}</select></label>}
           </li>)}</ul>}

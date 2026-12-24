@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { socialRequest, type Avatar } from '../api.ts';
 import { auth, requireUser } from '../auth.ts';
 import { Link, navigate, useSearch } from '../router.tsx';
+import { AvatarPreview, avatarHex } from '../profile/AvatarPreview.tsx';
+import { ProfileAppearance } from '../profile/ProfileCustomization.tsx';
+import type { ProfileAppearanceData } from '../../../sdk/profile-customization.ts';
+import { ProfileAchievements } from '../profile/ProfileAchievements.tsx';
+import { ProfileShowcase } from '../profile/ProfileShowcase.tsx';
+import { ProfileTeams } from '../profile/ProfileTeams.tsx';
 import './profiles.css';
 
 type Privacy={public:boolean;discoverable:boolean;achievements:boolean;allowContact:boolean};
@@ -15,10 +21,9 @@ const defaultPrivacy:Privacy={public:false,discoverable:false,achievements:false
 const msg=(e:unknown)=>e instanceof Error?e.message:String(e);
 const playerLink=(id:string)=>'/players?code='+encodeURIComponent(id);
 const lookup=(id:string)=>socialRequest<Detail>('profiles/player?code='+encodeURIComponent(id));
-const hex=(value:number|undefined,fallback:string)=>Number.isInteger(value)&&value!>=0&&value!<=0xffffff?'#'+value!.toString(16).padStart(6,'0'):fallback;
 
 function PlayerMark({player}:{player:{name:string;avatar:Avatar}}){
-  return <span className="sp-avatar" aria-hidden="true" style={{background:hex(player.avatar.color,'#345666'),borderColor:hex(player.avatar.hair,'#547c8a')}}><span>{player.name.trim().slice(0,1).toUpperCase()||'P'}</span></span>;
+  return <span className="sp-avatar" aria-hidden="true" style={{borderColor:avatarHex(player.avatar.color,0x547c8a)}}><AvatarPreview avatar={player.avatar}/></span>;
 }
 function PlayerCard({player}: {player:Player}){
   return <Link href={playerLink(player.id)} className="sp-player-card">
@@ -38,9 +43,16 @@ function RelationActions({relation,onAction,disabled}:{relation:Relation;onActio
  * separate settings panel. No private account/profile state crosses sessions. */
 export function SocialProfiles(){
   const {user,session,restoring}=auth.use();
+  // Remount on account change so prior-session directory results, selected
+  // private data and notices are never painted during the next session.
+  return <PlayerDirectory key={session+':'+(user?.id??'signed-out')+':'+restoring}/>;
+}
+function PlayerDirectory(){
+  const {user,session,restoring}=auth.use();
   const [own,setOwn]=useState<Own|null>(null), [prefs,setPrefs]=useState<Privacy>(defaultPrivacy);
   const [players,setPlayers]=useState<Player[]>([]), [relationships,setRelationships]=useState<Relationship[]>([]);
-  const [detail,setDetail]=useState<Detail|null>(null), [opened,setOpened]=useState(false);
+  const [detail,setDetail]=useState<Detail|null>(null);
+  const [appearance,setAppearance]=useState<{id:string;value:ProfileAppearanceData}|null>(null);
   const [search,setSearch]=useState(''), [searchTerm,setSearchTerm]=useState(''), [lookupCode,setLookupCode]=useState('');
   const [blockCode,setBlockCode]=useState('');
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [directoryError,setDirectoryError]=useState(''), [detailError,setDetailError]=useState('');
@@ -72,11 +84,17 @@ export function SocialProfiles(){
   useEffect(()=>{
     let live=true;
     const turn=life.current;
-    setDetail(null);setDetailError('');setOpened(!!selected);
+    setDetail(null);setAppearance(null);setDetailError('');
     if(!selected)return;
     if(selected.length>256){setDetailError('Invalid player code');return;}
     lookup(selected).then(result=>{
-      if(live&&current(session,turn))setDetail(result);
+      if(!live||!current(session,turn))return;
+      setDetail(result);
+      // Fetch the public identity projection only after the guarded profile
+      // request. Hidden games/teams/achievements must not generate child calls.
+      void socialRequest<ProfileAppearanceData>('profiles/player/customization?code='+encodeURIComponent(result.id)).then(value=>{
+        if(live&&current(session,turn))setAppearance({id:result.id,value});
+      },()=>{if(live&&current(session,turn))setAppearance(null);});
     },e=>{if(live&&current(session,turn))setDetailError(msg(e));});
     return()=>{live=false;};
   },[session,user?.id,restoring,selected,change]);
@@ -111,7 +129,7 @@ export function SocialProfiles(){
   });
   const block=(target:string,on:boolean)=>void task(async valid=>{
     const result=await socialRequest<{blocks:string[]}>('profiles/block',{target},on?'POST':'DELETE');
-    if(valid()){setOwn(m=>m?{...m,blocks:result.blocks}:m);setBlockCode('');}
+    if(valid()){setOwn(m=>m?{...m,blocks:result.blocks}:m);setBlockCode('');if(on)setDetail(d=>d?.id===target?null:d);}
     await refreshRelationships(valid);
     return on?'Player blocked. Ally connections with this code were removed.':'Block removed. Previous connections were not restored.';
   });
@@ -122,13 +140,39 @@ export function SocialProfiles(){
     catch{setNotice('Copy is unavailable. Select and share your public player code instead.');}
   }
 
-  return <main className="sp-page" aria-labelledby="sp-title">
+  // A changed URL can render before its lookup effect runs. Never mount the
+  // previous player's V2 cards on that render.
+  const shownDetail=detail?.id===selected?detail:null;
+  const shownAppearance=shownDetail&&appearance?.id===shownDetail.id?appearance.value:null;
+  return <main className="sp-page sp-v2" aria-labelledby="sp-title">
     <header className="sp-hero">
-      <div><p className="sp-kicker">Pump Engine · Community</p><h1 id="sp-title">Players.</h1><p>Meet the people making and playing worlds. Public identity and connections are yours to choose.</p></div>
+      <div><p className="sp-kicker">Pump Engine · Community</p><h1 id="sp-title">Players.</h1><p>Meet the people making and playing worlds. Public identity and connections are yours to choose.</p><div className="sp-hero-actions"><Link className="button" href="/me">Your player profile →</Link><a className="button" href="#sp-discover">Discover players</a></div></div>
       <span className="sp-hero-seal">Private<br/>by default</span>
     </header>
     <div className="sp-layout">
       <div className="sp-main">
+        {selected&&<section className="sp-panel sp-profile-feature" aria-labelledby="sp-detail">
+          <div className="sp-heading"><h2 id="sp-detail">Player profile</h2><Link href="/players">Close profile</Link></div>
+          {detailError?<p className="sp-error" role="alert">{detailError}</p>:!shownDetail?<p role="status">Opening public profile…</p>:<>
+            <div className="sp-player-feature"><div className="sp-profile-portrait"><AvatarPreview avatar={shownDetail.avatar}/></div><div><p className="sp-kicker">Public player / Identity</p><h3>{shownDetail.name}</h3><p>Public player code <code>{shownDetail.id}</code></p></div><span className="sp-badge">Opted in</span></div>
+            {user&&shownDetail.id!==user.id&&<div className="sp-interactions">
+              {shownDetail.relation==='none'&&(!shownDetail.contactable||!enabled)?<p>Ally requests require both players to opt in to contact.</p>:
+                <RelationActions relation={shownDetail.relation} disabled={busy||((shownDetail.relation==='none'||shownDetail.relation==='incoming')&&(!enabled||!shownDetail.contactable))} onAction={action=>act(shownDetail.id,action)}/>}
+              {enabled&&shownDetail.contactable&&<Link href={'/chat?player='+encodeURIComponent(shownDetail.id)}>Send private message →</Link>}
+              <button type="button" disabled={busy} onClick={()=>block(shownDetail.id,true)}>Block player</button>
+              <p className="sp-note">Blocking prevents contact in either direction and removes mutual ally relationships.</p>
+            </div>}
+            <nav className="sp-profile-nav" aria-label="Public profile sections"><a href="#sp-public-identity">Identity</a>{shownAppearance?.showGames&&<a href="#sp-public-games">Games</a>}{shownDetail.showAchievements&&<a href="#sp-public-awards">Awards</a>}{shownAppearance?.showTeams&&<a href="#sp-public-teams">Teams</a>}</nav>
+            <div className="sp-public-modules" key={session+':'+shownDetail.id}>
+              <div id="sp-public-identity">{shownAppearance?<ProfileAppearance appearance={shownAppearance}/>:<p className="sp-note">Public appearance unavailable.</p>}</div>
+              {shownAppearance?.showGames&&<div id="sp-public-games"><ProfileShowcase id={shownDetail.id} editable={false}/></div>}
+              {shownDetail.showAchievements?<div id="sp-public-awards"><ProfileAchievements id={shownDetail.id} editable={false}/></div>:<p className="sp-empty">This player keeps their achievements private.</p>}
+              {shownAppearance?.showTeams&&<div id="sp-public-teams"><ProfileTeams id={shownDetail.id} editable={false}/></div>}
+            </div>
+          </>}
+        </section>}
+
+
         <section className="sp-panel" aria-labelledby="sp-discover">
           <div className="sp-heading"><div><p className="sp-kicker">Find your people</p><h2 id="sp-discover">Public player directory</h2></div><span className="sp-badge">Opt-in</span></div>
           <p>Search only players who chose to appear in the directory, or open a public profile using its exact player code.</p>
@@ -144,23 +188,6 @@ export function SocialProfiles(){
           <p className="sp-note">Up to 24 matching public profiles are shown at a time.</p>
         </section>
 
-        {opened&&<section className="sp-panel" aria-labelledby="sp-detail">
-          <div className="sp-heading"><h2 id="sp-detail">Player profile</h2><Link href="/players">Close profile</Link></div>
-          {detailError?<p className="sp-error" role="alert">{detailError}</p>:!detail?<p role="status">Opening public profile…</p>:<>
-            <div className="sp-player-feature"><PlayerMark player={detail}/><div><h3>{detail.name}</h3><p>Public player code <code>{detail.id}</code></p></div></div>
-            {user&&detail.id!==user.id&&<div className="sp-interactions">
-              {detail.relation==='none'&&(!detail.contactable||!enabled)?<p>Ally requests require both players to opt in to contact.</p>:
-                <RelationActions relation={detail.relation} disabled={busy||((detail.relation==='none'||detail.relation==='incoming')&&(!enabled||!detail.contactable))} onAction={action=>act(detail.id,action)}/>}
-              {enabled&&detail.contactable&&<Link href={'/chat?player='+encodeURIComponent(detail.id)}>Send private message →</Link>}
-              <button type="button" disabled={busy} onClick={()=>block(detail.id,true)}>Block player</button>
-              <p className="sp-note">Blocking prevents contact in either direction and removes mutual ally relationships.</p>
-            </div>}
-            <h3>Cross-game achievements</h3><p className="sp-note">Game-reported progress only. These are not verified rankings, prizes, or proof of competitive results.</p>
-            {detail.showAchievements?detail.achievements.length?
-              <div className="sp-achievements">{detail.achievements.map(group=><div key={group.gameId}><Link href={'/p/'+encodeURIComponent(group.gameId)}>{group.gameTitle}</Link><ul>{group.items.map(item=><li key={item.id}><span aria-hidden="true">◇</span> {item.title}</li>)}</ul></div>)}</div>:
-              <p className="sp-empty">No public game achievements to show.</p>:<p className="sp-empty">This player keeps their achievements private.</p>}
-          </>}
-        </section>}
 
         {!!user&&<section className="sp-panel" aria-labelledby="sp-allies">
           <div className="sp-heading"><div><p className="sp-kicker">Mutual connection</p><h2 id="sp-allies">Allies and requests</h2></div><span className="sp-badge">{relationships.filter(r=>r.relation==='ally').length} allies</span></div>
