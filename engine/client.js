@@ -7,6 +7,7 @@ import { applyTweaks } from './tweaks.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createGenie } from './genie.js';
+import { createGameUIView } from './game-ui.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
 import { assetUrl, isAsset } from './assets.js';
@@ -423,9 +424,11 @@ export async function boot({ appOrigin, gameUrl }) {
     disposed = true;
     qualityDriver.unbind(); motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
-    try { world.fx?.dispose?.(); } finally {
-      try { world.surfaces?.dispose?.(); } finally { dropComposer(); renderer.dispose(); }
-    }
+    try {
+      for (const api of [ui, world.motion, world.levelcraft, world.props, world.fx, world.surfaces]) {
+        try { api?.dispose?.(); } catch (error) { console.warn('Game presentation cleanup', error); }
+      }
+    } finally { dropComposer(); renderer.dispose(); }
   });
   resize();
 
@@ -518,7 +521,10 @@ export async function boot({ appOrigin, gameUrl }) {
   let last = performance.now();
   const advance = (dt) => {
     // needs the frame's allow="gamepad"; where it is missing there is simply no gamepad
-    try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
+    try {
+      const pad = Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null;
+      world.input.gamepad(ui?.readMenuPad(pad) ? null : pad);
+    } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
   };
   // Glow is loaded only for games that ask for it.
@@ -796,7 +802,8 @@ function createAudio() {
 }
 
 // ---------------- input + HUD ----------------
-function createUi(world, inputEnabled = () => true) {
+function createUi(world, frameActive = () => true) {
+  const inputEnabled = () => frameActive() && !world.ui?.open;
   const input = world.input;
   const canvas = document.getElementById('view');
   const layer = document.getElementById('hud');
@@ -1120,10 +1127,15 @@ function createUi(world, inputEnabled = () => true) {
     }
   }
 
+  const gameUI = world.ui && createGameUIView(world.ui, { enabled: frameActive, report: (e) => window.__genie?.report(e),
+    release: () => { releaseInput(); try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* optional permission */ } } });
   let toastSig = '';
   return {
+    dispose() { gameUI?.dispose(); },
+    readMenuPad(pad) { return gameUI?.readPad(pad) ?? false; },
     releaseInput,
     render(playAudio = true) {
+      gameUI?.render();
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {
