@@ -32,3 +32,7 @@ All seven content-addressed files in `engine/curated-library/` are adaptations o
 - [Concrete Floor Damaged 01](https://polyhaven.com/a/concrete_floor_damaged_01), Rob Tuytel: 1K color, OpenGL normal, roughness and ambient occlusion maps.
 
 JPEG maps are re-encoded (quality 88, no chroma subsampling) to limit transfer size; the original source checksums and the adapted SHA-256 digests are both recorded. No external website or provider is contacted by a running game.
+
+## Technical knowledge references
+
+`genie/techniques/catalog.json` incorporates attributed, text-only material from [Blueprint Bin](https://blueprintbin.com/) at [portons/blueprintbin, edd8a6088a08743f4f8d97315dd09dfad9176e0b](https://github.com/portons/blueprintbin/tree/edd8a6088a08743f4f8d97315dd09dfad9176e0b/content), licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/); see [the original content-license notice](https://github.com/portons/blueprintbin/blob/edd8a6088a08743f4f8d97315dd09dfad9176e0b/CONTENT-LICENSE.md). The snapshot selects descriptive text, provenance/evidence, and goal/pack metadata, omits illustrations and upstream code, and reorganizes the data for bounded offline lookup. All 223 guides retain their referenced repository, revision, upstream-license label and evidence. Upstream projects' own licenses remain in force, and an unclear license is not permission to copy. Pump Engine's own retrieval and integration code is MIT; the reference content retains CC BY 4.0.
