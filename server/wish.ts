@@ -1,5 +1,6 @@
 // One genie run, streamed to the owner as server-sent events.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
 import { learn } from '../genie/library.ts';
 import { listAssets } from './assets.ts';
 import type { User } from './auth.ts';
@@ -9,9 +10,12 @@ import { takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory, MAX_CODE_BYTES, getGame } from './store.ts';
 import type { Game } from './store.ts';
-import type { RunEvent, WishRequest } from '../genie/run-contract.ts';
+import type { RunEvent, RunReceipt, WishRequest } from '../genie/run-contract.ts';
+import type { StudioStageContext } from '../genie/studio-team.ts';
+import type { StudioBrief } from '../genie/studio-contract.ts';
 import { WishRunLog, safeRunEvent } from './wish-run-log.ts';
-import { redactDiagnostic, resolveWishContext } from './wish-context.ts';
+import { redactDiagnostic, resolveWishContext, wishRequest } from './wish-context.ts';
+import { studioBriefContext } from './studio-brief.ts';
 import { cleanTweaks } from '../engine/tweaks.js';
 import { checkSyntax } from './syntax.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
@@ -31,7 +35,7 @@ export type GenieModule = {
   playtest?(code: string, signal?: AbortSignal, spec?: TestSpec): Promise<Playtest & { screenshot?: Buffer; players?: number; messages?: Record<string,number> }>;
   grantWish(o: {
     gameId: string; code: string; wish: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
-    requiredGameplay?: boolean;
+    requiredGameplay?: boolean; studioContext?: string; studioStage?: StudioStageContext;
     assets?: { id: string; name: string; kind: string; clips?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true }>;
@@ -63,6 +67,14 @@ export type WishOptions = {
 
 /** `builder`: somebody the owner builds with. Their wishes are only ever paid from the game's budget. */
 export type Payer = Spender & { builder?: true };
+/** Trusted server-side roadmap metadata, never accepted from a raw wish request. */
+export type DetachedRunOptions = { studioStage?: StudioStageContext; studioBrief?: StudioBrief };
+/** The execution core is independent of HTTP. Only the streaming adapter
+ * writes headers, heartbeat and events or watches disconnected legacy clients. */
+type RunTransport = {
+  open(): void; transmit(event: RunEvent): void; heartbeat(): void; close(): void;
+  watchDisconnect(f: () => void): () => void; headersSent(): boolean;
+};
 
 /** Do not keep a run locked if a provider ignores cancellation. Also check
  * again before beginning work, including after asynchronous context loading. */
@@ -118,6 +130,171 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     return m && m.genieMode() !== 'off' ? m : null;
   }
 
+  async function executeRun(ip: string, user: User, game: Game, text: string,
+    onSaved?: (version: number) => Promise<unknown>, by?: Payer, tracked?: WishRequest,
+    transport?: RunTransport, detachedOptions?: DetachedRunOptions): Promise<RunReceipt | undefined> {
+    const detached = !transport;
+    if (detached && (!tracked || user.id !== game.ownerId || by)) throw new HttpError(403, 'Only the owner may run an approved studio roadmap');
+    if (detached && (typeof ip !== 'string' || !isIP(ip))) throw new HttpError(400, 'A trusted originating address is required');
+    const rawStage = detachedOptions?.studioStage;
+    if (rawStage && (!Number.isSafeInteger(rawStage.total) || rawStage.total < 1 || rawStage.total > 12 ||
+      !Number.isSafeInteger(rawStage.index) || rawStage.index < 0 || rawStage.index >= rawStage.total ||
+      typeof rawStage.title !== 'string' || !rawStage.title.trim() || rawStage.title.length > 80 ||
+      typeof rawStage.acceptance !== 'string' || !rawStage.acceptance.trim() || rawStage.acceptance.length > 800 ||
+      typeof rawStage.firstPlayable !== 'boolean' || rawStage.firstPlayable && (rawStage.index !== 0 || tracked?.base !== 1))) {
+      throw new HttpError(400,'Invalid approved roadmap stage metadata');
+    }
+    const studioStage = rawStage ? {...rawStage, title:redactDiagnostic(rawStage.title), acceptance:redactDiagnostic(rawStage.acceptance)} : undefined;
+    const { abort, release } = claim(ip, user.id, game.id);
+    // A detached roadmap records its run ID before dispatch. An exact owner
+    // cancellation must reach this live lock even before provider/context I/O
+    // has completed and the journal has been created.
+    if (detached && tracked) running.get(game.id)!.runId = tracked.runId;
+    let receipt: ReturnType<WishRunLog['create']> | undefined;
+    let timedOut = false;
+    let acceptingEvents = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort.abort(new Error('The genie took too long'));
+    }, detached ? Math.min(o.timeoutMs, 10 * 60_000) : o.timeoutMs);
+    let beat: NodeJS.Timeout | undefined;
+    let purse: Purse | undefined;
+    const disconnected = () => abort.abort(new Error('The connection closed'));
+    const failurePhase = () => running.get(game.id)?.interrupted ? 'interrupted' :
+      abort.signal.aborted && !timedOut ? 'cancelled' : 'failed';
+    // Legacy disconnects must also cancel preflight. Tracked clients use a durable
+    // run ID; losing the SSE connection is not consent to cancel their work.
+    let unwatch: (() => void) | undefined;
+    try {
+      if (!tracked) unwatch = transport?.watchDisconnect(disconnected);
+      const module = await interruptible(abort.signal, genie);
+      if (!module) throw new HttpError(503, 'The genie is not available on this server');
+      if (detached) {
+        const current = await interruptible(abort.signal, () => getGame(game.id));
+        if (!current || current.ownerId !== user.id) throw new HttpError(404, 'No such game');
+        if (current.draft !== tracked!.base) throw new HttpError(409, 'The draft changed. Review your roadmap.');
+      }
+      const ctx = tracked ? await interruptible(abort.signal, () => resolveWishContext(game, user.id, tracked)) : undefined;
+      // Private owner brief and optional deterministic mentor material are
+      // isolated from builders/delegated keys. Keep the brief separate from
+      // the raw wish so direct/no-model route matches remain eligible.
+      const studioContext = user.id === game.ownerId && !by
+        ? await interruptible(abort.signal, async () => redactDiagnostic((await studioBriefContext(game.id,user.id,text,tracked?.mentor===true,detachedOptions?.studioBrief)).slice(0,6000)))
+        : '';
+      if (tracked) {
+        if ((await interruptible(abort.signal, () => getGame(game.id)))?.draft !== tracked.base) throw new HttpError(409, 'The draft changed. Review your context.');
+        receipt = journal.create(game.id, user.id, text, tracked);
+        running.get(game.id)!.runId = tracked.runId;
+      }
+      abort.signal.throwIfAborted();
+      if (detached) {
+        // Roadmap stages may spend only a funded project's remaining daily
+        // balance. Check and reserve atomically in the ledger, not with an
+        // earlier view() precheck that can race the owner switching Budget off.
+        purse = ledger.hold(game.id, 'wish', text, undefined, by, true) ?? undefined;
+        if (!purse) throw new HttpError(402, 'An enabled funded project budget is required for this roadmap');
+      } else purse = hold(game, 'wish', text, by);
+      await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
+      abort.signal.throwIfAborted();
+      transport?.open();
+      const transmit = (e: GenieEvent) => transport?.transmit(safeRunEvent(e));
+      const emit = (e: GenieEvent) => {
+        const safe = safeRunEvent(e);
+        if (receipt) journal.event(receipt, safe);
+        transmit(safe);
+      };
+      const settle = () => {
+        try { purse?.end(); }
+        catch (error) {
+          // The code/candidate may already be saved. Do not call it failed
+          // because of an independent ledger write, nor claim the hold settled.
+          console.error('Wish budget settlement:', redactDiagnostic(String(error)));
+          emit({ type: 'status', text: 'Budget settlement could not be confirmed. Check your budget before retrying.' });
+        }
+      };
+      if (transport) beat = setInterval(() => transport.heartbeat(), 15_000);
+      try {
+        const result = await interruptible(abort.signal, async () => {
+          const [code, history, memory, tokenSettings, assets] = await Promise.all([
+            readCode(game.id, tracked?.base ?? game.draft), wishHistory(game.id), projectMemory(game.id),
+            tokenNote(game.id), listAssets(user.id),
+          ]);
+          abort.signal.throwIfAborted();
+          acceptingEvents = true;
+          return module.grantWish({
+            gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), history, memory, tokenSettings,
+            ...(tracked?.intent === 'new-game' || studioStage?.firstPlayable === true ? {requiredGameplay:true} : {}),
+            ...(studioContext ? {studioContext} : {}), ...(studioStage ? {studioStage} : {}),
+            assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
+            signal: abort.signal,
+            // 'done' and 'error' are the server's to send.
+            onEvent: (e) => { if (acceptingEvents && !abort.signal.aborted && e.type !== 'done' && e.type !== 'error' && e.type !== 'review') emit(e); },
+          });
+        });
+        acceptingEvents = false;
+        abort.signal.throwIfAborted();
+        // A provider may return its last passing version when a bounded job
+        // stops before finishing. Keep that validated progress, but make the
+        // terminal summary truthful even on older clients and after review.
+        const note = result.partial === true ? 'Validated partial update; remaining work not completed. ' : '';
+        const summary = redactDiagnostic(cleanText(note + cleanText(result.summary, 2000), 2000));
+        const remember = result.remember?.slice(0, 3).map((line) => redactDiagnostic(cleanText(line, 200))).filter(Boolean);
+        const validTweaks = cleanTweaks(result.tweaks);
+        const tweaks = Object.keys(validTweaks).length ? validTweaks : undefined;
+        // Final server boundary: even a provider/cache bug cannot save malformed
+        // JavaScript. Review and direct-apply use the same validation.
+        if (typeof result.code !== 'string' || Buffer.byteLength(result.code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
+        checkSyntax(result.code);
+        if (tracked?.review && receipt) {
+          settle();
+          const event = { type: 'review' as const, summary, ...(result.partial === true ? {partial:true as const} : {}) };
+          journal.finish(receipt, 'review', event, { code: result.code, summary, tweaks, remember });
+          transmit(event);
+        } else {
+          running.get(game.id)!.committing = true;
+          const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember }, tracked?.base ?? game.draft, by?.builder ? by.name : undefined);
+          if (onSaved) try { await onSaved(version); }
+          catch (error) {
+            // The immutable version has been committed; a secondary board update
+            // failing must not tell the owner to redo the same generation.
+            console.error('Wish board update:', redactDiagnostic(String(error)));
+            emit({ type: 'status', text: 'Draft saved, but the wish board update failed. Check the board before granting it again.' });
+          }
+          settle(); // before the page hears it is done, so normal balance refresh is right
+          const event = { type: 'done' as const, version, summary, tweaks, ...(result.partial === true ? {partial:true as const} : {}) };
+          if (receipt) journal.finish(receipt, 'done', event);
+          transmit(event);
+        }
+      } catch (err) {
+        acceptingEvents = false;
+        const event = { type: 'error' as const, message: redactDiagnostic(cleanText((err as Error)?.message, 500)) || 'The wish failed' };
+        if (receipt) journal.finish(receipt, failurePhase(), event);
+        transmit(safeRunEvent(event));
+      }
+      transport?.close();
+      // Retrieve the exact durable receipt, not a reconstructed summary or
+      // a bounded history scan that could omit the requested ID.
+      return receipt ? journal.get(game.id, user.id, receipt.id).receipt : undefined;
+    } catch (e) {
+      if (receipt && receipt.status === 'working') journal.finish(receipt, failurePhase(), { type: 'error', message: redactDiagnostic(cleanText((e as Error).message, 500)) || 'The wish failed' });
+      // Detached callers consume the terminal receipt whenever the run was
+      // journaled. Before creation they receive a typed/safe preflight error.
+      if (detached && receipt) return journal.get(game.id,user.id,receipt.id).receipt;
+      if (timedOut && !transport?.headersSent()) throw new HttpError(502, 'The genie took too long');
+      if (detached && abort.signal.aborted) throw new HttpError(409, redactDiagnostic(cleanText((abort.signal.reason as Error)?.message, 300)) || 'The wish was cancelled.');
+      if (detached && !(e instanceof HttpError)) throw new HttpError(502, redactDiagnostic(cleanText((e as Error)?.message, 300)) || 'The Genie could not start that wish');
+      throw e;
+    } finally {
+      acceptingEvents = false;
+      unwatch?.();
+      clearTimeout(timer);
+      clearInterval(beat);
+      try { purse?.end(); }
+      catch (error) { console.error('Wish budget settlement:', redactDiagnostic(String(error))); }
+      finally { release(); }
+    }
+  }
+
   return {
     async mode() { return (await genie())?.genieMode() ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId) || applyingGames.has(gameId),
@@ -141,16 +318,24 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       if (r?.user === userId) r.abort.abort(new Error('You do not build this game any more'));
     },
     runHistory(gameId: string, user: User) { return journal.list(gameId, user.id); },
+    runReceipt(gameId: string, user: User, runId: string): RunReceipt {
+      return journal.get(gameId,user.id,runId).receipt;
+    },
     cancelRun(gameId: string, user: User, runId: string): void {
-      journal.get(gameId, user.id, runId); // verify record ownership before looking at global lock
       const r = running.get(gameId);
-      if (!r || r.user !== user.id || r.runId !== runId || r.committing) throw new HttpError(409, 'This run is no longer cancellable');
-      r.abort.abort(new Error('The wish was cancelled.'));
+      if (r?.user === user.id && r.runId === runId && !r.committing) {
+        // The exact live ownership tuple also authorizes cancellation before
+        // a detached stage has finished preflight and entered the journal.
+        r.abort.abort(new Error('The wish was cancelled.'));
+        return;
+      }
+      journal.get(gameId, user.id, runId); // no cross-user or cross-game receipt lookup
+      throw new HttpError(409, 'This run is no longer cancellable');
     },
     async candidate(gameId: string, user: User, runId: string) {
       const { receipt, result } = journal.get(gameId, user.id, runId);
       if (receipt.status !== 'review' || !result) throw new HttpError(409, 'No candidate awaiting review');
-      return { id: runId, base: receipt.base, before: await readCode(gameId, receipt.base), after: result.code, summary: result.summary, tweaks: result.tweaks };
+      return { id: runId, base: receipt.base, before: await readCode(gameId, receipt.base), after: result.code, summary: result.summary, tweaks: result.tweaks, ...(receipt.partial===true ? {partial:true as const} : {}) };
     },
     async resolveCandidate(game: Game, user: User, runId: string, apply: boolean, by?: string) {
       const { receipt, result } = journal.get(game.id, user.id, runId);
@@ -163,7 +348,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         let version: number;
         try { version = await saveVersion(game.id, result.code, cleanText(receipt.prompt, 120), { wish: receipt.prompt, summary: result.summary, remember: result.remember }, receipt.base, by); }
         catch(e) { journal.restoreReview(receipt, redactDiagnostic(cleanText((e as Error).message, 300))); throw e; }
-        journal.finish(receipt, 'done', { type: 'done', version, summary: result.summary, tweaks: result.tweaks });
+        journal.finish(receipt, 'done', { type: 'done', version, summary: result.summary, tweaks: result.tweaks, ...(receipt.partial===true ? {partial:true as const} : {}) });
         return receipt;
       } finally { applyingGames.delete(game.id); }
     },
@@ -256,131 +441,41 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
 
     async run(req: IncomingMessage, res: ServerResponse, ip: string, user: User, game: Game, text: string,
       onSaved?: (version: number) => Promise<unknown>, by?: Payer, tracked?: WishRequest): Promise<void> {
-      const { abort, release } = claim(ip, user.id, game.id);
-      let receipt: ReturnType<WishRunLog['create']> | undefined;
-      let timedOut = false;
-      let acceptingEvents = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        abort.abort(new Error('The genie took too long'));
-      }, o.timeoutMs);
-      let beat: NodeJS.Timeout | undefined;
-      let purse: Purse | undefined;
-      const disconnected = () => abort.abort(new Error('The connection closed'));
-      const failurePhase = () => running.get(game.id)?.interrupted ? 'interrupted' :
-        abort.signal.aborted && !timedOut ? 'cancelled' : 'failed';
-      // Legacy disconnects must also cancel preflight. Tracked clients use a durable
-      // run ID; losing the SSE connection is not consent to cancel their work.
-      if (!tracked) { res.on('close', disconnected); if (res.destroyed) disconnected(); }
-      try {
-        const module = await interruptible(abort.signal, genie);
-        if (!module) throw new HttpError(503, 'The genie is not available on this server');
-        const ctx = tracked ? await interruptible(abort.signal, () => resolveWishContext(game, user.id, tracked)) : undefined;
-        if (tracked) {
-          if ((await interruptible(abort.signal, () => getGame(game.id)))?.draft !== tracked.base) throw new HttpError(409, 'The draft changed. Review your context.');
-          receipt = journal.create(game.id, user.id, text, tracked);
-          running.get(game.id)!.runId = tracked.runId;
-        }
-        abort.signal.throwIfAborted();
-        purse = hold(game, 'wish', text, by);
-        await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall));
-        abort.signal.throwIfAborted();
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          'X-Accel-Buffering': 'no',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        res.flushHeaders();
-        const transmit = (e: GenieEvent) => {
-          if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(safeRunEvent(e))}\n\n`);
-        };
-        const emit = (e: GenieEvent) => {
-          const safe = safeRunEvent(e);
-          if (receipt) journal.event(receipt, safe);
-          transmit(safe);
-        };
-        const settle = () => {
-          try { purse?.end(); }
-          catch (error) {
-            // The code/candidate may already be saved. Do not call it failed
-            // because of an independent ledger write, nor claim the hold settled.
-            console.error('Wish budget settlement:', redactDiagnostic(String(error)));
-            emit({ type: 'status', text: 'Budget settlement could not be confirmed. Check your budget before retrying.' });
-          }
-        };
-        beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': waiting\n\n'); }, 15_000);
-        try {
-          const result = await interruptible(abort.signal, async () => {
-            const [code, history, memory, tokenSettings, assets] = await Promise.all([
-              readCode(game.id, game.draft), wishHistory(game.id), projectMemory(game.id),
-              tokenNote(game.id), listAssets(user.id),
-            ]);
-            abort.signal.throwIfAborted();
-            acceptingEvents = true;
-            return module.grantWish({
-              gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), history, memory, tokenSettings,
-              ...(tracked?.intent === 'new-game' ? {requiredGameplay:true} : {}),
-              assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
-              signal: abort.signal,
-              // 'done' and 'error' are the server's to send.
-              onEvent: (e) => { if (acceptingEvents && !abort.signal.aborted && e.type !== 'done' && e.type !== 'error' && e.type !== 'review') emit(e); },
-            });
+      const writable = () => !res.writableEnded && !res.destroyed;
+      const transport: RunTransport = {
+        open() {
+          if (!writable()) return;
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            'X-Accel-Buffering': 'no',
+            'X-Content-Type-Options': 'nosniff',
           });
-          acceptingEvents = false;
-          abort.signal.throwIfAborted();
-          // A provider may return its last passing version when a bounded job
-          // stops before finishing. Keep that validated progress, but make the
-          // terminal summary truthful even on older clients and after review.
-          const note = result.partial === true ? 'Validated partial update; remaining work not completed. ' : '';
-          const summary = redactDiagnostic(cleanText(note + cleanText(result.summary, 2000), 2000));
-          const remember = result.remember?.slice(0, 3).map((line) => redactDiagnostic(cleanText(line, 200))).filter(Boolean);
-          const validTweaks = cleanTweaks(result.tweaks);
-          const tweaks = Object.keys(validTweaks).length ? validTweaks : undefined;
-          // Final server boundary: even a provider/cache bug cannot save malformed
-          // JavaScript. Review and direct-apply use the same validation.
-          if (typeof result.code !== 'string' || Buffer.byteLength(result.code) > MAX_CODE_BYTES) throw new HttpError(400, 'Game code is too large');
-          checkSyntax(result.code);
-          if (tracked?.review && receipt) {
-            settle();
-            const event = { type: 'review' as const, summary };
-            journal.finish(receipt, 'review', event, { code: result.code, summary, tweaks, remember });
-            transmit(event);
-          } else {
-            running.get(game.id)!.committing = true;
-            const version = await saveVersion(game.id, result.code, text.length > 120 ? `${cleanText(text, 117)}...` : cleanText(text, 120), { wish: text, summary, remember }, tracked?.base ?? game.draft, by?.builder ? by.name : undefined);
-            if (onSaved) try { await onSaved(version); }
-            catch (error) {
-              // The immutable version has been committed; a secondary board update
-              // failing must not tell the owner to redo the same generation.
-              console.error('Wish board update:', redactDiagnostic(String(error)));
-              emit({ type: 'status', text: 'Draft saved, but the wish board update failed. Check the board before granting it again.' });
-            }
-            settle(); // before the page hears it is done, so normal balance refresh is right
-            const event = { type: 'done' as const, version, summary, tweaks };
-            if (receipt) journal.finish(receipt, 'done', event);
-            transmit(event);
-          }
-        } catch (err) {
-          acceptingEvents = false;
-          const event = { type: 'error' as const, message: redactDiagnostic(cleanText((err as Error)?.message, 500)) || 'The wish failed' };
-          if (receipt) journal.finish(receipt, failurePhase(), event);
-          transmit(safeRunEvent(event));
-        }
-        res.end();
-      } catch (e) {
-        if (receipt && receipt.status === 'working') journal.finish(receipt, failurePhase(), { type: 'error', message: redactDiagnostic(cleanText((e as Error).message, 500)) });
-        if (timedOut && !res.headersSent) throw new HttpError(502, 'The genie took too long');
-        throw e;
-      } finally {
-        acceptingEvents = false;
-        res.removeListener('close', disconnected);
-        clearTimeout(timer);
-        clearInterval(beat);
-        try { purse?.end(); }
-        catch (error) { console.error('Wish budget settlement:', redactDiagnostic(String(error))); }
-        finally { release(); }
-      }
+          res.flushHeaders();
+        },
+        transmit(e) { if (writable()) res.write(`data: ${JSON.stringify(e)}\n\n`); },
+        heartbeat() { if (writable()) res.write(': waiting\n\n'); },
+        close() { if (writable()) res.end(); },
+        watchDisconnect(f) {
+          res.on('close',f); if (res.destroyed) f();
+          return () => { res.removeListener('close',f); };
+        },
+        headersSent: () => res.headersSent,
+      };
+      await executeRun(ip,user,game,text,onSaved,by,tracked,transport);
+    },
+    /** Owner-approved roadmap stages use the same execution/commit/journal
+     * pipeline without an HTTP transport. Each invocation must have a pinned
+     * durable run ID, a funded project budget and its originating address. */
+    async runDetached(ip: string, user: User, game: Game, text: string, tracked: WishRequest, by?: Payer, options?: DetachedRunOptions): Promise<RunReceipt> {
+      if (!tracked || typeof tracked !== 'object') throw new HttpError(400, 'A tracked roadmap run is required');
+      if (typeof text !== 'string' || !text.trim() || text.length > 2000) throw new HttpError(400, 'Invalid roadmap stage wish');
+      const request = wishRequest({...tracked},game.draft);
+      if (!request) throw new HttpError(400, 'A tracked roadmap run is required');
+      const detachedOptions = options ? { ...(options.studioStage ? {studioStage:{...options.studioStage}} : {}), ...(options.studioBrief ? {studioBrief:{...options.studioBrief}} : {}) } : undefined;
+      const receipt = await executeRun(ip,user,game,text.trim(),undefined,by,request,undefined,detachedOptions);
+      if (!receipt) throw new HttpError(500, 'The roadmap run has no recorded receipt');
+      return receipt;
     },
   };
 }

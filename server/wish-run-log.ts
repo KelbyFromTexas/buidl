@@ -16,10 +16,10 @@ export function safeRunEvent(e: RunEvent): RunEvent {
     case 'route': return { type: 'route', route: clean(e.route, 80), ...(e.model ? { model: clean(e.model, 100) } : {}) };
     case 'test': return { type: 'test', ok: !!e.ok, errors: (e.errors ?? []).slice(0, 5).map((s) => clean(s, 1000)) };
     case 'error': return { type: 'error', message: clean(e.message, 500) };
-    case 'review': return { type: 'review', summary: clean(e.summary) };
+    case 'review': return { type: 'review', summary: clean(e.summary), ...(e.partial === true ? {partial:true as const} : {}) };
     case 'done': {
       const tweaks = cleanTweaks(e.tweaks);
-      return { type: 'done', version: e.version, summary: clean(e.summary), ...(Object.keys(tweaks).length ? { tweaks } : {}) };
+      return { type: 'done', version: e.version, summary: clean(e.summary), ...(Object.keys(tweaks).length ? { tweaks } : {}), ...(e.partial === true ? {partial:true as const} : {}) };
     }
   }
 }
@@ -50,7 +50,7 @@ export class WishRunLog {
     if (db.prepare('SELECT 1 FROM run_ids WHERE id=?').get(req.runId)) throw new HttpError(409, 'This run already exists. Open its recorded result.');
     if (Number(db.prepare("SELECT COUNT(*) n FROM runs WHERE game=? AND user=? AND status='review'").get(gameId, user)!.n) >= 5) throw new HttpError(409, 'Review or reject pending candidates before creating more.');
     const now = Date.now();
-    const receipt: RunReceipt = { id: req.runId, gameId, base: req.base, prompt: clean(prompt), constraints: req.constraints, context: req.context, review: req.review, status: 'working', started: now, updated: now, events: [] };
+    const receipt: RunReceipt = { id: req.runId, gameId, base: req.base, prompt: clean(prompt), constraints: req.constraints, context: req.context, review: req.review, ...(req.mentor === true ? {mentor:true} : {}), status: 'working', started: now, updated: now, events: [] };
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('INSERT INTO run_ids VALUES (?)').run(receipt.id);
@@ -83,6 +83,7 @@ export class WishRunLog {
     r.status = status;
     if (e.type === 'done') { r.version = e.version; r.summary = clean(e.summary); }
     if (e.type === 'review') r.summary = clean(e.summary);
+    if ((e.type === 'done' || e.type === 'review') && e.partial === true) r.partial = true;
     this.#append(r, e);
     this.#open().prepare('UPDATE runs SET status=?,updated=?,receipt=?,result=? WHERE id=?').run(r.status, r.updated, JSON.stringify(r), result ? JSON.stringify(result) : null, r.id);
   }
