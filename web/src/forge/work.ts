@@ -16,6 +16,7 @@ import { autoRig, autoWeights, inspectClip, preset, stressRig } from './motion.t
 import type { Fault } from './motion.ts';
 import { NO_WEAR } from './paint.ts';
 import type { Baked, BakeInput, Paint } from './paint.ts';
+import { remember, RESTARTED, running, see } from './running.ts';
 
 export type Say = (note: string, share?: number) => void;
 export const QUALITY = { low: { title: 'Low', about: '500 to 5,000', triangles: 3_000, texture: 512 }, mid: { title: 'Mid', about: '5,000 to 25,000', triangles: 14_000, texture: 1024 }, high: { title: 'High', about: '25,000 to 100,000', triangles: 50_000, texture: 2048 }, cinematic: { title: 'Cinematic', about: 'over 100,000, with a lighter copy for games', triangles: 120_000, texture: 2048 } } as const;
@@ -27,17 +28,34 @@ const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 export const breathe = () => new Promise<void>((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
 
 // ---------------------------------------------------------------- the server
-export async function runJob(kind: Make, o: Parameters<typeof api.make>[1], say: Say): Promise<AssetJob> {
-  const job = await api.make(kind, o); let missed = 0;
-  for (;;) {
-    await wait(1500);
-    let now: AssetJob | undefined;
-    try { now = (await api.library()).jobs.find((j) => j.id === job.id); missed = 0; } catch (e) { if (++missed > 20) throw e; continue; }
-    if (!now) throw new Error('The server restarted while it worked. What was finished is in your library.');
-    if (now.status === 'failed') throw new Error(now.note);
-    if (now.status === 'done') return now;
-    say(now.note, Number(/(\d+)%/.exec(now.note)?.[1] ?? NaN) / 100 || undefined);
+/** line: a step of Ultimate Create. kind: what it should do in a game, as picked. */
+export async function runJob(kind: Make, o: Parameters<typeof api.make>[1], say: Say, more: { line?: boolean; kind?: string } = {}): Promise<AssetJob> {
+  const who = running.who(), job = await api.make(kind, o); let missed = 0;
+  // noted as soon as the server takes it, so that a reload can find it again
+  if (who) remember(who, { id: job.id, at: Date.now(), name: ((kind === 'texture' ? '' : o.prompt) || job.name).slice(0, 40), ...(typeof o.options?.triangles === 'number' ? { triangles: o.options.triangles } : {}), ...more });
+  // a failure that no page is there to show is kept for the next one
+  const fail = (why: string) => { if (who && who === running.who() && running.watched()) see(who, job.id); return new Error(why); };
+  running.follow(job.id, true);
+  try {
+    for (;;) {
+      await wait(1500);
+      let now: AssetJob | undefined;
+      try { now = (await api.library()).jobs.find((j) => j.id === job.id); missed = 0; } catch (e) { if (++missed > 20) throw e; continue; }
+      if (!now) throw fail(RESTARTED);
+      if (now.status === 'failed') throw fail(now.note);
+      if (now.status === 'done') { if (who) see(who, job.id); return now; }
+      say(now.note, Number(/(\d+)%/.exec(now.note)?.[1] ?? NaN) / 100 || undefined);
+    }
+  } finally { running.follow(job.id, false); }
+}
+/** The model a finished job made: a recipe is built, a file is read. */
+export async function fromJob(job: AssetJob, o: { origin: string; name?: string; triangles?: number }, say: Say): Promise<Doc> {
+  if (job.kind === 'sculpt') {
+    if (!job.result?.recipe) throw new Error('The genie sent no model');
+    say('Building the shape'); return build({ ...job.result.recipe, ...(o.triangles ? { triangles: o.triangles } : {}) });
   }
+  say('Reading the model'); const d = await importGlb(await download(o.origin, job.assets[0]!), (o.name ?? job.name).slice(0, 34));
+  return job.kind === 'model' ? D.recentre(d) : d;
 }
 export async function download(origin: string, id: string): Promise<ArrayBuffer> { const r = await fetch(`${origin.replace(/\/$/, '')}/assets/${id}`, { credentials: 'omit' }); if (!r.ok) throw new Error('That file could not be read'); return r.arrayBuffer(); }
 
@@ -142,10 +160,10 @@ export async function createAll(o: Order, tell: (steps: Step[]) => void, show: (
     try { const r = await f((note, share) => put(id, { note, share })); put(id, { share: undefined, ...(typeof r === 'string' ? { state: 'done', note: r } : 'skip' in r ? { state: 'skipped', note: r.skip } : { state: 'warned', note: r.warn }) }); } catch (e) { put(id, { state: 'failed', note: (e as Error).message, share: undefined }); throw e; }
   };
   const words = (f: Fault[]) => f.slice(0, 2).map((x) => `${x.where} ${x.what}`).join('; '), q = QUALITY[o.quality];
-  await stage('concept', async (say) => { if (!o.sheet) return { skip: pictures.length ? 'Your own pictures are used' : 'Not asked for' }; const j = await runJob('concept', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), options: { views: ['front', 'back', 'left', 'three-quarter'] } }, say); pictures = j.assets.slice(0, 4); return `${j.assets.length} views, in your library`; });
+  await stage('concept', async (say) => { if (!o.sheet) return { skip: pictures.length ? 'Your own pictures are used' : 'Not asked for' }; const j = await runJob('concept', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), options: { views: ['front', 'back', 'left', 'three-quarter'] } }, say, { line: true }); pictures = j.assets.slice(0, 4); return `${j.assets.length} views, in your library`; });
   await stage('model', async (say) => {
-    if (o.how === 'genie') { const j = await runJob('sculpt', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), ...(o.rig !== 'auto' ? { rig: o.rig } : {}), options: { triangles: q.triangles, more: pictures.slice(1) } }, say); say('Building the shape'); doc = await build({ ...j.result!.recipe, triangles: q.triangles }); }
-    else { const j = await runJob('model', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), options: { triangles: q.triangles, pbr: true, more: pictures.slice(1), ...(o.texture === 4096 ? { texture: 4096 } : {}) } }, say); say('Reading the model'); doc = D.recentre(await importGlb(await download(o.origin, j.assets[0]!), o.prompt.slice(0, 34))); }
+    if (o.how === 'genie') { const j = await runJob('sculpt', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), ...(o.rig !== 'auto' ? { rig: o.rig } : {}), options: { triangles: q.triangles, more: pictures.slice(1) } }, say, { line: true, kind: o.kind }); doc = await fromJob(j, { origin: o.origin, triangles: q.triangles }, say); }
+    else { const j = await runJob('model', { prompt: o.prompt, ...(pictures[0] ? { from: pictures[0] } : {}), options: { triangles: q.triangles, pbr: true, more: pictures.slice(1), ...(o.texture === 4096 ? { texture: 4096 } : {}) } }, say, { line: true }); doc = await fromJob(j, { origin: o.origin, name: o.prompt }, say); }
     show(doc); const s = D.measure(doc); return `${s.triangles.toLocaleString('en')} triangles in ${s.meshes} parts`;
   });
   await stage('check', async () => { const open = doc.nodes.filter((n) => M.check(D.seen(n)).open > 0).length; return open ? { warn: `${open} of ${doc.nodes.length} parts have holes in their surface` } : 'Every part is closed'; });

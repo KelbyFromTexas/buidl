@@ -51,6 +51,9 @@
 .forge-ultimate:hover:not(:disabled) { background: var(--brand-gold-light); border-color: var(--brand-gold-light); }
 .forge-ultimate small { color: #4a3508; font: 500 .75rem 'Geist', sans-serif; letter-spacing: 0; }
 .forge-ultimate.small { font-size: .95rem !important; }
+.forge-card { display: flex; flex-direction: column; gap: 5px; padding: 10px; border: 1px solid var(--border-active); border-radius: var(--radius-md); background: var(--background-elevated); overflow-wrap: anywhere; }
+.forge-card span { color: var(--text-secondary); font-size: .79rem; }
+.forge-card[data-what=failed], .forge-card[data-what=lost] { border-color: var(--bad); }
 .forge-steps { list-style: none; margin: 0; padding: 0; }
 .forge-steps li { display: grid; grid-template-columns: 16px 1fr; column-gap: 8px; padding: 5px 0; }
 .forge-steps li::before { content: '·'; grid-row: span 2; color: var(--text-tertiary); font-weight: 700; }

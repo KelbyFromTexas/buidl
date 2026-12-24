@@ -5,6 +5,7 @@ import type { Clip, Doc, Mat, Node, Stats, Store } from './doc.ts';
 import type { Fault } from './motion.ts';
 import type { Say } from './work.ts';
 import type { Look, Selection, Viewport } from './viewport.ts';
+import type { Card } from './running.ts';
 
 export type Tab = 'create' | 'concept' | 'shape' | 'paint' | 'rig' | 'animate' | 'behave';
 export type Mode = 'object' | 'face' | 'edge' | 'vertex';
@@ -15,9 +16,12 @@ export type Studio = {
   sel: Selection; select(s: Partial<Selection>): void; mode: Mode; setMode(m: Mode): void; tool: Tool; setTool(t: Tool): void; soft: number; setSoft(v: number): void;
   joint: string | null; setJoint(j: string | null): void; clip: Clip | null; setClip(id: string | null): void; time: number; seek(t: number): void; playing: boolean; setPlaying(on: boolean): void;
   brush: Brush; setBrush(b: Brush): void; radius: number; setRadius(v: number): void; strength: number; setStrength(v: number): void; look: Look; setLook(l: Look): void; ik: boolean; setIk(on: boolean): void;
-  busy: string; run(name: string, work: (say: Say) => Promise<void | string>): void; tell(note: string, bad?: boolean): void; reload(): Promise<Library | null>; sheet: Sheet; setSheet(f: (s: Sheet) => Sheet): void; tab: Tab; setTab(t: Tab): void;
+  busy: string; run(name: string, work: (say: Say, stopped: () => boolean) => Promise<void | string>): void; tell(note: string, bad?: boolean): void; reload(): Promise<Library | null>; sheet: Sheet; setSheet(f: (s: Sheet) => Sheet): void; tab: Tab; setTab(t: Tab): void;
+  /** Jobs from before the page was loaded, and why that keeps the make buttons off. */
+  returned: { cards: Card[]; dismiss(id: string): void }; making: string;
   /** Puts a model in the studio in place of the one there. Undo brings the old one back. */
-  open(d: Doc): void; setNode(id: string, change: Partial<Node>, quiet?: boolean): Promise<void>; setMat(id: string, change: Partial<Mat>, quiet?: boolean): void; faults: Fault[] | null; setFaults(f: Fault[] | null): void; stats: Stats; trial(): void;
+  open(d: Doc): void; /** how: see Store.set. */
+  setNode(id: string, change: Partial<Node>, how?: boolean | string): Promise<void>; setMat(id: string, change: Partial<Mat>, how?: boolean | string): void; faults: Fault[] | null; setFaults(f: Fault[] | null): void; stats: Stats; trial(): void;
 };
 export type SheetView = { asset: string; approved: boolean };
 export type Sheet = { prompt: string; views: Record<string, SheetView>; refs: string[]; quality: string };
