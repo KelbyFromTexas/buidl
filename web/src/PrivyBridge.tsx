@@ -1,12 +1,13 @@
 // Loaded with React.lazy, only when wallet sign-in is configured and asked for.
-import { PrivyProvider, usePrivy } from '@privy-io/react-auth';
+import { PrivyProvider, useLogin, usePrivy } from '@privy-io/react-auth';
 import { useSignMessage, useSignTransaction, useWallets } from '@privy-io/react-auth/solana';
 import { useEffect, useRef } from 'react';
-import { auth, privyConnected, privySignedOut } from './auth.ts';
+import { auth, privyClosed, privyConnected, privySignedOut } from './auth.ts';
 import { setPrivySigner } from './wallet.ts';
 
 function Bridge() {
-  const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
+  const { ready, authenticated, user, logout, getAccessToken } = usePrivy();
+  const { login } = useLogin({ onError: (code) => privyClosed(code !== 'exited_auth_flow' && code !== 'oauth_user_denied') });
   const { privyLogin } = auth.use();
   const asked = useRef(0);
   const latest = useRef({ logout, getAccessToken });
@@ -64,7 +65,7 @@ export default function PrivyBridge({ appId }: { appId: string }) {
     <PrivyProvider
       appId={appId}
       config={{
-        loginMethods: ['email'],
+        loginMethods: ['google', 'email'],
         appearance: { theme: 'dark', accentColor: '#f2b84b', walletChainType: 'solana-only' },
         embeddedWallets: { solana: { createOnLogin: 'users-without-wallets' } },
       }}

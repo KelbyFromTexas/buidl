@@ -1,10 +1,15 @@
+import { publicDataBridge } from './public-data.ts';
+import { gpuQuery } from './webgpu.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { GameFrameProps, HandoffState } from './GameFrame.tsx';
+import type { EditLink, GameFrameProps, HandoffState } from './GameFrame.tsx';
 import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
 import { DraftRoomReconnect, type DraftRoomStatus } from './draft-room-reconnect.ts';
 import { keeper } from './keeper.ts';
 import { askWallet, leaveGame } from './wallet.ts';
-import { publicDataBridge } from './public-data.ts';
+import { api, ApiError } from './api.ts';
+import { auth } from './auth.ts';
+import { forgetRoom, readRoomReceipt, rememberRoom } from './room-session.ts';
+import { FullNote, seatWait, type SeatView } from './FullWait.tsx';
 import { parseFrameMessage, type Place } from './protocol.ts';
 import { AuthoringFrame } from './AuthoringFrame.tsx';
 
@@ -40,6 +45,8 @@ export function DraftHandoffFrame(props: Props) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [roomStatus, setRoomStatus] = useState<DraftRoomStatus>('connecting');
   const retryRoom = useRef<(fresh?: boolean) => void>(() => {});
+  const [seat, setSeat] = useState<SeatView>(null); // waiting for a place in a full room
+  const trySeat = useRef<() => void>(() => {});
   const [attempt, setAttempt] = useState(0);
   const [badge, setBadge] = useState('');
   const [handoff, setHandoff] = useState<HandoffState | null>(null);
@@ -49,13 +56,32 @@ export function DraftHandoffFrame(props: Props) {
     let closed = false, active: Slot | null = null, pending: Pending | null = null;
     const dataBridge = publicDataBridge();
     let desired = requested(latest.current), failed: Want | null = null;
-    let socket: WebSocket | null = null, helloSent = false, hello = '';
+    let socket: WebSocket | null = null, newest: WebSocket | null = null, helloSent = false, hello = '', resume = '';
     const room = new DraftRoomReconnect();
     let retryTimer = 0, handshakeTimer = 0, resyncTimer = 0, lastResync = -Infinity;
+    let everJoined = false, watching = false, toldAway = false; // toldAway: what this socket was last told
     let sent = 0, windowStart = performance.now(), walletPending = 0;
     let heard = 0, badgeTimer = 0, initialTimer = 0;
     let tweakFlight: TweakFlight | null = null, failedTweak: Pick<TweakFlight, 'slot' | 'value'> | null = null;
     const players = new Set<string>();
+    // A reload or a closed tab leaves the seat held. The same person takes it back with this receipt.
+    // It has its own scope, so it never answers for the published game.
+    const scope = JSON.stringify(['draft', gameId, latest.current.room ?? '', latest.current.seat ?? 0, auth.get().user?.id ?? '@anonymous']);
+    if (!latest.current.watch) resume = readRoomReceipt(scope)?.token ?? '';
+    room.resumeWith(resume);
+    const pagehide = () => {
+      // A join still on its way has spent the old token and the new one cannot arrive: give that place up.
+      if (socket && helloSent && !room.joined) socket.close(4003, 'Player left');
+      if (resume && !latest.current.watch && !watching) rememberRoom(scope, resume);
+    };
+    const pageshow = (event: PageTransitionEvent) => { if (event.persisted) forgetRoom(scope); };
+    const wait = seatWait(() => {
+      clearTimeout(retryTimer); retryTimer = 0;
+      // a place kept too long has run out: whoever waits for a full room takes any place
+      if (!room.retry(Date.now())) room.retry(Date.now(), true);
+      setRoomStatus(room.status); connect();
+    }, setSeat);
+    trySeat.current = () => wait.now();
     const kept = keeper(gameId, player.id);
     const windowFor = (slot: Slot) => nodes.current.get(slot.id)?.contentWindow ?? null;
     const post = (slot: Slot, message: object) => {
@@ -68,7 +94,7 @@ export function DraftHandoffFrame(props: Props) {
     const createSlot = (want: Want): Slot => {
       const key = latest.current.draftKey;
       const query = `g=${encodeURIComponent(gameId)}&v=${want.revision}${key ? '&k=' + encodeURIComponent(key) : ''}`;
-      return { ...want, id: ++seq.current, src: `${gameOrigin}/frame?${query}`, loads: 0, ready: false, initialized: false, prepared: false };
+      return { ...want, id: ++seq.current, src: `${gameOrigin}/frame?${query}${gpuQuery()}`, loads: 0, ready: false, initialized: false, prepared: false };
     };
     const display = () => setRender({ active: active?.id ?? null, slots: [...(active ? [active] : []), ...(pending ? [pending.slot] : [])] });
     const announce = (status: HandoffState['status'], wanted = desired.revision, error?: string) => {
@@ -153,7 +179,8 @@ export function DraftHandoffFrame(props: Props) {
       if (!post(active, { type: 'handoff-capture', id: h.nonce })) abort('The running draft was removed before capture.');
     };
     const stage = () => {
-      if (closed || !room.joined || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
+      // Behind a full room an update may load and wait; it takes over only once there is a place (maybeCapture).
+      if (closed || (!room.joined && !wait.waiting) || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
       const nonce = newNonce();
       const h: Pending = { slot: createSlot(desired), nonce, phase: 'loading', inbox: new HandoffBuffer(), timer: 0, frozen: false };
       pending = h;
@@ -200,7 +227,8 @@ export function DraftHandoffFrame(props: Props) {
       let wire: WebSocket;
       try { wire = new WebSocket(`${scheme}://${location.host}/ws?${query}${extra}`, room.protocols(!!latest.current.watch)); }
       catch { disconnected(1006); return; }
-      socket = wire; helloSent = false;
+      socket = newest = wire; helloSent = false; toldAway = false;
+      let opened = false;
       clearTimeout(handshakeTimer);
       // A browser/proxy may leave a socket CONNECTING or OPEN without a welcome.
       // Bound both phases and detach handlers from a stale connection.
@@ -212,6 +240,7 @@ export function DraftHandoffFrame(props: Props) {
       }, room.handshakeTimeout(Date.now()));
       wire.onopen = () => {
         if (closed || socket !== wire) return;
+        opened = true;
         // Send only the last known hello. Do not reload the keeper, reset
         // retry state, or transfer queued events until a verified welcome.
         socketSend(hello, 'hello');
@@ -239,7 +268,11 @@ export function DraftHandoffFrame(props: Props) {
             return;
           }
           clearTimeout(handshakeTimer); handshakeTimer = 0;
+          resume = typeof token === 'string' ? token : '';
           room.welcome(token); setRoomStatus(room.status);
+          everJoined = true; watching = !!packet.watching;
+          if (!watching) forgetRoom(scope); // written again only when the page is left
+          wait.end();
         } else if (!room.joined) return;
         roomPacket(packet);
         if (pending?.frozen) {
@@ -248,26 +281,53 @@ export function DraftHandoffFrame(props: Props) {
             if (active) post(active, { type: 'net', msg: packet });
           }
         } else if (active) post(active, { type: 'net', msg: packet });
-        if (packet.t === 'welcome') { syncProps(); stage(); maybeCapture(); }
+        if (packet.t === 'welcome') { syncProps(); tellAway(); stage(); maybeCapture(); }
       };
       wire.onclose = (e) => {
         if (closed || socket !== wire) return;
         socket = null; helloSent = false;
-        disconnected(e.code);
+        if (wait.waiting && !opened && e.code === 1006) turnedAway(wire);
+        else disconnected(e.code);
       };
     }
     function disconnected(code: number) {
       clearTimeout(handshakeTimer); handshakeTimer = 0;
+      const was = room.joined;
       const delay = room.disconnected(code, Date.now());
-      if (pending) abort('The room connection dropped during this update. The previous draft was kept.');
+      // An update that is still loading behind a full room has lost nothing: it waits for the room too.
+      if (pending && (was || pending.frozen)) abort('The room connection dropped during this update. The previous draft was kept.');
       sendActive({ type: 'pause', paused: true }); // no disconnected local authority
-      setRoomStatus(room.status);
       players.clear(); latest.current.onPlayers?.(0);
       clearTimeout(retryTimer); retryTimer = 0;
-      if (delay !== null) retryTimer = window.setTimeout(() => { retryTimer = 0; connect(); }, delay);
+      if (code === 4000) { wait.full(); stage(); }
+      else if (code === 4004 && !everJoined) {
+        // The place kept over a reload is gone. The reload already started the game afresh, so there is nothing to ask.
+        resume = ''; forgetRoom(scope); wait.pause();
+        room.retry(Date.now(), true); connect();
+      } else {
+        wait.pause();
+        if (delay !== null) retryTimer = window.setTimeout(() => { retryTimer = 0; connect(); }, delay);
+      }
+      setRoomStatus(room.status);
     }
+    // A try that never opened: refused at the handshake (too many requests, say), or nobody there.
+    function turnedAway(wire: WebSocket) {
+      clearTimeout(handshakeTimer); handshakeTimer = 0;
+      const answered = (there: boolean) => {
+        if (closed || socket || newest !== wire || !wait.waiting) return;
+        if (there) { room.disconnected(4000, Date.now()); wait.full(true); setRoomStatus(room.status); }
+        else disconnected(1006);
+      };
+      void api.game(gameId).then(() => answered(true), (e) => answered(e instanceof ApiError && e.status === 429));
+    }
+    // A hidden page stops running the game, so the room is told and another player can run the shared world.
+    // Sent from inside the event itself: phones freeze the page straight after it.
+    const tellAway = () => {
+      if (closed || !room.joined || watching || socket?.readyState !== WebSocket.OPEN || document.hidden === toldAway) return;
+      if (socketSend(JSON.stringify({ t: 'away', on: document.hidden }), 'away')) toldAway = document.hidden;
+    };
     const relay = (message: { wire: string; t: string }) => {
-      if (message.t === 'resync' || !room.canRelay(message.t)) return; // no stale events before welcome
+      if (message.t === 'resync' || message.t === 'away' || !room.canRelay(message.t)) return; // reserved for the parent, or stale before welcome
       const now = performance.now();
       if (now - windowStart > 1000) { windowStart = now; sent = 0; }
       if (++sent > RATE) return;
@@ -333,7 +393,10 @@ export function DraftHandoffFrame(props: Props) {
         if (message.type === 'ready' && !h.slot.ready) {
           h.slot.ready = true; void initSlot(h.slot, true);
         } else if (message.type === 'prepared' && h.slot.initialized && h.phase === 'loading' && !h.slot.prepared) {
-          h.slot.prepared = true; maybeCapture();
+          h.slot.prepared = true;
+          // Drawn and ready, with no room to take over yet (it is full): no time limit until there is one.
+          if (!room.joined) clearTimeout(h.timer);
+          maybeCapture();
         } else if (message.type === 'handoff-restored' && h.phase === 'restore' && message.id === h.nonce) {
           activate(h);
         } else if (message.type === 'handoff-activated' && h.phase === 'activate' && message.id === h.nonce) {
@@ -418,13 +481,16 @@ export function DraftHandoffFrame(props: Props) {
     const release = () => {
       if (closed) return;
       closed = true;
-      dataBridge.close();
+      wait.close();
       clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(handshakeTimer); clearTimeout(resyncTimer);
       if (pending) clearTimeout(pending.timer);
       if (tweakFlight) clearTimeout(tweakFlight.timer);
       clearInterval(watchdog); clearTimeout(badgeTimer);
       window.removeEventListener('message', listen);
-      const wire = socket; socket = null; wire?.close();
+      document.removeEventListener('visibilitychange', tellAway);
+      window.removeEventListener('pagehide', pagehide); window.removeEventListener('pageshow', pageshow);
+      // Leaving on purpose: the server frees the place now and does not hold it for a return.
+      const wire = socket; socket = null; wire?.close(4003, 'Player left');
       leaveGame(gameId); kept.flush();
       pending = null; active = null; owner.current = null; focusAfter.current = null; retryRoom.current = () => {};
     };
@@ -456,6 +522,8 @@ export function DraftHandoffFrame(props: Props) {
     };
     setPhase('loading'); setRoomStatus(room.status); setBadge('');
     window.addEventListener('message', listen); display(); announce('preparing');
+    document.addEventListener('visibilitychange', tellAway);
+    window.addEventListener('pagehide', pagehide); window.addEventListener('pageshow', pageshow);
     initialTimer = window.setTimeout(() => {
       if (!closed && active && !active.prepared) { setPhase('stuck'); announce('failed', desired.revision, 'The draft has not drawn a successful frame yet.'); }
     }, LOAD_MS);
@@ -478,9 +546,17 @@ export function DraftHandoffFrame(props: Props) {
   const inspecting = !!props.onInspect;
   useEffect(() => owner.current?.send({ type: 'inspect', on: inspecting }), [inspecting]);
   useEffect(() => owner.current?.send({ type: 'pause', paused: !!props.paused }), [props.paused]);
-  useEffect(() => { if (props.genie) owner.current?.send({ type: 'genie', ...props.genie }); }, [props.genie?.text, props.genie?.mood]);
+  useEffect(() => { if (props.genie) owner.current?.send({ type: 'genie', ...props.genie }); }, [props.genie?.text, props.genie?.mood, props.genie?.foot]);
 
-  const editSource = props.edit && phase === 'running' && render.slots.length === 1 && handoff?.status !== 'preparing' ? render.slots.find(s => s.id === render.active)?.src : undefined;
+  // Once open, the editor keeps its one frame (and so its camera and selection) while its saves swap the
+  // game behind it. It opens only on a single running draft, and closes when the studio or the game does.
+  const editing = useRef<{ link: EditLink; src: string } | null>(null);
+  if (editing.current && (editing.current.link !== props.edit || phase !== 'running')) editing.current = null;
+  if (!editing.current && props.edit && phase === 'running' && render.slots.length === 1 && handoff?.status !== 'preparing') {
+    const src = render.slots.find(s => s.id === render.active)?.src;
+    if (src) editing.current = { link: props.edit, src };
+  }
+  const editSource = editing.current?.src;
   return (
     <div className="frame">
       {render.slots.map((slot) => {
@@ -502,8 +578,8 @@ export function DraftHandoffFrame(props: Props) {
         </div>
       )}
       {badge && <div className="frame-badge award" style={{ zIndex: 2 }}>{badge}</div>}
-      {roomStatus !== 'connected' && phase === 'running' && <div className="frame-badge" role="status" style={{ zIndex: 2 }}>
-        {roomStatus === 'full' ? <>This room is full. <button onClick={() => retryRoom.current()}>Retry seat</button></> :
+      {(roomStatus !== 'connected' || seat) && phase === 'running' && <div className={seat ? 'frame-badge room-full' : 'frame-badge'} role={seat ? undefined : 'status'} style={{ zIndex: 2 }}>
+        {seat ? <FullNote view={seat} watch={props.watch} onNow={() => trySeat.current()} /> :
           roomStatus === 'expired' ? <>Reconnect seat expired. Your local save is unchanged; session state may not transfer. <button onClick={() => retryRoom.current(true)}>Join fresh</button></> :
           roomStatus === 'unavailable' ? <>Connection unavailable. <button onClick={() => retryRoom.current()}>Retry connection</button></> :
           'Reconnecting… preview paused'}

@@ -11,6 +11,7 @@ export function createStore<T extends object>(initial: T) {
   const get = () => state;
   return {
     get,
+    subscribe,
     set(patch: Partial<T>) {
       state = { ...state, ...patch };
       for (const l of listeners) l();

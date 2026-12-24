@@ -4,9 +4,11 @@ import { api, type Pool } from './api.ts';
 const usd = (n: string) => `$${(Math.floor(Number(n) * 100) / 100).toFixed(2)}`; // never more than there is
 
 /** What the main token has paid in for everybody's free wishes. Shows nothing on a site without one. */
-export function FreeWishes() {
-  const [p, setP] = useState<Pool | null>(null);
-  useEffect(() => { api.pool().then(setP, () => {}); }, []);
+export function FreeWishes({ pool }: { pool?: Pool | null }) {
+  const [own, setOwn] = useState<Pool | null>(null);
+  // a page that asked already passes the answer along
+  useEffect(() => { if (pool === undefined) api.pool().then(setOwn, () => {}); }, []);
+  const p = pool === undefined ? own : pool;
   if (!p) return null;
   const from = p.coin ? `$${p.coin.symbol}` : 'BUIDL’s main token';
   return (

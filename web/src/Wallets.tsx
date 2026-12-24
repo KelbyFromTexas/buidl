@@ -4,7 +4,7 @@ import { auth, startPrivyLogin } from './auth.ts';
 import { ProveWallet } from './WalletDesk.tsx';
 import { desk, short } from './wallet.ts';
 
-/** The email that opens this account, or a button to add one. Shows nothing on a site without email sign-in. */
+/** The Google or email login that opens this account, or a button to add one. Shows nothing on a site without them. */
 export function Email() {
   const { mode, privyError } = auth.use();
   const [linked, setLinked] = useState<boolean | null>(null);
@@ -12,12 +12,12 @@ export function Email() {
   if (linked === null) return null;
   return (
     <>
-      <h2>Email</h2>
+      <h2>Google or email</h2>
       {privyError && <p className="bad" role="alert">{privyError}</p>}
-      {linked ? <p className="muted">Your email opens this account, from any browser.</p> : (
+      {linked ? <p className="muted">Your login opens this account, from any browser.</p> : (
         <>
-          <p className="muted">Add your email to get back to this account and its games from any browser. It also gives you a Solana wallet.</p>
-          <button onClick={startPrivyLogin}>Add an email</button>
+          <p className="muted">Add Google or your email to get back to this account and its games from any browser. It also gives you a Solana wallet.</p>
+          <button onClick={startPrivyLogin}>Add Google or email</button>
         </>
       )}
     </>

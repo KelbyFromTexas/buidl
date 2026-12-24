@@ -38,7 +38,7 @@ export function Steps({ plan, running, receipts, draft, onBuild, onChange }: {
           <li key={i} className={i < done ? 'done' : i === done ? 'now' : ''}>{i<done?step:<textarea aria-label={`Plan step ${i+1}`} rows={2} value={step} disabled={blocked} maxLength={400} onChange={e=>onChange({...plan,steps:plan.steps.map((s,n)=>n===i?e.target.value:s),runId:undefined})}/>}</li>
         ))}
       </ol>
-      {unresolved&&<p>Step {done+1}: {receipt?.status==='review'?'Review and apply the candidate in Work log.':receipt?.status??'Waiting for the run receipt.'}</p>}
+      {unresolved&&<p>Step {done+1}: {receipt?.status==='review'?'Check the changes under Your wishes, then choose whether to use them.':receipt?.status??'Waiting for the run receipt.'}</p>}
       {stale&&!over&&!unresolved&&<p className="bad">Draft moved to v{draft}. Review the plan again. <button type="button" disabled={blocked} onClick={()=>onChange({...plan,base:draft,runId:undefined})}>Rebase plan to current draft</button></p>}
       {!over && (
         <>

@@ -21,7 +21,7 @@ export function CreatorOnboarding({ gameId, previewReady, draft, initialDraft = 
     {expanded && <ol className="onboarding-steps">
       <li><strong>{state.played?'✓ ':''}1. Open the playable preview</strong><small>{previewReady?'Preview is ready. Click inside and try the controls.':'Wait until Studio loads the current revision.'}</small></li>
       <li><strong>{state.edited?'✓ ':''}2. Save one change</strong><small>Try moving an object in the editor. Save the draft to keep your change.</small><button disabled={!previewReady||locked} onClick={onEdit}>Open world editor</button></li>
-      <li><strong>{state.tested?'✓ ':''}3. Run a playtest</strong><small>Open the playtest lab and run a check. Review its results; nothing is published automatically.</small><button disabled={!previewReady||locked} onClick={onTest}>Open playtest lab</button></li>
+      <li><strong>{state.tested?'✓ ':''}3. Run a playtest</strong><small>Press Test my game. Review its results; nothing is published automatically.</small><button disabled={!previewReady||locked} onClick={onTest}>Open Test my game</button></li>
     </ol>}
   </section>;
 }

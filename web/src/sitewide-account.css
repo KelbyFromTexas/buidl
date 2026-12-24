@@ -189,6 +189,11 @@ main.profile.account-profile {
 .account-friend-code > div { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); }
 .account-friend-code code { display: block; font-size: .95rem; color: var(--text-primary); word-break: break-all; }
 .account-friend-code button, .account-friend-form button { flex: none; min-width: 58px; }
+.account-friend-code button { min-width: 6.5em; } /* "Copied" fits, so the button does not jump */
+.account-said { color: var(--text-secondary); overflow-wrap: anywhere; }
+.account-card > p.account-said:empty { position: absolute; } /* still announced, without leaving a gap */
+.account-said.bad { color: var(--brand-gold-light); font-weight: 600; }
+.account-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .account-friend-form input { flex: 1; min-width: 0; }
 .account-list li {
   display: flex;
@@ -203,10 +208,19 @@ main.profile.account-profile {
 .account-list li strong { font-weight: 600; }
 .account-list li span { font-size: .86rem; }
 .account-list li button { flex: none; }
+.account-list li > div.account-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+/* on a phone the question goes under the name instead of squeezing it */
+.account-list li:has(> .account-confirm) { flex-wrap: wrap; }
 .account-empty { padding: 17px; color: var(--text-secondary); border: 1px dashed var(--border-control); border-radius: var(--radius-md); background: var(--background-primary); }
 .account-awards { display: grid; gap: 7px; }
 .account-awards li { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--border-subtle); background: var(--background-primary); border-radius: var(--radius-md); }
 .account-awards li > span { display: grid; place-items: center; flex: 0 0 32px; height: 32px; color: var(--brand-gold); font-size: 1.35rem; border: 1px solid var(--border-control); border-radius: var(--radius-md); }
+.account-awards li > div { display: grid; min-width: 0; }
+.account-award-group { display: grid; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.account-award-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.account-award-head h3 { flex: 1 1 140px; min-width: 0; margin: 0; font-size: 1.05rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.account-achievements .button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+.account-achievements > .button { align-self: flex-start; }
 .account-tools { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 16px; }
 .account-tools h2 { color: var(--text-primary); font-family: var(--display); font-size: 1.6rem; letter-spacing: -.03em; margin: 5px 0; }
 .account-tools > a { justify-self: end; text-align: center; white-space: normal; overflow-wrap: anywhere; min-height: 44px; border-color: var(--border-active); max-width: 100%; }

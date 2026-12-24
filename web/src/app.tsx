@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { api } from './api.ts';
 import { auth, become, initAuth, privyFailed, remembered, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
+import './player-settings.ts'; // every page with a game in it answers the game with the player's sound and look speed
 import { Cubes } from './Cubes.tsx';
 import { Link, usePath } from './router.tsx';
 import { Notice, SignInDialog } from './ui.tsx';
@@ -133,6 +134,23 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const guide = tour.use();
   const prevPath = useRef(path);
+  const links = useRef<HTMLElement>(null);
+  // In a narrow one-row header the links may scroll in their own strip: keep the current page's link in view.
+  useEffect(() => {
+    const strip = links.current!;
+    const show = () => {
+      const link = strip.querySelector('[aria-current]');
+      if (!link) return;
+      const s = strip.getBoundingClientRect(), l = link.getBoundingClientRect();
+      if (l.left < s.left) strip.scrollLeft += l.left - s.left - 4;
+      else if (l.right > s.right) strip.scrollLeft += l.right - s.right + 4;
+    };
+    const resized = new ResizeObserver(show);
+    // the links too: when the site's font arrives they change width, and the strip may not
+    for (const el of [strip, ...strip.children]) resized.observe(el);
+    show();
+    return () => resized.disconnect();
+  }, [path]);
   useEffect(() => {
     // Focus only after a deliberate route change, never on first load or on query-only edits.
     const changed = prevPath.current !== path;
@@ -173,13 +191,14 @@ export function App() {
           <Cubes size={34} />
           BUIDL
         </Link>
-        <nav aria-label="Main">
+        <nav aria-label="Main" ref={links}>
           {NAV.map(([to, label]) => (
             <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined} data-tour={to === '/create' ? 'create' : undefined}>{label}</Link>
           ))}
         </nav>
         <span className="spacer" />
-        <button className="finder" aria-label="Open command palette" onClick={() => setPalette(true)}>
+        <button className="finder" aria-label="Find anything" onClick={() => setPalette(true)}>
+          <svg className="finder-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
           <span>Find anything</span>
           <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
@@ -188,7 +207,7 @@ export function App() {
             <Link className="who" href="/me" aria-current={path === '/me' ? 'page' : undefined}>{user.name}</Link>
             <button
               className="quiet"
-              onClick={() => confirm('Sign out? Without a wallet or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
+              onClick={() => confirm('Sign out? Without a wallet, Google or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
             >
               Sign out
             </button>

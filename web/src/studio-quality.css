@@ -16,3 +16,19 @@
 .quality-checks li{display:grid;gap:4px;padding:8px;border:1px solid var(--line,#303747);border-radius:6px}
 .quality-checks li>div{display:flex;gap:6px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
 .quality-pass{color:var(--accent,#59e2cf)}
+.quality-results{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.quality-results li{display:grid;gap:4px;padding:8px;border:1px solid var(--line,#303747);border-radius:6px;min-width:0}
+.quality-fix{display:grid;gap:4px;justify-items:start}
+.quality-tech{min-width:0}
+.quality-tech summary{cursor:pointer;color:var(--muted,#9ca6b6)}
+.quality-tech>:not(summary){margin-block:8px 0}
+/* History rows: each thing on a line of its own, and the buttons drop below before they squeeze the words. */
+.quality-panel .history li{flex-wrap:wrap}
+.quality-panel .history li>div:first-child{display:flex;flex-direction:column;gap:3px;flex:1 1 220px}
+.quality-panel .history li>div:first-child>:empty{display:none}
+.quality-panel .history li>.quality-actions{flex:0 1 auto;margin-left:auto}
+/* What broke for players: strangers' words, so every one wraps and keeps its own direction. */
+.quality-problems{display:grid;gap:8px;border:1px solid var(--line,#303747);border-radius:8px;padding:12px;min-width:0}
+.quality-problems h4,.quality-problems p{margin:0}
+.quality-problems ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.quality-problems li{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}

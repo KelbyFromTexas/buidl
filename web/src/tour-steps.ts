@@ -35,7 +35,6 @@ export const STEPS: Step[] = [
   { id: 'create', part: 'start', title: 'Let’s make a game!', say: 'See the shiny Create button? Press it!', at: ['create'], done: (s) => s.page === 'create' },
 
   { id: 'starter', part: 'make', title: 'Pick this one', say: 'It opens the field without asking Genie or using credits. Press it!', at: ['starter'], done: (s) => s.starter },
-  { id: 'world', part: 'make', title: 'Pick a world', say: 'Look at the pictures. Press the one you like best. Then come back and press my button.', at: ['worlds'], next: 'I picked one!' },
   { id: 'name', part: 'make', title: 'Give it a name', say: 'What is your game called? Type it here. Silly names are good!', at: ['name'], next: 'I named it!' },
   { id: 'make', part: 'make', title: 'Ready?', say: 'Press this big button to make your world!', at: ['make'], done: (s) => s.page === 'studio' },
 

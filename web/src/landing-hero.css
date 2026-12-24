@@ -26,7 +26,7 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
-  grid-template-areas: 'kicker kicker' 'title description' 'title actions' 'title note';
+  grid-template-areas: 'kicker kicker' 'title description' 'title start' 'title note' 'title coin';
   align-items: start;
   gap: 0 clamp(20px, 5vw, 78px);
 }
@@ -67,8 +67,20 @@
   max-width: 46ch;
   margin: 3px 0 0;
 }
-.landing-hero-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: clamp(16px, 1.8vw, 24px); }
-.landing-hero-actions .button { min-height: 53px; font-size: 1rem; padding: 12px 20px; border-radius: var(--radius-md); font-weight: 600; text-decoration: none; gap: 22px; }
+.landing-hero-start { grid-area: start; min-width: 0; margin-top: clamp(14px, 1.5vw, 20px); }
+.landing-hero-start label { display: block; font-family: var(--display); font-weight: 700; margin-bottom: 7px; }
+.landing-hero-start textarea { display: block; box-sizing: border-box; width: 100%; min-height: 76px; padding: 11px 13px; font: inherit; font-size: max(16px, 1rem); line-height: 1.45; color: var(--text-primary); border: 1px solid var(--border-control); resize: vertical; }
+.landing-hero-start textarea::placeholder { color: var(--text-secondary); opacity: .8; }
+.landing-hero-start :is(textarea, button, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.landing-hero-hint { margin: 6px 0 0; color: var(--text-secondary); font-size: .8rem; line-height: 1.4; }
+.landing-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 11px; }
+/* Beside the buttons where there is room, under them on a phone. */
+.landing-hero-play-note { flex: 1 1 130px; min-width: 0; min-height: 2.7em; margin: 0; color: var(--text-secondary); font-size: .82rem; line-height: 1.35; overflow-wrap: anywhere; }
+.landing-hero-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-secondary); font-size: .8rem; }
+.landing-hero-examples button { min-height: 36px; padding: 4px 10px; font-size: .8rem; font-weight: 400; color: var(--text-secondary); background: transparent; border: 1px solid var(--border-control); }
+.landing-hero-examples button[aria-pressed='true'] { color: var(--brand-primary); border-color: var(--border-active); }
+.landing-hero-examples button:disabled { opacity: .5; }
+.landing-hero-actions .button { min-height: 53px; font-size: 1rem; padding: 12px 18px; border-radius: var(--radius-md); font-weight: 600; text-decoration: none; gap: 14px; }
 .landing-hero-actions .landing-hero-primary { color: var(--on-brand); background: var(--brand-primary); box-shadow: 0 10px 28px rgba(53,243,218,.12); }
 .landing-hero-actions .landing-hero-primary:hover { background: var(--brand-highlight); color: var(--on-brand); }
 .landing-hero-actions .landing-hero-secondary { border-color: var(--border-control); background: var(--background-secondary); color: var(--text-primary); }
@@ -128,6 +140,8 @@
 .landing-hero-cap-copy strong { font-family: var(--display); color: var(--text-primary); font-size: 1.01rem; line-height: 1.25; }
 .landing-hero-cap-copy > span:last-child { grid-column: 1 / -1; color: var(--text-secondary); font-size: .82rem; line-height: 1.4; }
 @media (min-width: 1300px) { .landing-hero-inner { padding-top: 50px; } }
+/* A short screen keeps the idea box and both buttons high, clear of the tour's offer in the corner. */
+@media (max-height: 760px) { .landing-hero-description-more { display: none; } }
 @media (max-width: 980px) {
   .landing-hero-main { gap: clamp(22px, 3.3vw, 36px); }
   .landing-hero-copy { grid-template-columns: minmax(0,1fr) minmax(0,.85fr); gap: 0 clamp(22px,3.3vw,36px); }
@@ -144,7 +158,8 @@
   .landing-hero-kicker { margin-bottom: 14px; }
   .landing-hero h1 { font-size: clamp(2.6rem, 8.2vw, 4.05rem); max-width: 15ch; }
   .landing-hero-description { max-width: 48ch; margin-top: 16px; }
-  .landing-hero-actions { margin-top: 20px; }
+  .landing-hero-description-more { display: none; }
+  .landing-hero-start { margin-top: 14px; }
   .landing-hero-visual { width: 100%; justify-self: stretch; }
   .landing-hero-image-wrap { aspect-ratio: 3 / 1; border-radius: 12px 12px 0 0; }
   .landing-hero-image-wrap img { object-fit: contain; object-position: center; }
@@ -159,7 +174,7 @@
 @media (max-width: 370px) {
   .landing-hero h1 { font-size: clamp(2.38rem, 11vw, 2.8rem); }
   .landing-hero-kicker { font-size: .67rem; gap: 6px; letter-spacing: .085em; }
-  .landing-hero-actions .button { flex: 1 1 100%; justify-content: space-between; }
+  .landing-hero-actions .button { flex: 1 1 auto; justify-content: space-between; }
   .landing-hero-caption-right { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -170,7 +185,7 @@
 .landing-hero-note .landing-hero-starter{color:var(--brand-primary);text-decoration:underline;text-underline-offset:3px;font-weight:600}
 .landing-hero-note .landing-hero-starter:hover{color:var(--text-primary)}
 
-.landing-hero-coin { display:inline-flex; justify-self:start; width:fit-content; align-items:center; gap:10px; max-width:100%; box-sizing:border-box; margin-top:16px; padding:6px 6px 6px 14px; border:1px solid var(--border-active); border-radius:10px; font-size:.82rem; }
-.landing-hero-coin>span { color:var(--text-secondary); font-weight:700; }
-.landing-hero-coin code { min-width:0; color:var(--text-primary); overflow-wrap:anywhere; user-select:all; }
-.landing-hero-coin button { flex:none; min-width:76px; min-height:36px; }
+.landing-hero-coin { grid-area:coin; display:inline-flex; justify-self:start; width:fit-content; align-items:center; gap:8px; max-width:100%; box-sizing:border-box; margin-top:8px; font-size:.74rem; color:var(--text-secondary); }
+.landing-hero-coin>span { font-weight:700; }
+.landing-hero-coin code { min-width:0; overflow-wrap:anywhere; user-select:all; }
+.landing-hero-coin button { flex:none; min-width:68px; min-height:32px; padding:2px 8px; font-size:.74rem; color:var(--text-secondary); background:transparent; border:1px solid var(--border-subtle); }
