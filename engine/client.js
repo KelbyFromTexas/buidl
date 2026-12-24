@@ -431,10 +431,12 @@ export async function boot({ appOrigin, gameUrl }) {
     qualityDriver.unbind(); motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
     try { world.fx?.dispose?.(); } finally {
-      try { world.facility?.dispose?.(); } finally {
-        try { world.interiorLighting?.dispose?.(); } finally {
-          try { world.curated?.dispose?.(); } finally {
-            try { world.surfaces?.dispose?.(); } finally { try { dropComposer(); } finally { renderer.dispose(); } }
+      try { world.largeWorld?.dispose?.(); } finally {
+        try { world.facility?.dispose?.(); } finally {
+          try { world.interiorLighting?.dispose?.(); } finally {
+            try { world.curated?.dispose?.(); } finally {
+              try { world.surfaces?.dispose?.(); } finally { try { dropComposer(); } finally { renderer.dispose(); } }
+            }
           }
         }
       }
