@@ -13,6 +13,7 @@ import { installAnim } from './anim.js';
 import { installAssets } from './assets.js';
 import { createWallet } from './wallet.js';
 import { installControls, LOOKING } from './controls.js';
+import { createGenreMods } from './genre-mods/runtime.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -1616,6 +1617,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     try {
       stepCore(dt);
+      world.mods.step(dt);
       stepAnim(dt);
       stepAi(dt);
       stepMenu();
@@ -1690,6 +1692,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.surfaces = createSurfaces(world);
   world.kit = createKit(world);
   const stepCore = installCore(world, report);
+  world.mods = createGenreMods(world, report);
   world.fx = createFx(world);
   world.play = createPlay(world);
   const stepAi = installWorldAi(world);

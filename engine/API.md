@@ -487,3 +487,24 @@ A block between \`//#addon name: Title\` and \`//#end name\` that exports \`addo
 `createWorld({ THREE, headless: true })` from `engine/runtime.js`, then `await game.setup(world)` and
 `step(world, game, dt)`. Drive it with `world.input.keyDown('KeyW')`, `keyUp`, `mouseDown`, `mouseUp`.
 In the frame, `?test=1` runs solo and exposes `__genie.world`.
+
+## Genre mod library — world.mods
+
+240 built-in, original **game-rule foundations** across 12 genres. They are deterministic, bounded JSON state machines, not rendered complete games. The author supplies actual geometry, physics inputs and collision results, animation, UI, multiplayer permission checks, persistence and gameplay integration. Use existing engine systems where they already fit; do not replace a working game just to install a mod.
+
+- `world.mods.catalog(genre?)` lists manifest objects: exact id, title, summary, genre, version, config defaults, requires, incompatible, and documented commands. Genre keys: platformer, shooter, fighting, racing, rpg, survival, strategy, tycoon, cards, puzzle, sports, roguelike. The creator Docs page also exposes this catalog and suggested starter combinations.
+- `world.mods.plan([id,...])` validates known IDs and returns a dependency-first list, rejecting incompatible combinations or cycles. Install dependencies first. Individual mods are intentionally mostly independent; use the recipe as a starting point and wire meaningful state/events between them.
+- `const mod = world.mods.install(id,{key?:'instance-name', scope?:'local'|'shared', config?:{...},autoTick?:true})`. Local state is default. Same key/id returns the existing instance; unique key lets you install separate copies. Install at most 32 instances. Config overrides known default keys with matching JSON types; inspect the manifest for payload semantics. Only opt into autoTick if the mod declares a tick command; otherwise explicitly feed real events via commands. The engine does not read player input implicitly for you.
+- `mod.command({type:'documented-command',...payload})` returns `{ok,state}`, with reason for unknown commands or host-only refusal. A valid command may leave state unchanged when the rule refuses it; observe the resulting state, not merely ok. Explicit tick dt is seconds, 0–1; other commands carry their documented data. No command can call external services. `mod.state()` gives a defensive JSON copy, `mod.reset()` returns to configured initial state, `mod.remove()` removes the instance, and `world.mods.get(key)` looks up a handle.
+- Shared mode is opt-in, **public host-owned state**, not an authoritative dedicated server. Guests get a read-only projection (undefined before the host snapshot arrives), never permission to mutate. At most four shared instances and 4 KiB combined mod state, within the existing room's total message limits. Card mods are local-only to avoid broadcasting hands/decks. Never treat a local leaderboard, simulated currency, card progression or matchmaking rule as secure ranked service, a token payment, or a real-money reward. Validate sender, timing, target and position before calling a shared command.
+- `world.mods.snapshot()` captures bounded version-1 local instance state; `world.mods.restore(snapshot)` restores matching local installed instances. For a game save or Studio handoff, define and version your own explicit data schema/validation and opt in as documented. Game code owns the save; the mod library never creates accounts, stores data or uploads anything by itself.
+
+Example: an actual collect rule with idempotent collection, hooked to a world interaction:
+```js
+const crystals = world.mods.install('platformer.collect', {config:{value:1}});
+// In the author's validated interaction callback:
+const result = crystals.command({type:'collect',id:'amber'});
+world.hud.text('score', 'Crystals ' + result.state.balance);
+```
+
+Use the existing gameplay acceptance contract, including input, real state changes and visible outcomes. The Crystal Relay starter (`games-templates/mod-trail/game.js`) wires collectible, quest and grading mods into a real scene and retry loop. All module-level behavior and the catalog are tested; individual mod tests do not certify game-specific art, collision, networking or a whole playable title.
