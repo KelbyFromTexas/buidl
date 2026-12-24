@@ -270,9 +270,14 @@ describe('games and ownership', () => {
     const { id } = await newGame(owner.token);
     await api(`/api/games/${id}/publish`, { token: owner.token, body: {} });
     await store.saveVersion(id, 'export default {}; // unpublished draft', 'edit');
+    assert.equal((await api(`/api/games/${id}/remix`, { token: other.token, body: {} })).status, 403);
+    assert.equal((await api(`/api/social/creator/${id}/remix`, { token: other.token, method: 'PUT', body: { allowed: true } })).status, 404);
+    assert.equal((await api(`/api/social/creator/${id}/remix`, { token: owner.token, method: 'PUT', body: { allowed: true } })).status, 200);
     const theirs = (await api(`/api/games/${id}/remix`, { token: other.token, body: {} })).json;
     assert.deepEqual([theirs.ownerId, theirs.remixOf, theirs.live], [other.user.id, id, null]);
     assert.doesNotMatch(await store.readCode(theirs.id, 'draft'), /unpublished/);
+    assert.equal((await api(`/api/social/creator/${id}/remix`, { token: owner.token, method: 'PUT', body: { allowed: false } })).status, 200);
+    assert.equal((await api(`/api/games/${id}/remix`, { token: other.token, body: {} })).status, 403);
     const mine = (await api(`/api/games/${id}/remix`, { token: owner.token, body: {} })).json;
     assert.equal(await store.readCode(mine.id, 'draft'), 'export default {}; // unpublished draft');
   });
@@ -844,7 +849,11 @@ describe('identity', () => {
     await api('/api/me', { token: bob.token });
     await api(`/api/games/${id}/achievements`, { token: bob.token, body: { id: 'first', title: 'First steps' } });
     const added = await api('/api/me/friends', { token: ann.token, body: { id: bob.user.id } });
-    assert.deepEqual(added.json.friends, [{ id: bob.user.id, name: 'bob', achievements: 1 }]);
+    assert.deepEqual(added.json.friends, [{ id: bob.user.id, name: 'bob', achievements: 0 }], 'public achievements are opt-in');
+    assert.equal((await api('/api/social/profiles/me',{method:'PUT',token:bob.token,body:{public:true,discoverable:true,achievements:true,allowContact:true}})).status,200);
+    const privateGame=await newGame(bob.token);
+    await api(`/api/games/${privateGame.id}/achievements`,{token:bob.token,body:{id:'secret',title:'Private progress'}});
+    assert.deepEqual((await api('/api/me',{token:ann.token})).json.friends,[{ id:bob.user.id,name:'bob',achievements:1 }], 'only listed public achievements are shown');
     assert.equal((await api('/api/me/friends', { token: ann.token, body: { id: 'nobody' } })).status, 404);
     assert.equal((await api('/api/me/friends', { token: ann.token, body: { id: ann.user.id } })).status, 404);
     const worn = await api('/api/me', { method: 'PUT', token: ann.token, body: { avatar: { hat: 'bow', evil: 1 } } });

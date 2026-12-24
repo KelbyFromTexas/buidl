@@ -141,7 +141,8 @@ test('a token from birth to shop, door and reward', { skip }, async () => {
   assert.match((await api(`${T}/pass`, bob.token)).body.closed, /at least 50 GEM/);
   assert.deepEqual([await frame(), await frame('p99999999999.x'), await frame(pass), await room(), await room(pass)], [404, 404, 200, 'shut', 'open']);
   assert.equal((await fetch(`${s.gameOrigin}/frame?g=${g.id}&v=draft&k=${pass}`)).status, 404, 'a pass opens no draft');
-  assert.equal((await api(`games/${g.id}/remix`, bob.token, {})).status, 403, 'no way around by copying');
+  assert.equal((await api(`social/creator/${g.id}/remix`, owner.token, { allowed: true }, 'PUT')).status, 200);
+  assert.equal((await api(`games/${g.id}/remix`, bob.token, {})).status, 403, 'no way around by copying even if remixing is enabled');
   assert.equal((await api(`${T}/claim`, bob.token, { reward: 'boss', to: bob.address })).status, 403);
   await api(T, owner.token, good, 'PUT');
 
