@@ -9,6 +9,7 @@ export type Game = {
   title: string;
   ownerId: string;
   remixOf?: string;
+  remixAllowed?:boolean;
   createdAt: number;
   draft: number;
   live: number | null;
@@ -148,6 +149,10 @@ async function send(path: string, body?: unknown, method = body === undefined ? 
     throw new ApiError(401, 'Your session expired. Sign in again.');
   }
   throw new ApiError(res.status, message);
+}
+
+export async function socialRequest<T>(namespacePath:string,body?:unknown,method=body===undefined?'GET':'POST'):Promise<T>{
+  return (await send('/api/social/'+namespacePath,body,method)).json();
 }
 
 const get = async <T>(path: string): Promise<T> => (await send(path)).json();

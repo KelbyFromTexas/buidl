@@ -10,6 +10,7 @@ import { WalletDesk } from './WalletDesk.tsx';
 import './creator.css';
 import './landing-shell.css';
 import './sitewide.css';
+import './social/community.css';
 
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 // Download the current route only. The creator's edit/hosting/token panels
@@ -27,6 +28,13 @@ const Profile = lazy(() => import('./pages/Profile.tsx').then(m => ({ default: m
 const Studio = lazy(() => import('./pages/Studio.tsx').then(m => ({ default: m.Studio })));
 const Tools = lazy(() => import('./pages/Tools.tsx').then(m => ({ default: m.Tools })));
 const Docs = lazy(() => import('./pages/Docs.tsx').then(m => ({ default: m.Docs })));
+const SocialDiscovery = lazy(()=>import('./social/Discovery.tsx').then(m=>({default:m.SocialDiscovery})));
+const SocialProfiles = lazy(()=>import('./social/Profiles.tsx').then(m=>({default:m.SocialProfiles})));
+const SocialParties = lazy(()=>import('./social/Parties.tsx').then(m=>({default:m.SocialParties})));
+const SocialChat = lazy(()=>import('./social/Chat.tsx').then(m=>({default:m.SocialChat})));
+const SocialEvents = lazy(()=>import('./social/Events.tsx').then(m=>({default:m.SocialEvents})));
+const COMMUNITY_NAV = [['/discover','Live worlds'],['/parties','Parties'],['/players','Players'],['/chat','Chat'],['/events','Events']] as const;
+
 
 class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -105,7 +113,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
+const NAV = [['/discover', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -144,7 +152,8 @@ export function App() {
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   const inStudio = game?.[1] === 'g';
   const inPlayer = !!named || game?.[1] === 'p';
-  const active = (path === '/mods'||path === '/mods/') ? '/packs' : inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/' : path;
+  const community = path==='/community'||COMMUNITY_NAV.some(([to])=>to===path);
+  const active = community||path==='/'?'/discover':(path === '/mods'||path === '/mods/') ? '/packs' : inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/discover' : path;
   return (
     <>
       <a className="creator-skip" href="#main-content">Skip to content</a>
@@ -181,6 +190,7 @@ export function App() {
           )
         )}
       </header>
+      {community&&<nav className="community-nav" aria-label="Community"><span className="community-nav__label">Community</span>{COMMUNITY_NAV.map(([to,label])=><Link key={to} href={to} aria-current={path===to||(path==='/community'&&to==='/discover')?'page':undefined}>{label}</Link>)}</nav>}
       <RouteBoundary key={path}><Suspense fallback={<main className="center route-loading sitewide-state" data-route-loading="true" aria-busy="true"><div className="sitewide-state-card"><Cubes size={62} state="planning" /><p className="sitewide-kicker">BUIDL</p><p role="status">Opening page…</p></div></main>}>
       {!config ? (
         <main className="center sitewide-state" data-route-loading={error ? undefined : 'true'} aria-busy={!error}>
@@ -189,6 +199,16 @@ export function App() {
         </main>
       ) : path === '/' ? (
         <Home key={session} />
+      ) : path==='/discover'||path==='/community' ? (
+        <SocialDiscovery key={session}/>
+      ) : path==='/parties' ? (
+        <SocialParties key={session}/>
+      ) : path==='/players' ? (
+        <SocialProfiles key={session}/>
+      ) : path==='/chat' ? (
+        <SocialChat key={session}/>
+      ) : path==='/events' ? (
+        <SocialEvents key={session}/>
       ) : path === '/create' ? (
         <Create key={session} config={config} />
       ) : path === '/games' ? (
