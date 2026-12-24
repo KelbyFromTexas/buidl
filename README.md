@@ -54,6 +54,10 @@ Every meaningful build is revision-bound. Genie's **147 playbooks** cover the co
 
 The latest gameplay tests distinguish successful rendering from actual actions and observed outcomes. Passing a bounded scenario is not proof that an entire game is balanced, complete or fun; legacy games without a scenario report objective checks as unverified.
 
+### Adaptive Genie Studio
+
+Choose your own level of autonomy: manual wishes, explicit guided milestones, or a finite approved automatic roadmap. Start from a playable world, optionally use the interactive Grill Me interview, keep a short private editable brief, and define measurable acceptance checks. Each stage builds against the exact current revision, preserves the last working game while validation runs, and uses a funded daily project budget. Optional mentor mode links relevant Academy lessons. Automatic next-day resumption is opt-in, and publishing remains a separate deliberate action. See the [adaptive studio guide](docs/ADAPTIVE-GENIE-STUDIO.md) for workflow, budget and verification details.
+
 ### Realistic graphics foundations
 
 Use licensed, pinned industrial models and physically based surface maps from the curated library, modular interiors, motivated fixture lighting and opt-in adaptive rendering that preserves a consistent art direction. The underground facility template is a playable visual benchmark, not a claim of AAA hardware performance. Full-game AI builds require trusted gameplay and screenshot evidence; failed candidates retain the last working version. See the [engine API](engine/API.md) for capabilities and the [asset notices](THIRD_PARTY_NOTICES.md) for provenance. Before releasing Genie changes, run the [reliability gate](docs/GENIE-RELIABILITY-GATE.md): `npm run verify:genie` and `npm run verify:genie:browser`.
