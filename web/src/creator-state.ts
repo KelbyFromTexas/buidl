@@ -72,6 +72,7 @@ export function launchEntry(user: string, search: string, off: boolean, storage 
   const query = new URLSearchParams(search);
   const selected = query.get('template');
   if (selected && /^[a-z0-9-]{1,40}$/.test(selected)) return { ...draft, mode:'template', template:selected };
+  if (query.get('mods')) return { ...draft, mode:off?'template':'prompt' };
   const mode = query.get('mode');
   if (mode === 'prompt' || mode === 'template' || mode === 'manual') return { ...draft, mode, template: mode==='template'&&!hasDraft?'field':draft.template };
   return off&&draft.mode==='prompt'?{...draft,mode:'template'}:draft;

@@ -13,3 +13,19 @@
 .genre-mods-card dl{font-size:.8rem}.genre-mods-card dt{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.genre-mods-card dd{margin:0 0 .5rem;color:var(--gm-muted);overflow-wrap:anywhere}.genre-mods pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-size:.72rem}
 .genre-mods :is(button,input,select,summary,textarea):focus-visible{outline:2px solid var(--gm-accent);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.genre-mods *{transition:none!important}}
+
+/* Public Mods route: a dedicated product surface, not a documentation list. */
+.mods-page{max-width:1320px;margin-inline:auto;padding:clamp(16px,4vw,52px) clamp(12px,3vw,32px) 5rem}
+.mods-page-hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(240px,.65fr);gap:1.5rem;align-items:center;padding:clamp(1.4rem,3.8vw,3rem);background:linear-gradient(130deg,#13272d 0%,#111e27 52%,#282826 100%);border:1px solid var(--border-subtle,#33454c);border-radius:1rem;overflow:hidden}
+.mods-page-hero h1{font-size:clamp(3rem,8vw,6.2rem);line-height:.96;margin:.25em 0 .1em;letter-spacing:-.055em}
+.mods-page-hero h1 span{color:var(--brand-primary,#64e6c5)}
+.mods-lead{color:var(--text-secondary,#adc2c4);max-width:47ch;font-size:clamp(1rem,1.65vw,1.22rem);line-height:1.65}
+.mods-hero-actions{margin-top:1.2rem;gap:10px}.mods-hero-actions .button{min-height:44px;display:inline-flex;justify-content:center;align-items:center;text-align:center}
+.mods-hero-stats{display:grid;gap:10px}.mods-hero-stats>div{display:grid;padding:1rem;border:1px solid #3d5558;border-radius:.75rem;background:#0d171ca8}.mods-hero-stats strong{font-size:clamp(1.7rem,3.5vw,2.6rem);color:#6fe3c5;font-variant-numeric:tabular-nums;line-height:1.1}.mods-hero-stats span{color:#c5d6d5;margin-top:.25rem;font-size:.82rem}
+.mods-page-content{scroll-margin-top:110px}.mods-page .genre-mods{margin-top:2rem}
+.genre-mods-quick{display:flex;gap:.45rem;flex-wrap:wrap;margin:1rem 0}.genre-mods-quick button{display:flex;align-items:center;gap:.45rem;padding:.5rem .8rem;border-radius:999px;font-size:.85rem}.genre-mods-quick button small{opacity:.72;font-variant-numeric:tabular-nums}
+.genre-mods-pages{display:flex;align-items:center;justify-content:center;gap:.75rem;flex-wrap:wrap;margin:1.5rem 0;color:var(--gm-muted)}
+.mods-page .genre-mods-card{padding:1rem;border-color:#385057}.mods-page .genre-mods-card>small{color:var(--gm-muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em}
+.mods-page .genre-mods-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+@media(max-width:760px){.mods-page-hero{grid-template-columns:1fr;gap:1rem}.mods-hero-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.mods-hero-stats>div{padding:.6rem;overflow-wrap:break-word}.mods-hero-stats span{font-size:.7rem}.mods-page-content{scroll-margin-top:20px}}
+@media(max-width:430px){.mods-hero-actions .button{width:100%}.genre-mods-quick button{width:calc(50% - .23rem);justify-content:space-between;text-align:start;padding:.45rem .6rem}.mods-page-hero{padding:1rem}}
