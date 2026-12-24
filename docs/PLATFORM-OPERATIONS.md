@@ -22,6 +22,7 @@ This is the detailed configuration and service reference for self-hosting. Keep 
 | `GENIE_CONCURRENCY` | `4` | Wishes running at once |
 | `GENIE_IP_DAILY_LIMIT` / `GENIE_IP_CONCURRENCY` | `50` / `1` | Wishes per day and at once, per network address |
 | `GENIE_REQUIRE_LOGIN` | 1 protected, 0 local-only dev | `1` requires email or wallet verification before wishes and paid making; manual building remains available |
+| `GENIE_GUEST_WISHES` | `0` | Where a login is required: how many wishes a guest gets first. Counted per account for good and per network (an IPv6 /64) per day; other paid making still needs the login |
 | `GENIE_WISHERS` | unset | User ids, with commas. Only they can use the genie; everybody else can build by hand |
 | `GENIE_UNLIMITED` | unset | User ids, with commas. No daily wish limit for them, and their wishes use up nobody else's |
 | `MAIN_TOKEN_GAME` | unset | The id of the game whose token pays for everybody's free wishes; see "Free wishes" |
