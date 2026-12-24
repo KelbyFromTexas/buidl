@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { acquireTestSlot, APP, GAME, launch, serve, NO_POINTER_LOCK } from './test-game.ts';
+import { isRemote, remote } from './remote.ts';
 import type { Browser } from 'playwright-core';
 
 export type DuoResult = { ok: boolean; errors: string[]; players: number; messages: Record<string, number> };
@@ -54,6 +55,7 @@ start();
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export async function testDuo(code: string, seconds = 8, signal?: AbortSignal): Promise<DuoResult> {
+  if (isRemote()) return remote<DuoResult>('duo', { code, seconds }, signal);
   const frameHtml = await readFile(path.join(import.meta.dirname, '..', 'engine', 'frame.html'), 'utf8');
   const release = await acquireTestSlot(signal);
   let browser: Browser | undefined;

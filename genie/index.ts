@@ -2,6 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { runApiWish, DEFAULT_MODEL } from './api.ts';
 import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
+import { compute, modelClient } from './compute.ts';
+import { openRouterKey } from './openrouter.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
 import { createCandidateQualityGate, gameplayStatus } from './candidate-quality.ts';
@@ -20,12 +22,14 @@ import { testDuo } from './duo.ts';
 import { testGame } from './test-game.ts';
 import { preflightSource } from './preflight.ts';
 import { advisoryRequest, cleanAdvisory, configuredAdvisors, selectStudioTeam, specialistLabel, studioTeamGuidance, STUDIO_STAGE_TIMEOUT_MS, STUDIO_REVIEW_TIMEOUT_MS, STUDIO_REVIEW_TOKENS, MAX_STUDIO_REVIEWS } from './studio-team.ts';
-import { BudgetError, GenieError } from './types.ts';
+import { researchOnly, researchQuery, searchWeb } from './web-research.ts';
+import { BudgetError, GenieError, refusal } from './types.ts';
 import type { Purse, Tester, WishInput, WishResult } from './types.ts';
 
 export type { GenieEvent, WishInput, WishResult } from './types.ts';
 export { testGame } from './test-game.ts';
 export { drawPicture, makeEffect, photograph } from './make.ts';
+export { condense, forge } from './forge.ts';
 
 const WISH_TIMEOUT_MS = 20 * 60_000;
 
@@ -50,13 +54,16 @@ function localOnly(): boolean {
 
 export function genieMode(): 'api' | 'claude-cli' | 'off' {
   const env = process.env;
+  if (openRouterKey()) return 'api';
+  // chosen by name, so a mistake in its settings never falls back to somebody's key or account
+  if (env.GENIE_X402) return compute() ? 'api' : 'off';
   if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_PROFILE) return 'api';
   if (env.GENIE_LOCAL_CLI === '1' && localOnly()) return 'claude-cli';
   return 'off';
 }
 
 /** Turns a wish into a tested game.js. Throws an Error with a player-readable message on failure. */
-export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pick<Anthropic, 'messages'> } = {}): Promise<WishResult> {
+export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pick<Anthropic, 'messages'>; searchFetch?: typeof fetch } = {}): Promise<WishResult> {
   const mode = genieMode();
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
   const deadline = AbortSignal.timeout(o.studioStage?STUDIO_STAGE_TIMEOUT_MS:WISH_TIMEOUT_MS);
@@ -67,10 +74,28 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
   try {
     signal.throwIfAborted();
     o.onEvent({ type: 'status', text: 'Preparing the update…' });
-    const addons = o.owner ? await library(o.owner) : [];
+    const originalWish = o.researchWish ?? o.wish;
+    const query = researchQuery(originalWish);
+    let webResearch;
+    if (query !== null) {
+      o.onEvent({ type: 'status', text: 'Searching public web sources…' });
+      webResearch = await searchWeb(query, signal, deps.searchFetch);
+      o.onEvent({ type: 'status', text: `Web research found ${webResearch.sources.length} source excerpts on ${webResearch.retrievedAt.slice(0,10)} (Brave Search). Excerpts are not independently verified.` });
+      for (const [i, source] of webResearch.sources.entries()) {
+        o.onEvent({ type: 'say', text: `${i + 1}. ${source.title} — ${source.url}\n${source.snippet}`.slice(0, 1800) });
+      }
+      if (researchOnly(originalWish)) {
+        run.m.route = 'research';
+        o.onEvent({ type: 'route', route: 'research' });
+        ok = true;
+        return { code: o.code, summary: `Found ${webResearch.sources.length} public search excerpts. No game changes were requested. To apply the findings, repeat the search and put a game-building instruction on the next line.`, researchOnly: true };
+      }
+      o.onEvent({ type: 'status', text: 'Building with these references…' });
+    }
+    const addons = o.owner && !webResearch ? await library(o.owner) : [];
     signal.throwIfAborted();
     // errors come from one particular run, so wishes about them are never reused
-    const key = o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o, addons));
+    const key = webResearch || o.wish.includes('<error_output>') ? null : await run.time('context', () => cacheKey(o, addons));
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
@@ -108,8 +133,8 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return known;
     }
     const { code, layoutDescription, assemble } = gameSource(o.code);
-    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics, requiredPremium: premium };
-    const client = mode === 'api' ? deps.client ?? new Anthropic({ maxRetries: 0 }) : null;
+    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics, webResearch, requiredPremium: premium };
+    const client = mode === 'api' ? deps.client ?? modelClient(run) : null;
     const router = SMALL_MODEL();
     // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
     const classify: Classify = (system, text, sig) => run.time('classify', async () => {
@@ -121,7 +146,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     }, estimate(router, Buffer.byteLength(system) + Buffer.byteLength(text), 300));
     // Explicit game builds and approved roadmap stages require candidate evidence, not
     // a classifier-selected cosmetic hot tweak or unverified saved add-on. Ordinary wishes retain free rules.
-    let plan: Plan = (requiredGameplay||o.studioStage) ? { route: 'deep' } : await planWish(o.wish, code, classify, signal, addons);
+    let plan: Plan = (webResearch||requiredGameplay||o.studioStage) ? { route: 'deep' } : await planWish(o.wish, code, classify, signal, addons);
     signal.throwIfAborted();
     run.m.route = plan.route;
     o.onEvent({ type: 'route', route: plan.route });
@@ -193,7 +218,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
         if (checked.ok) testedSources.add(assembled);
         return checked;
       };
-      if (client) return runApiWish(input, { client, test, model: m, meter: run, quality });
+      if (client) return runApiWish(input, { client, test, model: m, meter: run, quality, ...(!deps.client && { replyTokens: openRouterKey() ? undefined : compute()?.replyTokens }) });
       return runCliWish(input, {
         test, meter: run, model: m, quality,
         // Complete-game builds get one bounded visual review; other wishes require opt-in.
@@ -226,7 +251,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     }
     ok = true;
     // kept for next time, after the player already has their game
-    if (o.owner && !result.partial) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
+    if (o.owner && !result.partial && !webResearch) learn(o.owner, result.code, o.code, testGame).catch((e) => console.error('genie add-ons:', e));
     if (key && !result.partial) await remember(key, o.gameId, result).catch(() => {});
     return result;
   } catch (err) {
@@ -249,8 +274,9 @@ export async function plan(goal: string, signal?: AbortSignal, purse?: Purse): P
     const model = SMALL_MODEL();
     const steps = await planSteps(goal, (system, text) => run.time('model', async () => {
       if (mode !== 'api') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
-      const m = await new Anthropic({ maxRetries: 0 }).messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
+      const m = await modelClient(run).messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
+      if (m.stop_reason === 'refusal') throw refusal(m.stop_details);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
     }, estimate(model, Buffer.byteLength(system) + Buffer.byteLength(text), 1500)));
     if (!steps.length) throw new GenieError('The Genie could not plan that. Try saying it another way.');

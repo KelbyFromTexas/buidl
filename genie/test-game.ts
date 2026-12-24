@@ -6,18 +6,19 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser, Route } from 'playwright-core';
 import { launchChrome } from './browser.ts';
+import { isRemote, remote } from './remote.ts';
 import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, readPlaytest, summarizeGameplay } from './gameplay-playtest.ts';
 import type { GameplayCheck, GameplayReport, GameplaySnapshot, PlaytestStep } from './gameplay-playtest.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
 import { curatedAssetFile, readCuratedAsset } from '../server/curated-assets.ts';
 import { frameCsp } from '../server/csp.ts';
-import { reviewScreenshots } from './visual-review.ts';
+import { reviewScreenshots, parseSceneCraft, type SceneCraft } from './visual-review.ts';
 import type { VisualReport } from './visual-review.ts';
 import { preflightSource } from './preflight.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
 export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport; visual?: VisualReport; visualEvidence?: { opening?: Buffer; progress?: Buffer } };
-type Options = { visual?: boolean; gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
+type Options = { visual?: boolean; gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; /** A small JPEG in place of a PNG: some model providers charge for a picture by its size. */ small?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -216,6 +217,7 @@ export async function testGame(code: string, opts: Options = {}): Promise<TestRe
     try { steps = readPlaytest(code); }
     catch (error) { return { ok: false, errors: [String((error as Error).message).slice(0, 600)] }; }
   }
+  if (isRemote()) { const { signal, ...rest } = opts; return remote<TestResult>('test', { code, opts: rest }, signal); }
   const frameHtml = await readFile(path.join(ENGINE, 'frame.html'), 'utf8');
   const release = await acquireTestSlot(opts.signal);
   let browser: Browser | undefined;
@@ -260,6 +262,7 @@ export const launch = () => launchChrome({
 let spare: Promise<Browser> | null = null;
 let idle: NodeJS.Timeout | undefined;
 export function warmBrowser(): void {
+  if (isRemote()) return;
   if (!spare) {
     const launchPending = spare = launch();
     launchPending.catch(() => { if (spare === launchPending) spare = null; });
@@ -315,6 +318,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   let screenshot: Buffer | undefined;
   let opening: Buffer | undefined, progress: Buffer | undefined;
+  const sceneCraft:SceneCraft[]=[];
   const captureFrame = async (phase: 'opening'|'progress') => {
     if (!opts.visual || (phase==='opening'?opening:progress)) return;
     try {
@@ -338,6 +342,17 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       if(!ready){note('Rendered asset readiness was not observed before '+phase+' screenshot.');return;}
       const image=await bounded(page.screenshot({ type:'png', timeout:16_000 }),16_000,opts.signal);
       if(phase==='opening')opening=image;else progress=image;
+      // An advisory, bounded scene graph sample supplements the screenshot,
+      // never turns absent telemetry into failure or claims to grade aesthetics.
+      try{
+        const raw=await bounded(page.evaluate(async()=>{
+          const spec='/engine/visual-scene-review.js';
+          const {observeSceneCraft}=await import(spec);
+          return JSON.stringify(observeSceneCraft((window as any).__genie?.world)).slice(0,2048);
+        }),4000,opts.signal);
+        const sample=parseSceneCraft(raw,phase);if(sample)sceneCraft.push(sample);
+      }catch{opts.signal?.throwIfAborted();}
+
     } catch { opts.signal?.throwIfAborted(); }
   };
   let probe: Probe = null;
@@ -494,7 +509,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   if (!froze) {
     try {
-      screenshot = await bounded(page.screenshot({ type: 'png', timeout: 8000 }), 8000, opts.signal);
+      screenshot = await bounded(page.screenshot(opts.small ? { type: 'jpeg', quality: 45, scale: 'css', timeout: 8000 } : { type: 'png', timeout: 8000 }), 8000, opts.signal);
     } catch {
       opts.signal?.throwIfAborted();
     }
@@ -516,6 +531,6 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   }
   const gameplay = evidence ? summarizeGameplay(samples,checks) : undefined;
   opts.signal?.throwIfAborted();
-  const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'progress', image: progress }]) : undefined;
+  const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'progress', image: progress }],sceneCraft) : undefined;
   return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, visual, ...(opts.visual ? {visualEvidence:{opening,progress}} : {}) };
 }

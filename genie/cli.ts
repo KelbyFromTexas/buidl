@@ -15,8 +15,9 @@ import { describeVisualReview } from './visual-review.ts';
 import type { TestResult } from './test-game.ts';
 import { describeGameplay, readPlaytest } from './gameplay-playtest.ts';
 import type { Meter, Usage } from './metrics.ts';
+import { isRemote, remote } from './remote.ts';
 import { MAX_CODE_CHARS, systemPrompt, wishPrompt } from './prompt.ts';
-import { BudgetError, GenieError, SPENT } from './types.ts';
+import { BudgetError, GenieError, refusal, SPENT } from './types.ts';
 import type { Tester, WishInput, WishResult } from './types.ts';
 
 const TRIES = 3;
@@ -63,6 +64,17 @@ function cliEnv(): NodeJS.ProcessEnv {
 const AT = '@\u200b';
 
 export const askCli: Ask = async (system, input, signal, o = {}) => {
+  if (isRemote()) {
+    try {
+      const r = await remote<{ text: string; used?: Usage }>('ask', { system, input, model: o.model ?? (process.env.GENIE_MODEL || DEFAULT_MODEL), image: o.image }, signal);
+      if (r.used) o.usage?.(r.used);
+      return r.text;
+    } catch (e) {
+      const used = (e as { used?: Usage }).used;
+      if (used) o.usage?.(used);
+      throw e;
+    }
+  }
   // An empty directory: no project instructions or files to pick up.
   const dir = await mkdtemp(path.join(tmpdir(), 'genie-cli-'));
   try {
@@ -131,7 +143,7 @@ export function parseCliOutput(out: string): string {
   } catch {
     throw new GenieError('The claude CLI returned something that is not JSON.');
   }
-  if (data.stop_reason === 'refusal') throw new GenieError('The Genie will not grant that wish. Try wishing for something else.');
+  if (data.stop_reason === 'refusal') throw refusal();
   if (data.stop_reason === 'max_tokens') throw new GenieError('That wish was too big to finish. Try asking for it in smaller pieces.');
   if (data.is_error || typeof data.result !== 'string') {
     const detail = typeof data.result === 'string' ? data.result.slice(0, 300) : data.subtype ?? 'unknown error';
