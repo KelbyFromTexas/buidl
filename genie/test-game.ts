@@ -9,12 +9,15 @@ import { launchChrome } from './browser.ts';
 import { checkStep, GAMEPLAY_PROBE, observedKeys, parseGameplaySnapshot, readPlaytest, summarizeGameplay } from './gameplay-playtest.ts';
 import type { GameplayCheck, GameplayReport, GameplaySnapshot, PlaytestStep } from './gameplay-playtest.ts';
 import { assetFile, isAssetId } from '../server/assets.ts';
+import { curatedAssetFile, readCuratedAsset } from '../server/curated-assets.ts';
 import { frameCsp } from '../server/csp.ts';
+import { reviewScreenshots } from './visual-review.ts';
+import type { VisualReport } from './visual-review.ts';
 import { MAX_CODE_BYTES } from '../server/store.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
-export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport };
-type Options = { gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport; visual?: VisualReport; visualEvidence?: { opening?: Buffer; progress?: Buffer } };
+type Options = { visual?: boolean; gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -101,9 +104,23 @@ export async function serve(route: Route, code: string, frameHtml: string, block
     if (p === GAME_PATH) return route.fulfill({ body: code, contentType: MIME['.js']!, headers: cors });
     if (p === '/favicon.ico') return route.fulfill({ status: 204 });
     let file: string | null = null;
-    if (p.startsWith('/assets/') && isAssetId(p.slice(8))) file = assetFile(p.slice(8));
+    if (p.startsWith('/assets/') && isAssetId(p.slice(8))) {
+      const id=p.slice(8);
+      if(curatedAssetFile(id)){
+        const data=await readCuratedAsset(id);
+        if(!data){blocked('Curated asset failed integrity: '+id);return route.fulfill({status:404,body:'',headers:cors});}
+        return route.fulfill({body:data,contentType:MIME[path.extname(id)]??'application/octet-stream',headers:cors});
+      }
+      file=assetFile(id);
+    }
     else if (p === '/vendor/rapier/rapier.mjs') file = path.join(ROOT, 'node_modules', '@dimforge', 'rapier3d-compat', 'dist', 'rapier.mjs');
-    else if (p.startsWith('/engine/')) file = safeFile(ENGINE, p.slice('/engine/'.length));
+    else if (p.startsWith('/engine/curated-library/')) { blocked(url.href); return route.abort('blockedbyclient'); }
+    else if (p.startsWith('/engine/')) {
+      file=safeFile(ENGINE,p.slice('/engine/'.length));
+      if(file&&path.relative(ENGINE,file).split(path.sep)[0]?.toLowerCase()==='curated-library'){
+        blocked(url.href);return route.abort('blockedbyclient');
+      }
+    }
     else if (p.startsWith('/vendor/three/build/') || p.startsWith('/vendor/three/examples/jsm/')) {
       file = safeFile(THREE_DIR, p.slice('/vendor/three/'.length));
     }
@@ -295,6 +312,32 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   page.on('crash', () => note('The page crashed (probably out of memory).'));
 
   let screenshot: Buffer | undefined;
+  let opening: Buffer | undefined, progress: Buffer | undefined;
+  const captureFrame = async (phase: 'opening'|'progress') => {
+    if (!opts.visual || (phase==='opening'?opening:progress)) return;
+    try {
+      // The engine captures immutable curated.status() before game setup and publishes bounded counts
+      // after rendering. Wait for requested assets, including progress-introduced assets, plus a
+      // rendered frame; never call a game-replaceable function from the trusted host.
+      const until=Date.now()+16_000;
+      let ready=false;
+      while(Date.now()<until){
+        const state=await bounded(page.evaluate(()=>{
+          const g=(window as any).__genie;
+          const c=g?.curated;
+          return [Number(g?.frames)||0,c?Number(c.loading)||0:0,c?Number(c.failed)||0:0,!!c?1:0].join(':');
+        }),8000,opts.signal);
+        const [frame,loading,failed,renderedStatus]=state.split(':').map(Number);
+        if(failed){note('Curated asset loading failed before '+phase+' screenshot.');return;}
+        // curated counts are published after draw; a zero-loading drawn frame is readiness evidence.
+        if(renderedStatus&&!loading&&frame>0){ready=true;break;}
+        await sleep(100);
+      }
+      if(!ready){note('Rendered asset readiness was not observed before '+phase+' screenshot.');return;}
+      const image=await bounded(page.screenshot({ type:'png', timeout:16_000 }),16_000,opts.signal);
+      if(phase==='opening')opening=image;else progress=image;
+    } catch { opts.signal?.throwIfAborted(); }
+  };
   let probe: Probe = null;
   const look = async () => (probe = parseProbe(await page.evaluate('window.__probe && window.__probe()')));
 
@@ -335,7 +378,9 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
         await sleep(100);
         after=await sample();
       }
-      checks.push(checkStep(step,before,after));
+      const check=checkStep(step,before,after);
+      checks.push(check);
+      if(check.status==='passed'&&(step.stage==='progress'||(!steps.some(s=>s.stage==='progress')&&(step.key||step.click)))) await captureFrame('progress');
       await look();
       if ((probe as Probe)?.status !== 'running') break;
     }
@@ -354,6 +399,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     }
     const booted = probe as Probe;
     if (booted?.status !== 'running') return;
+    await captureFrame('opening');
     await sample();
     await scripted();
     if ((probe as Probe)?.status !== 'running') return;
@@ -368,6 +414,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
       await sleep(350 * pace);
       await page.keyboard.up(key);
       if (key === 'KeyW' || key === 'KeyD') await sample();
+      if(key==='KeyW'&&!steps?.some(s=>s.stage==='progress'))await captureFrame('progress');
     }
     await page.keyboard.press('Space', { delay: 80 });
     await page.mouse.move(viewport.width * .625, viewport.height * .44, { steps: 5 });
@@ -428,6 +475,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   const bot = opts.bot ? async () => {
     await boot();
     if ((probe as Probe)?.status !== 'running') return;
+    await captureFrame('opening');
     await sample();
     await scripted();
     if ((probe as Probe)?.status === 'running') await wander(opts.bot!);
@@ -435,7 +483,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   let froze = false;
   try {
-    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0), opts.signal);
+    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0) + (opts.visual ? 64_000 : 0), opts.signal);
   } catch (err) {
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
@@ -444,7 +492,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   if (!froze) {
     try {
-      screenshot = await bounded(page.screenshot({ type: 'png' }), 8000, opts.signal);
+      screenshot = await bounded(page.screenshot({ type: 'png', timeout: 8000 }), 8000, opts.signal);
     } catch {
       opts.signal?.throwIfAborted();
     }
@@ -452,7 +500,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
   const state = probe as Probe;
   for (const e of state?.errors ?? []) note(e);
-  if (froze) note('The game froze the browser: an infinite loop, or far too much work in setup or in a single frame.');
+  if (froze) note('Game preview validation timed out; the scene may be too heavy or the test host under pressure. No successful validation was observed. Reduce excessive per-frame work if proven; do not assume a source bug.');
   else if (!errors.size) {
     if (!state) note('The game never started (window.__genie is missing).');
     else if (state.status !== 'running') note(`The game did not reach the running state (status: ${state.status}).`);
@@ -465,5 +513,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     for (const c of checks) if (c.status !== 'passed') note(`Gameplay ${c.status}: ${c.name}: ${c.detail}`);
   }
   const gameplay = evidence ? summarizeGameplay(samples,checks) : undefined;
-  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay };
+  opts.signal?.throwIfAborted();
+  const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'progress', image: progress }]) : undefined;
+  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, visual, ...(opts.visual ? {visualEvidence:{opening,progress}} : {}) };
 }

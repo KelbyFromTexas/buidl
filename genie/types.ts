@@ -13,6 +13,8 @@ export type WishInput = {
   candidateDiagnostics?: string;
   /** Explicit complete-game or objective-system request; require a real gameplay contract. */
   requiredGameplay?: boolean;
+  /** Internally selected for explicit or creator-launch full-game requests; never inferred from an objective-only edit. */
+  requiredPremium?: boolean;
   gameId: string;
   code: string;
   wish: string;

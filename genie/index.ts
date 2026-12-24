@@ -4,7 +4,8 @@ import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
-import { createCandidateQualityGate, gameplayStatus, requiresGameplayContract } from './candidate-quality.ts';
+import { createCandidateQualityGate, gameplayStatus, requiresVisualReview, requiresGameplayContract } from './candidate-quality.ts';
+import { describeVisualReview } from './visual-review.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
 import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
@@ -62,7 +63,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
   let ok = false;
   try {
     signal.throwIfAborted();
-    o.onEvent({ type: 'status', text: 'The Genie is listening...' });
+    o.onEvent({ type: 'status', text: 'Preparing the update…' });
     const addons = o.owner ? await library(o.owner) : [];
     signal.throwIfAborted();
     // errors come from one particular run, so wishes about them are never reused
@@ -70,20 +71,24 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
     const known = key && await recall(key, o.gameId);
     let candidateDiagnostics = '';
     const quality = createCandidateQualityGate(o.code);
-    const requiredGameplay = o.requiredGameplay === true || requiresGameplayContract(o.wish);
+    // The incoming flag is set by Studio's tracked new-game creation flow.
+    // The derived gameplay flag below also covers objective-only edits, which must not get the full-game gate.
+    const premium = o.requiredPremium === true || o.requiredGameplay === true || requiresVisualReview(o.wish);
+    if (premium) { quality.requireVisualReview(); quality.requireVerticalSlice(); }
+    const requiredGameplay = premium || requiresGameplayContract(o.wish);
     if (requiredGameplay) quality.requireContract();
     // Cached and reusable code still has to work with the current runtime and assets.
     // Run the same local gameplay gate; it never calls or charges a model.
     async function verifyReuse(candidate: string) {
       o.onEvent({ type: 'status', text: 'Checking the reusable game code before applying...' });
       signal.throwIfAborted();
-      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true })));
+      const checked = quality.check(candidate, await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual: premium })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) {
-        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay)].join('\n').slice(0, 4000);
-        o.onEvent({ type: 'status', text: 'The reusable code did not pass. Genie will repair the wish before applying changes.' });
+        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeVisualReview(checked.visual)].join('\n').slice(0, 4000);
+        o.onEvent({ type: 'status', text: 'Reusable candidate did not pass validation. Building from the previous version.' });
       }
       return checked.ok;
     }
@@ -95,7 +100,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       return known;
     }
     const { code, layoutDescription, assemble } = gameSource(o.code);
-    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics };
+    const input = { ...o, code, layoutDescription, signal, candidateDiagnostics, requiredPremium: premium };
     const client = mode === 'api' ? deps.client ?? new Anthropic({ maxRetries: 0 }) : null;
     const router = SMALL_MODEL();
     // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
@@ -129,6 +134,7 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       o.onEvent({ type: 'route', route: run.m.route });
     }
     input.requiredGameplay = requiredGameplay;
+    input.requiredPremium = premium;
     if (plan.steps) o.onEvent({ type: 'say', text: `My plan: ${plan.steps.join(' → ')}` });
     const craft = await professionalContext(o.wish);
     o.onEvent({ type: 'status', text: craft.included.length ? `Applying professional playbooks: ${craft.included.map(s=>s.title).join('; ')}` : 'Applying professional game design and quality guidance…' });
@@ -141,15 +147,15 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
         let assembled: string;
         try { assembled = assemble(candidate); }
         catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true });
+        const checked = await tester(assembled, { ...opts, quick: false, gameplay: true, visual: premium });
         if (checked.ok) testedSources.add(assembled);
         return checked;
       };
       if (client) return runApiWish(input, { client, test, model: m, meter: run, quality });
       return runCliWish(input, {
         test, meter: run, model: m, quality,
-        // a second look costs time, so only for big builds, and only when asked for
-        review: !m && process.env.GENIE_REVIEW === '1',
+        // Complete-game builds get one bounded visual review; other wishes require opt-in.
+        review: premium || (!m && process.env.GENIE_REVIEW === '1'),
       });
     }
     let result;
@@ -159,18 +165,18 @@ export async function grantWish(o: WishInput, deps: { test?: Tester; client?: Pi
       if (signal.aborted || err instanceof BudgetError || o.purse?.empty()) throw err;
       if (model && (err instanceof GenieError || isDown(err))) {
         run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
-        o.onEvent({ type: 'status', text: 'This needs stronger magic...' });
+        o.onEvent({ type: 'status', text: 'Escalating to a more capable builder…' });
         result = await build(undefined);
       } else if (!model && isDown(err)) {
         run.m.route = 'deep>fallback';
-        o.onEvent({ type: 'status', text: 'My first lamp is dark, trying another...' });
+        o.onEvent({ type: 'status', text: 'Primary model unavailable; switching to the configured backup model…' });
         result = await build(FALLBACK_MODEL());
       } else throw err;
     }
     signal.throwIfAborted();
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
-      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true })));
+      const checked = quality.check(result.code, await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual: premium })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });

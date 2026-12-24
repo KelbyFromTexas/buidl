@@ -15,17 +15,35 @@ function read(code: string): { steps?: PlaytestStep[]; error?: string } {
 export function createCandidateQualityGate(base: string) {
   let required = !!read(base).steps;
   let actionRequired = false;
+  let visualRequired = false;
+  let sliceRequired = false;
   const failedNames = new Set<string>();
+  const profiles = new Set<string>(['standard']);
+  let visualFailures=0;
   const sourceErrors = (steps: PlaytestStep[] | undefined, malformed?: string) => {
     if (malformed) return [malformed];
     if (required && !steps) return ['A declarative gameplay playtest contract is required for this build. Include real objective assertions; deleting the contract cannot resolve a failed gameplay check.'];
     if (!steps) return [];
+    if (sliceRequired) {
+      const stages = ['start','progress','finish','retry'] as const;
+      if (steps.length!==4 || !stages.every((stage,i) => steps[i]?.stage===stage))
+        return ['A complete-game vertical slice needs exactly four playtest stages in order: start, progress, finish, retry. Each stage must assert an observable gameplay/HUD result; labels alone do not pass.'];
+      if (steps.some(step=>step.stage!=='start' && !step.key && !step.click))
+        return ['Progress, finish and retry stages must use real key or click input and assert the resulting changed state.'];
+    }
     if (actionRequired && !steps.some(step => step.key || step.click)) return ['The gameplay contract for this build must include at least one player-input assertion (key or click) demonstrating a real gameplay effect.'];
     const names = new Set(steps.map(step => step.name));
     return [...failedNames].filter(name => !names.has(name)).map(name => `Retain the failed gameplay assertion ${JSON.stringify(name)} during repair; deleting it is not a fix.`);
   };
   return {
+    /** Additional failed test profiles remain required if the provider changes within this wish. */
+    requiredProfiles() { return profiles; },
+    /** One visual repair allowance follows the wish across provider/model fallback. */
+    noteVisualFailure(){return ++visualFailures;},
+    visualFailureCount(){return visualFailures;},
     requireContract() { required = true; actionRequired = true; },
+    requireVisualReview() { visualRequired = true; },
+    requireVerticalSlice() { required = true; actionRequired = true; sliceRequired = true; },
     /** Used to invalidate older passing candidates when a later attempt reveals an additional check. */
     acceptsSource(candidate: string): boolean {
       const { steps, error } = read(candidate);
@@ -35,6 +53,12 @@ export function createCandidateQualityGate(base: string) {
       const { steps, error } = read(candidate);
       if (steps) required = true;
       const errors = sourceErrors(steps, error);
+      if (visualRequired && result.ok) {
+        const visual = result.visual;
+        if (!visual || visual.method !== 'screenshot-pixels' || visual.frames.length !== 2 || visual.status === 'unverified')
+          errors.push('This complete-game build requires opening and progress screenshot evidence. Visual completion is unverified; rerun the visual test.');
+        else if (visual.status === 'blank') errors.push('A screenshot has a nearly uniform playable area. Repair the visible scene and retest; a running renderer alone is not a finished vertical slice.');
+      }
       const report = result.gameplay;
       if (steps) {
         // Check only declarative assertion names, not generic sampling observations.
@@ -66,7 +90,21 @@ export type CandidateQualityGate = ReturnType<typeof createCandidateQualityGate>
  * The model path still receives the full user goal; this just requires observable objective evidence. */
 export function requiresGameplayContract(wish: string): boolean {
   const goal = wish.split(/\n\s*<(?:(?:error|selected|context|constraint|editor)_)/i)[0]!.slice(0, 2000);
-  const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
+  const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler|shooter|FPS|TPS|RPG|MMORPG|MMO|deckbuilder|metroidvania)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
   return builds.some(m => !/\b(?:for|of|in|from|with|character|asset|art|sprite|menu|logo|poster|icon|thumbnail|banner|screen|texture|model)\b/i.test(m[1]!))
     || /\b(?:add|implement|build|create|introduce)\s+(?:a\s+|an\s+|the\s+)?(?:scoring system|win condition|lose condition|round loop|lap timer|checkpoint system|quest system|collectible counter)\b/i.test(goal);
+}
+
+/** Only explicit new complete games receive the visual gate, not small visual or objective edits. */
+export function requiresVisualReview(wish: string): boolean {
+  const goal = wish.split(/\n\s*<(?:(?:error|selected|context|constraint|editor)_)/i)[0]!.slice(0, 2000);
+  const builds = [...goal.matchAll(/\b(?:build|make|create|generate|design)\s+(?:me\s+)?(?:a|an|new|an entirely new)\s+([^.\n]{0,100}?)\b(?:game|racer|platformer|simulator|roguelike|puzzler|shooter|FPS|TPS|RPG|MMORPG|MMO|deckbuilder|metroidvania)\b(?!\s*(?:UI|menu|logo|art|icon|poster|banner|thumbnail|screen|look|feel|style|character|asset|sprite)\b)/gi)];
+  return builds.some(m => !/\b(?:for|of|in|from|with|character|asset|art|sprite|menu|logo|poster|icon|thumbnail|banner|screen|texture|model)\b/i.test(m[1]!));
+}
+
+/** Infrastructure can be slow. One additional exact-source probe is allowed, never acceptance without evidence. */
+export function transientValidation(result: TestResult): boolean {
+  return !result.ok&&(result.errors.some(e=>e.startsWith('Game preview validation timed out;'))||
+    result.visual?.status==='unverified'||
+    !!result.gameplay?.checks.some(c=>c.status==='unverified'&&!result.gameplay?.checks.some(f=>f.status==='failed')));
 }

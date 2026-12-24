@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { WishInput } from './types.ts';
 import { professionalGuidance } from './professional-skills.ts';
 import { genreModGuidance } from './genre-mods.ts';
-import { ART_DIRECTION_GUIDANCE, artReferencePrompt } from './art-direction.ts';
+import { ART_DIRECTION_GUIDANCE, artReferencePrompt, curatedCatalogGuidance } from './art-direction.ts';
 
 const API_DOC = path.join(import.meta.dirname, '..', 'engine', 'API.md');
 export const MAX_CODE_CHARS = 200_000;
@@ -52,6 +52,14 @@ not in it.
 - Scale movement and timers by dt. Make the game playable with the built-in input (keyboard, mouse, touch stick);
   do not require a key that touch players cannot press for the core of the game, unless the player asked for it.
 
+## Visual acceptance for complete games
+- Build a small polished playable slice with a clear objective, readable materials/silhouettes, intentional light and gameplay feedback.
+- Use exact IDs in the built-in curated asset catalog where available, no paid generation or unverified external asset requests.
+- For suitable interiors, use the documented modular facility, PBR surface and lighting APIs, retaining art identity on every device.
+- Full games must pass trusted browser captures at opening and actual progress, with visible playable composition, readable objective/UI and no blank or obscured frame. Inspect actual screenshots. Measurements are evidence of visible contrast only, not an aesthetics or hardware certification.
+- If review identifies an issue, make a bounded repair and test the actual candidate again. Preserve the last-good game if the new build fails. Minor bug/mechanic edits are not required to redo full-game visual review.
+- Never put testing-only shortcuts or forged screenshots in game.js.
+
 ## Gameplay acceptance
 For a new or substantially changed mechanic, add or update a bounded declarative contract that exercises the real game
 in the existing browser tester. Use the named export exactly as in this example; it is not a new world API:
@@ -65,7 +73,7 @@ Only 1–4 steps, using real input (one optional keyboard code or normalized cli
 already be true before that action; use a passive expectation (without key/click) for boot state. Pick meaningful
 assertions for the actual wish and state, not these illustrative values. Never add test-only branches, simulate
 success, inject state, or weaken/remove existing valid assertions merely to pass. Change assertions only for genuinely
-changed mechanics. Older games without a contract get smoke testing, not behavioral certification.
+changed mechanics. For a complete new-game request, include exactly four steps with \`stage\` labels in start/progress/finish/retry order. Start may be passive; progress, finish and retry use real player input and meaningful changed state/HUD assertions. Use a legitimate bounded first encounter rather than bypassing game content. Older games without a contract get smoke testing, not behavioral certification.
 
 ## Add-ons
 When the wish adds a self-contained feature (a race, a boss, a collecting hunt, a mini-game), write it as an
@@ -131,10 +139,10 @@ you will not do the wish, reply with the reason and no blocks.`,
 
 export async function systemPrompt(provider: Provider, wish = ''): Promise<string> {
   const [api, craft] = await Promise.all([readFile(API_DOC, 'utf8'), professionalGuidance(wish)]);
-  return `${RULES}\n\n${HOW[provider]}\n\n${craft}\n\n${ART_DIRECTION_GUIDANCE}\n\n# Engine reference (engine/API.md)\n\n${api}`;
+  return `${RULES}\n\n${HOW[provider]}\n\n${craft}\n\n${ART_DIRECTION_GUIDANCE}\n\n${curatedCatalogGuidance()}\n\n# Engine reference (engine/API.md)\n\n${api}`;
 }
 
-export function wishPrompt(o: Pick<WishInput, 'code' | 'wish' | 'history' | 'memory' | 'assets' | 'tokenSettings' | 'layoutDescription'>): string {
+export function wishPrompt(o: Pick<WishInput, 'code' | 'wish' | 'history' | 'memory' | 'assets' | 'tokenSettings' | 'layoutDescription' | 'requiredPremium'>): string {
   const history = o.history
     .slice(-12)
     .map((h, i) => `${i + 1}. wished: ${h.wish.slice(0, 500)}\n   done: ${h.summary.slice(0, 500)}`)
@@ -147,6 +155,7 @@ export function wishPrompt(o: Pick<WishInput, 'code' | 'wish' | 'history' | 'mem
     history && `<earlier_wishes>\n${history}\n</earlier_wishes>`,
     artReferencePrompt(o.code),
     genreModGuidance(o.wish, o.code),
+    o.requiredPremium && 'Complete game: verify the ordered start/progress/finish/retry slice and inspect opening and actual gameplay progress before accepting.',
     `<current_game_js>\n${o.code}\n</current_game_js>`,
     `<wish>\n${o.wish.slice(0, 2000)}\n</wish>`,
   ].filter(Boolean).join('\n\n');
