@@ -12,7 +12,8 @@ const PAGES: Command[] = [
   { label: 'Projects · My Games', hint: 'Page', to: '/games' },
   { label: 'Built-in game mods', hint: 'Packs', to: '/packs' },
   { label: 'Packs marketplace', hint: 'Page', to: '/packs' },
-  { label: 'Docs: how it all works', hint: 'Page', to: '/docs' },
+  { label: 'Game development academy', hint: 'Learn', to: '/docs' },
+  { label: 'Engine documentation reference', hint: 'Docs', to: '/docs?view=reference' },
   { label: 'Your profile', hint: 'Page', to: '/me' },
   { label: 'Outside tools and access keys', hint: 'Page', to: '/tools' },
 ];
