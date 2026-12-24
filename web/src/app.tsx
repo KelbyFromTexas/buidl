@@ -20,6 +20,7 @@ const Games = lazy(() => import('./pages/Games.tsx').then(m => ({ default: m.Gam
 const Dev = lazy(() => import('./pages/Dev.tsx').then(m => ({ default: m.Dev })));
 const Join = lazy(() => import('./pages/Join.tsx').then(m => ({ default: m.Join })));
 const Packs = lazy(() => import('./pages/Packs.tsx').then(m => ({ default: m.Packs })));
+const Mods = lazy(() => import('./pages/Mods.tsx').then(m => ({ default: m.Mods })));
 const Play = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.Play })));
 const PlayNamed = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.PlayNamed })));
 const Profile = lazy(() => import('./pages/Profile.tsx').then(m => ({ default: m.Profile })));
@@ -104,7 +105,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Marketplace'], ['/docs', 'Docs']] as const;
+const NAV = [['/', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/mods', 'Mods'], ['/packs', 'Marketplace'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -143,7 +144,7 @@ export function App() {
   const game = /^\/([gp])\/([a-z0-9]{10})\/?$/.exec(path);
   const inStudio = game?.[1] === 'g';
   const inPlayer = !!named || game?.[1] === 'p';
-  const active = inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/' : path;
+  const active = path === '/mods/' ? '/mods' : inStudio || path === '/games' ? '/games' : named || join || game?.[1] === 'p' ? '/' : path;
   return (
     <>
       <a className="creator-skip" href="#main-content">Skip to content</a>
@@ -194,6 +195,8 @@ export function App() {
         <Games key={session} />
       ) : path === '/dev' ? (
         <Dev />
+      ) : path === '/mods' || path === '/mods/' ? (
+        <Mods />
       ) : path === '/packs' ? (
         <Packs key={session} gameOrigin={config.gameOrigin} />
       ) : path === '/docs' ? (

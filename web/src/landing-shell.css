@@ -194,7 +194,7 @@ header.shell.landing-shell {
   .landing-shell.shell .finder { min-width: 44px; padding-inline: 8px; font-size: .83rem; }
   .landing-shell.shell .who { font-size: .83rem; }
   .landing-shell.shell > button.quiet { min-width: 44px; font-size: .83rem; padding-inline: 9px; }
-  .landing-shell.shell nav { gap: 3px; justify-content: space-between; }
+  .landing-shell.shell nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; justify-content: stretch; }
   .landing-shell.shell nav a {
     min-width: 44px;
     min-height: 44px;
@@ -213,7 +213,7 @@ header.shell.landing-shell {
     gap: 4px;
   }
   .landing-shell.shell nav a { grid-column: span 2; }
-  .landing-shell.shell nav a:nth-child(n+4) { grid-column: span 3; }
+  .landing-shell.shell nav a:nth-child(n+4) { grid-column: span 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import '../sitewide-docs-tools.css';
 import { Link } from '../router.tsx';
+import { GenreModsCatalog } from '../GenreModsCatalog.tsx';
 
 const A = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 
@@ -31,6 +32,7 @@ const PARTS: [string, string, ReactNode][] = [
     </ul>
     <p>Her work is paid for from daily wishes or from the game’s own budget. Bigger wishes use more of a budget than small ones. Wishes are open to a limited group for now; everything you can do by hand is open to everybody.</p>
   </>],
+  ['genre-mods', 'Genre mod library', <><p>Find all built-in gameplay foundations in the <Link href="/mods">Mods library</Link>, choose a starter bundle, and bring it into Create.</p><GenreModsCatalog/></>],
   ['studio', 'The studio', <>
     <dl>
       <dt>Edit world</dt><dd>Place, move and change things by hand.</dd>
@@ -125,7 +127,7 @@ const PARTS: [string, string, ReactNode][] = [
 
 // Group the existing section anchors without changing their names, order or URLs.
 const GROUPS = [
-  { label: 'Create & play', sections: ['start', 'account', 'genie', 'studio', 'multiplayer'] },
+  { label: 'Create & play', sections: ['start', 'account', 'genie', 'genre-mods', 'studio', 'multiplayer'] },
   { label: 'Tokens & rewards', sections: ['launch', 'market', 'fees', 'old', 'rewards'] },
   { label: 'Creator resources', sections: ['market-packs', 'agents'] },
   { label: 'Safety & answers', sections: ['safety', 'questions'] },
