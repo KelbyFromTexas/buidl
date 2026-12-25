@@ -85,6 +85,8 @@ export type Playtest = {
   ok: boolean; errors: string[]; screenshot?: string;
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
   gameplay?: { contract: boolean; samples: number; checks: {name: string; status: 'passed'|'failed'|'unverified'; detail: string}[] };
+  autonomousQA?:{version:1;contract:boolean;samples:number;actions:number;checks:{name:string;status:'passed'|'failed'|'unverified';detail:string}[]};
+  sync?:{status:'passed'|'failed'|'unverified';detail:string;samples:number};
 };
 
 export type Network = { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean };

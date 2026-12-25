@@ -65,17 +65,35 @@ export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved
       <ul className="things">{things.map(t=><li key={t.id}><button className="quiet" aria-pressed={selection===t.id} onClick={()=>setSelection(t.id)}>{writeDiagnostic(t.id)}</button><small>{t.x.toFixed(1)}, {t.y.toFixed(1)}, {t.z.toFixed(1)}</small></li>)}</ul>
       {selected&&<article className="quality-card"><b>{writeDiagnostic(selected.id)}</b><code>{writeDiagnostic(selected.state)}</code></article>}</>}
       {tab==='spatial'&&<section aria-label="Spatial observations"><h3>Nearby geometry and collision bounds</h3>
-        <p>Actual running draft measurements in world units. A hidden solid can still block movement. Sensors do not block movement. Samples are bounded and exclude player avatars; missing objects are not proof of absence.</p>
+        <p>Actual running draft measurements in world units. A hidden solid can still block movement. Sensors do not block movement. Samples are bounded and exclude player avatars; missing objects are not proof of absence. Attach only if you want Genie to receive these observations.</p>
         {data?.spatial?<><p>{data.spatial.objects.length} samples at frame {data.spatial.frame}{data.spatial.truncated?' · partial sample':''}</p>
         <button disabled={!onAttachSpatial||locked||playing!==draft} onClick={()=>onAttachSpatial?.(data.spatial!)}>Attach spatial observation to wish</button>
         <ul className="things">{data.spatial.objects.map((r,i)=><li key={i}><b>{r.ref}</b><small>{r.kind}{r.hidden?' · hidden':''} · {r.measured}</small>
           <small>Size: {r.max.map((v,i)=>(v-r.min[i]).toFixed(3)).join(' × ')}</small>
-          <small>Bounds: {r.min.join(', ')} → {r.max.join(', ')}</small></li>)}</ul>
+          <small>Bounds: {r.min.join(', ')} → {r.max.join(', ')}</small>
+          {data.spatial!.intelligence?.camera&&<small>Camera: {data.spatial!.intelligence.camera.inFrame[i]}</small>}</li>)}</ul>
+        {data.spatial.intelligence&&<WorldUnderstanding data={data.spatial.intelligence}/>}
         </>:<p className="muted">Waiting for a fresh running-game observation.</p>}
       </section>}
       <button onClick={()=>void copyReport()}>Copy redacted report</button>{copied&&<p role="status">{copied}</p>}
     </div>
   );
+}
+
+/** Optional, bounded engine observations. Every value is displayed as text, never instructions. */
+function WorldUnderstanding({data}:{data:NonNullable<SpatialEvidence['intelligence']>}) {
+  const {camera,reachability,navmesh,animations,constraints,events,performance:p}=data;
+  return <article className="quality-card" aria-label="World understanding">
+    <h4>World understanding</h4>
+    {camera&&<p>Camera frustum sampled at {camera.position.join(', ')}. Frustum intersection does not prove pixel visibility or line of sight.</p>}
+    {reachability&&<><h4>Local ground reachability</h4><p>{reachability.controller==='stock-ground'?'Stock walking controller estimate':'Unsupported controller; connectivity unresolved'} · {reachability.cell} m cells · {reachability.partial?'Partial collision sample':'Bounded collision sample'}</p>
+      <pre aria-label="Ground reachability grid">{reachability.rows.join('\n')}</pre><small>R connected ground estimate · . sampled free · # blocked/no ground · ? unresolved. Does not test jumps, moving platforms, slopes between samples or every physics shape.</small></>}
+    {navmesh&&<><h4>Navigation mesh</h4><p>{navmesh.status==='registered'?`${navmesh.ref} · ${navmesh.triangleCount} authored triangles; ${navmesh.triangles.length} sampled`:'No readable authored navmesh registered'}</p><small>Explicit geometry only, not a baked or verified walkability graph.</small></>}
+    {animations&&<><h4>Animation states</h4><p>{animations.items.length} sampled active clips{animations.partial?' · partial':''}</p><ul>{animations.items.map((a,i)=><li key={i}>{a.ref}: {a.clip} · {a.time}/{a.duration} s · weight {a.weight}</li>)}</ul></>}
+    {constraints&&<><h4>Physics constraints</h4><p>{constraints.items.length} sampled live joints{constraints.partial?' · partial':''}</p><ul>{constraints.items.map((c,i)=><li key={i}>{c.type}: {c.a} ↔ {c.b} (local anchors {c.anchorA.join(', ')} / {c.anchorB.join(', ')})</li>)}</ul></>}
+    {events&&<><h4>Gameplay event counts</h4><p>Since frame {events.sinceFrame}; no event contents or player identifiers.</p><ul>{Object.entries(events.counts).map(([name,count])=><li key={name}>{name}: {count}</li>)}</ul><h4>Recent event categories</h4><ol>{events.recent?.map((e,i)=><li key={i}>Frame {e.frame}: {e.kind}</li>)}</ol></>}
+    {p&&<><h4>Measured performance phases</h4><p>{p.frames} frames · mean {p.averageMs} ms · peak {p.peakMs} ms</p><p>Update {p.updateMs} ms · draw submission {p.drawSubmitMs} ms · UI {p.uiMs} ms</p><p>{p.calls} draw calls · {p.triangles.toLocaleString()} triangles</p><small>Wall-clock CPU phases; not GPU timing or a guaranteed cause of slowdowns.</small></>}
+  </article>;
 }
 
 /** The same live settings the genie changes: the running game takes them without restarting. */
