@@ -39,6 +39,13 @@
 .landing .landing-discovery-controls select { min-width: 0; width: 100%; min-height: 44px; background-color: var(--background-deep); }
 .landing .landing-discovery-controls .quiet { min-height: 44px; justify-self: end; white-space: nowrap; }
 .landing .landing-results-status { margin: 16px 0 20px; color: var(--muted); font-size: .84rem; }
+.landing .landing-quiet { margin: -8px 0 20px; color: var(--text-secondary); }
+.landing .landing-worlds .card.game small.playing-now { display: block; margin-top: 6px; font-size: .86rem; font-weight: 600; color: var(--brand-highlight); }
+/* The undo of a delete, above everything so it is on the first screen. */
+.landing .landing-undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; padding: 10px clamp(16px,4.3vw,64px); background: var(--background-elevated); border-bottom: 1px solid var(--border-active); }
+.landing .landing-undo > span { min-width: 0; overflow-wrap: anywhere; }
+.landing .landing-undo button { min-height: 44px; }
+.landing .landing-undo .landing-undo-why { color: var(--text-secondary); }
 .landing .landing-worlds .grid, .landing .landing-continue .grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; }
 .landing .landing-worlds .card.game, .landing .landing-continue .card.game { background: var(--background-secondary); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; min-width: 0; }
 .landing .landing-worlds .card.game:hover, .landing .landing-continue .card.game:hover { background: var(--background-elevated); border-color: var(--border-active); }
@@ -69,6 +76,7 @@
 }
 @media(max-width:480px) {
   .landing .landing-discovery-controls { padding: 12px; }
+  .landing .landing-sort button { padding-inline: 4px; font-size: .84rem; }
   .landing .landing-worlds .grid, .landing .landing-continue .grid { grid-template-columns: minmax(0,1fr); }
   .landing .landing-skeletons { grid-template-columns: minmax(0,1fr); }
   .landing .landing-skeletons > :nth-child(n+2) { display:none; }

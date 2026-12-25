@@ -15,7 +15,7 @@ This release strengthens the existing Genie → Studio → Play workflow rather 
 ## Try the release
 
 1. On the homepage, choose the quick playable starter. Sign in, create a private project and enter Studio. If using an AI idea, read the budget notice and explicitly submit it.
-2. Make a wish. On the seeded solo run, look for actual gameplay observations. The Playtest Lab shows each check as observed, failed or unverified. A game with no contract can still pass runtime checks without proving its objective works. Click **Send failure to Genie** only to request a repair.
+2. Make a wish. On the seeded solo run, look for actual gameplay observations. Under **Test my game**, open **Technical details** and press **Run**: each check shows as observed, failed or not checked. A game with no contract can still pass runtime checks without proving its objective works. Click **Get a fix ready** only to request a repair; it fills the wish box and sends nothing.
 3. Publish a test world, select a room, invite a friend with its link, then briefly lose the connection. Returning to that same session should restore the admitted seat during the grace period; a new version does not forcibly reboot the old game. Do not treat a server restart as an in-memory room recovery mechanism.
 4. Make a gameplay edit to an existing world. Its art palette and material/visual choices should stay coherent. Ask for an explicit restyle if you want a different look.
 5. Run `node bench/quality.mjs briefs` and review the common tests. The no-model fixture command in the benchmark guide is safe to run without billing. Actual model generation requires explicit budget authorization and a vendor-side limit if a hard spend ceiling is required.

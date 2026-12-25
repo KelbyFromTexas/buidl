@@ -129,7 +129,51 @@ export function installControls(world, { walk, pushOut, clamp, handling = () => 
     if (me.onGround) { me.pos.y = floor; me.vel.y = 0; }
   }
 
+  // is a hill or something solid between the camera and what it should see?
+  const sight = new THREE.Ray();
+  const struck = new THREE.Vector3();
+  function hidden(from, to) {
+    const length = from.distanceTo(to);
+    sight.origin.copy(from);
+    sight.direction.copy(to).sub(from).normalize();
+    for (const [mesh, box] of world.solids) {
+      if (mesh.userData.camera === false) continue; // small props
+      if (sight.intersectBox(box, struck) && struck.distanceTo(from) < length - 0.5) return true;
+    }
+    for (let i = 1; i < 8; i++) {
+      struck.lerpVectors(from, to, i / 8);
+      if (world.groundAt(struck.x, struck.z) > struck.y) return true;
+    }
+    return false;
+  }
+
   return {
+    /**
+     * Places the watcher's camera once, about 9 away from `pos` and looking slightly down at it, from the
+     * side nearest `yaw` that nothing blocks. False while a cinematic has the camera.
+     */
+    frameUp(pos, yaw) {
+      if (film) return false;
+      const AWAY = 9;
+      const aim = new THREE.Vector3(pos.x, pos.y + 1, pos.z);
+      let pick = null;
+      // first at the usual height, then higher up; with every view blocked, the highest one is used
+      search: for (const lift of [-1, 4]) {
+        for (const turn of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, Math.PI]) {
+          const x = pos.x + Math.sin(yaw + turn) * AWAY, z = pos.z + Math.cos(yaw + turn) * AWAY;
+          // the same height camera() gives it
+          const from = new THREE.Vector3(x, Math.max(pos.y + lift + 4, world.groundAt(x, z) + 1), z);
+          const view = { from, lift, yaw: yaw + turn };
+          if (!hidden(from, aim)) { pick = view; break search; }
+          if (!pick || from.y > pick.from.y) pick = view;
+        }
+      }
+      pan.set(pick.from.x, pos.y + pick.lift, pick.from.z);
+      me.yaw = pick.yaw;
+      me.pitch = clamp(Math.atan2(aim.y - pick.from.y, AWAY), -1.35, 1.2);
+      return true;
+    },
+
     /** How the body is held, when it is not walking: 'swim' | 'climb' | 'fly' | null. */
     posture() {
       const c = world.controller;

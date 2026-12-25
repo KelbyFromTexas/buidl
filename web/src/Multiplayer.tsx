@@ -29,13 +29,15 @@ function useMultiplayer(gameId: string, here = 0) {
 }
 
 export function Lobby({ gameId, here, onJoin, onPrivate }: { gameId: string; here: number; onJoin(seat?: number): void; onPrivate(): void }) {
-  const { data, error, checkedAt } = useMultiplayer(gameId, here); // looks again as people come and go
+  const { data, error } = useMultiplayer(gameId, here); // looks again as people come and go
   if (!data) return <p className={error ? 'bad' : 'muted'}>{error || 'Looking for players…'}</p>;
   const max = data.manifest.maxPlayers;
+  // Private rooms are counted but never listed.
+  const unlisted = data.online > data.rooms.reduce((n, r) => n + r.players, 0);
   return (
     <div className="token">
-      <h3>{data.online} in published-version rooms</h3>
-      <small className="muted">{error?'Connection unavailable; showing last measured values.':'Last checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown')+'. Current-release public rooms below.'}</small>
+      <h3>{data.online} playing now</h3>
+      <small className="muted">{error ? 'Could not refresh. Showing who was here a moment ago.' : 'Pick a room below, or press Quick join.'}{unlisted && ' Some are in private rooms.'}</small>
       <div className="row">
         {data.manifest.access!=='invite'&&<button className="primary" onClick={() => onJoin()}>Quick join</button>}
         <button onClick={onPrivate}>New private room</button>
@@ -85,7 +87,7 @@ export function HostingPanel({ gameId }: { gameId: string }) {
       <h3>Observed room activity</h3>
       <small className="muted">{error?'Connection unavailable; values below may be stale.':'Last checked '+(checkedAt?new Date(checkedAt).toLocaleTimeString():'unknown')}</small>
       <ul className="lines">
-        <li><span>Players in published-version rooms</span><span className="sum">{data.online}</span></li>
+        <li><span>Playing now</span><span className="sum">{data.online}</span></li>
         {s && <>
           <li><span>Private rooms</span><span className="sum">{s.privateRooms} ({s.privatePlayers} players)</span></li>
           <li><span>Watching</span><span className="sum">{s.watching}</span></li>

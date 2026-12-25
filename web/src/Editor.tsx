@@ -14,7 +14,7 @@ const DOING: Record<string, string> = { nothing: 'nothing (the genie can use it)
 const SAVE_AFTER = 3000;
 
 /** The visual editor's panel. The game frame does the editing; this keeps the undo list and saves. */
-export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, onPlaced, news, others, onSelect, onSelection, isolated = true }: {
+export function Editor({ gameId, link, locked, onSaved, onReload, place, onPlaced, news, others, onSelect, onSelection, isolated = true }: {
   gameId: string; draft: number; link: EditLink; locked: boolean; isolated?: boolean; onSaved(version: number, mine: boolean): void;
   /** The code changed too, so the game has to start again. */
   /** `layoutOnly` is the version, when only the arrangement changed and the code did not. */
@@ -35,7 +35,10 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
   const [treePage, setTreePage] = useState(0);
   const [multi, setMulti] = useState(false);
   const [propertiesFilter, setPropertiesFilter] = useState('');
-  const prefsApplied = useRef(false);
+  // The frame that has been given the layout and my view, told apart by its own link.send. `echoed` is set
+  // once it has answered; only scenes after that are kept, so a new frame's empty selection never replaces mine.
+  const restored = useRef<{ send: EditLink['send']; echoed: boolean }>({ send: undefined, echoed: false });
+  const keepable = useRef(new WeakSet<SceneInfo>());
   const pendingKey = 'buidl.edit.pending.' + gameId;
   const prefsKey = 'buidl.edit.prefs.' + gameId;
   const readStored = (key: string, local = false) => {
@@ -129,11 +132,15 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
       }
       redraw((x) => x + 1);
     }, (e) => setError(e.message));
-    link.onScene = setScene;
-    prefsApplied.current = false;
+    link.onScene = (data) => {
+      if (restored.current.echoed && restored.current.send === link.send) keepable.current.add(data);
+      setScene(data);
+    };
+    restored.current = { send: undefined, echoed: false };
     link.onLayout = (layout) => {
       const n = now.current;
       if (!n) return;
+      if (restored.current.send === link.send) restored.current.echoed = true;
       // the frame may not have had somebody else's edits yet when this one was made
       const next = mergeLayouts(n.shown, layout, n.layout) ?? layout;
       n.shown = layout;
@@ -152,23 +159,25 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
     };
   }, [gameId, link]);
   const ready = !!scene && !!now.current && !locked;
+  // The isolated preview may be pinned to an older code revision. Give each new
+  // frame (the first, or one that replaced it) the layout with my unsaved edits,
+  // BEFORE restoring selection/camera preferences. Connection-only edits never touch the room.
   useEffect(() => {
-    if (!ready || !place) return;
+    if (!ready || !link.send || restored.current.send === link.send) return;
+    restored.current = { send: link.send, echoed: false };
+    const prefs = readStored(prefsKey, true);
+    now.current!.shown = now.current!.layout;
+    send({ do: 'load', layout: now.current!.layout });
+    if (prefs && typeof prefs === 'object') send({ do: 'prefs', ...prefs });
+  }, [ready, scene]);
+  // Only into a frame that has the layout already (so after the effect above): a load sent later would take it out again.
+  useEffect(() => {
+    if (!ready || !place || !link.send || restored.current.send !== link.send) return;
     addMine(place);
     onPlaced();
-  }, [ready, place]);
-  // The isolated preview may be pinned to an older code revision. Always load
-  // the authoritative layout once first scene is available, BEFORE restoring
-  // selection/camera preferences. Connection-only edits never touch the room.
+  }, [ready, place, scene]);
   useEffect(() => {
-    if (!ready || prefsApplied.current) return;
-    prefsApplied.current = true;
-    if (isolated || now.current!.base !== draft || now.current!.dirty) send({ do: 'load', layout: now.current!.layout });
-    const prefs = readStored(prefsKey, true);
-    if (prefs && typeof prefs === 'object') send({ do: 'prefs', ...prefs });
-  }, [ready]);
-  useEffect(() => {
-    if (!ready || !scene?.camera || !prefsApplied.current) return;
+    if (!ready || !scene?.camera || !keepable.current.has(scene)) return;
     const selected = scene.selection?.length ? scene.selection : scene.selected ? [scene.selected] : [];
     writeStored(prefsKey, { camera: scene.camera, snap:scene.snap, snapSettings:scene.snapSettings, space:scene.space, selection: selected.map(s => s.key), locked: scene.items.filter(i => i.locked).map(i => i.key), hidden: scene.items.filter(i => i.hidden).map(i => i.key) }, true);
   }, [scene, ready]);
@@ -211,25 +220,27 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
         <button disabled={!now.current.past.length} onClick={() => step(false)}>Undo</button>
         <button disabled={!now.current.future.length} onClick={() => step(true)}>Redo</button>
       </div>
-      <div className="world-mode"><span>● Isolated edit view</span><small>The room keeps playing. Saved edits activate through revision handoff.</small></div>
-      <div className="authoring-group">
-        <h3>View / navigation</h3>
+      <div className="world-mode"><span>You are editing the world</span><small>Your changes save by themselves. Players see them after you publish.</small></div>
+      <details className="authoring-group">
+        <summary>Camera views</summary>
+        <div className="authoring-more">
         <div className="row wrap">
           {['perspective','top','front','side','fit','world','fly'].map(view => <button key={view} onClick={() => send({ do: 'navigate', view })}>{view === 'fit' ? 'Frame selection' : view === 'world' ? 'Frame world' : view === 'fly' ? 'Fly / orbit' : view}</button>)}
           <button onClick={() => { const c = scene.camera; if (c) writeStored(prefsKey + '.bookmark', c, true); }}>Bookmark</button>
           <button onClick={() => { const c = readStored(prefsKey + '.bookmark', true); if (c) send({ do: 'camera', camera: c }); }}>Go to bookmark</button>
         </div>
         <small>Drag to orbit · wheel / pinch to zoom · Shift-drag to select · Fly: drag to look, WASD + Q/E · F frames.</small>
-      </div>
-      <div className="authoring-group">
-        <h3>Transform precision</h3>
-        <div className="row wrap">
+        </div>
+      </details>
+      <details className="authoring-group">
+        <summary>Exact steps</summary>
+        <div className="authoring-more row wrap">
           <button aria-pressed={scene.space === 'local'} onClick={() => send({ do: 'space', space: scene.space === 'local' ? 'world' : 'local' })}>{scene.space === 'local' ? 'Local axes' : 'World axes'}</button>
           <label>Move (m)<Field type="number" min=".01" max="100" step=".01" value={String(scene.snapSettings?.move ?? .5)} onSave={v => send({ do: 'snap-settings', move: Number(v) })} /></label>
           <label>Turn (°)<Field type="number" min="1" max="180" value={String(scene.snapSettings?.turn ?? 15)} onSave={v => send({ do: 'snap-settings', turn: Number(v) })} /></label>
           <label>Scale step<Field type="number" min=".01" max="10" step=".01" value={String(scene.snapSettings?.size ?? .1)} onSave={v => send({ do: 'snap-settings', size: Number(v) })} /></label>
         </div>
-      </div>
+      </details>
       {scene.editError && <p className="bad" role="alert">{scene.editError}</p>}
       <small aria-live="polite">{error ? <span className="bad">Not saved: {error} <button className="quiet" onClick={() => void save()}>Try again</button></span> : { saved: 'All changes saved', unsaved: 'Saving soon…', saving: 'Saving…' }[state]}</small>
       {scene.lost > 0 && <p className="bad">{scene.lost} earlier edits no longer match anything, because the code around them changed.</p>}
@@ -238,7 +249,7 @@ export function Editor({ gameId, draft, link, locked, onSaved, onReload, place, 
       {selection.length > 0 && <Properties key={selection.map(s=>s.key).join('|')} items={selection} set={set} send={send} filter={propertiesFilter} onFilter={setPropertiesFilter} canReset={selection.every(s => scene.items.find(i=>i.key===s.key)?.changed)} />}
 
       <section className="authoring-group">
-        <h3>Insert objects and assets</h3>
+        <h3>Add things</h3>
         <input type="search" value={assetFilter} placeholder="Search primitives, prefabs, assets" aria-label="Search insertable assets" onChange={e=>{setAssetFilter(e.target.value);setAssetPage(0);}} />
         <div className="asset-grid">{assets.slice(assetPage * 48,(assetPage+1)*48).map(a=><button key={a.what} data-tour={a.what==='sheep'?'sheep':undefined} onClick={()=>a.asset ? addMine(a.asset) : send({do:'add',what:a.what})}>{a.label}</button>)}</div>
         <div className="row wrap"><button onClick={()=>send({do:'add',what:'zone'})}>+ Zone</button><button onClick={()=>send({do:'add',what:'spawn'})}>+ Start point</button><button disabled={assetPage===0} onClick={()=>setAssetPage(p=>p-1)}>Previous</button><button disabled={(assetPage+1)*48>=assets.length} onClick={()=>setAssetPage(p=>p+1)}>Next</button><small>{assets.length} insertable</small></div>

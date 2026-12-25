@@ -29,14 +29,12 @@ test('safe defaults for public and real paid configuration, explicit local test 
   for(const name of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_PROFILE','GENIE_X402','GENIE_OPENROUTER_KEY','MESHY_API_KEY','TRIPO_API_KEY','ELEVENLABS_API_KEY'])
     assert.deepEqual(policy({}, {[name]:'fixture-only'}),[true,false,true],name);
   assert.deepEqual(policy({}, {SOLANA_MAINNET_LAUNCHES:'1'}),[true,false,true]);
-  assert.deepEqual(policy({}, {GENIE_WEB_SEARCH_ENABLED:'1',BRAVE_SEARCH_API_KEY:'fixture-only'}),[true,false,true]);
-  assert.deepEqual(policy({}, {BRAVE_SEARCH_API_KEY:'fixture-only'}),[false,true,false]);
   assert.deepEqual(policy({loadGenie:async()=>null,maker:{meshyKey:'fixture',meshyUrl:'http://127.0.0.1:7878'}}),[false,true,false]);
   assert.deepEqual(policy({loadGenie:async()=>null},{ANTHROPIC_API_KEY:'ignored'}),[false,true,false]);
   assert.deepEqual(policy({host:'0.0.0.0',testCredits:true,requireLoginToWish:false}),[true,true,false]);
   assert.deepEqual(policy({},{NODE_ENV:'production',TEST_CREDITS:'1',GENIE_REQUIRE_LOGIN:'0'}),[true,true,false]);
   // Live provider configuration cannot be used with unsafe dev overrides.
-  for (const live of [{ANTHROPIC_API_KEY:'fixture-only'},{GENIE_X402:'fixture-only'},{GENIE_WEB_SEARCH_ENABLED:'1',BRAVE_SEARCH_API_KEY:'fixture-only'},{MESHY_API_KEY:'fixture-only'},{SOLANA_MAINNET_SENDS:'1'},{NODE_ENV:'production',GENIE_LOCAL_CLI:'1'}]) {
+  for (const live of [{ANTHROPIC_API_KEY:'fixture-only'},{GENIE_X402:'fixture-only'},{MESHY_API_KEY:'fixture-only'},{SOLANA_MAINNET_SENDS:'1'},{NODE_ENV:'production',GENIE_LOCAL_CLI:'1'}]) {
     assert.throws(()=>policy({}, {...live,TEST_CREDITS:'1'}), /TEST_CREDITS must be 0 when real paid/);
     assert.throws(()=>policy({}, {...live,GENIE_REQUIRE_LOGIN:'0',GENIE_WISHERS:'one-account'}), /GENIE_REQUIRE_LOGIN must be 1 when real paid/);
     assert.throws(()=>policy({testCredits:true},live), /TEST_CREDITS must be 0 when real paid/);

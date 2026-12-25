@@ -7,6 +7,23 @@ import { auth } from './auth.ts';
 // Keep writes in order across both flushes and replacement keepers in this tab.
 const writes = new Map<string, Promise<void>>();
 
+const MAX_SAVE_BYTES = 16 * 1024; // the server's limit
+// Who has taken a guest save that the server has not accepted yet. Kept in this tab only: the
+// stored save says nothing about anybody.
+const claims = new Map<string, string>();
+
+/** The progress made in this browser before signing in, if it can be kept on the server. */
+function guestSave(local: string): { raw: string; data: unknown } | null {
+  try {
+    const raw = localStorage.getItem(local);
+    const data: unknown = JSON.parse(raw ?? 'null');
+    return raw !== null && data !== null && new TextEncoder().encode(JSON.stringify(data)).length <= MAX_SAVE_BYTES
+      ? { raw, data } : null;
+  } catch {
+    return null; // no storage, or not a save
+  }
+}
+
 export function keeper(gameId: string, playerId: string) {
   const local = `genie.save.${gameId}`;
   const writeKey = JSON.stringify([gameId, playerId]);
@@ -17,6 +34,7 @@ export function keeper(gameId: string, playerId: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let loading: Promise<{ avatar?: object }> | null = null;
   const awarded = new Set<string>();
+  let adopted: string | null = null; // the stored guest save being moved to the account
 
   const fetchAll = async () => {
     if (!remote) {
@@ -37,6 +55,15 @@ export function keeper(gameId: string, playerId: string) {
       const [save, appearance] = await Promise.all([api.save(gameId), avatar]);
       if (!signedIn()) throw new Error('The player changed');
       latest = { data: save.data };
+      // Only an account with no save takes over what was played before signing in.
+      const guest = save.data === null && (claims.get(local) ?? playerId) === playerId ? guestSave(local) : null;
+      if (guest) {
+        claims.set(local, playerId);
+        adopted = guest.raw;
+        latest = { data: guest.data };
+        waiting = true;
+        flush();
+      }
       return { avatar: appearance };
     } finally {
       clearTimeout(avatarTimer);
@@ -52,10 +79,16 @@ export function keeper(gameId: string, playerId: string) {
     const write = (writes.get(writeKey) ?? Promise.resolve()).then(async () => {
       if (!signedIn()) return;
       try { await api.putSave(gameId, snapshot.data, keepalive); }
-      catch { if (latest === snapshot) waiting = true; }
+      catch { if (latest === snapshot) waiting = true; return; }
+      if (adopted === null) return;
+      // the account has it now, so nobody else in this browser may
+      try { if (localStorage.getItem(local) === adopted) localStorage.removeItem(local); } catch { /* storage denied */ }
+      adopted = null;
+      claims.delete(local);
     });
     writes.set(writeKey, write);
     void write.then(() => { if (writes.get(writeKey) === write) writes.delete(writeKey); });
+    return write;
   };
 
   return {

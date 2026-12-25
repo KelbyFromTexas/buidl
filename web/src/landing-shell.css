@@ -132,9 +132,52 @@ header.shell.landing-shell {
   .landing-shell.shell .who { max-width: 96px; }
 }
 
+.landing-shell.shell .finder-icon { display: none; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+
+/* Small laptops and tablets keep one row: search is a square button and a long name is cut short.
+   If the six links still do not fit, only their own strip scrolls. */
+@media (min-width: 760.02px) and (max-width: 1240px) {
+  header.shell.landing-shell { flex-wrap: nowrap; gap: 8px; padding-inline: 16px; }
+  .landing-shell.shell > .spacer { min-width: 0; }
+  .landing-shell.shell nav {
+    order: 0;
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 3px;
+    gap: 2px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .landing-shell.shell nav a { flex: none; min-height: 44px; padding-inline: 8px; font-size: .85rem; }
+  .landing-shell.shell nav a.create-nav { padding-inline: 12px; }
+  /* inside the link: the scrolling strip would cut an outer ring */
+  .landing-shell.shell nav a:focus-visible { outline-offset: -3px; }
+  .landing-shell.shell .finder { flex: none; width: 44px; min-width: 44px; height: 44px; padding: 0; }
+  .landing-shell.shell .finder-icon { display: block; }
+  .landing-shell.shell .finder kbd { display: none; }
+  /* the name gives way long before the links do */
+  .landing-shell.shell .who { flex: 0 100 auto; min-width: 2.5em; }
+  .landing-shell.shell > button.quiet { padding-inline: 10px; }
+}
+
+@media (min-width: 760.02px) and (max-width: 900px) {
+  header.shell.landing-shell { gap: 6px; padding-inline: 10px; }
+  .landing-shell.shell .brand { font-size: 1.25rem; gap: 5px; }
+  .landing-shell.shell .brand .cubes { width: 28px; height: 28px; }
+  .landing-shell.shell nav a { padding-inline: 6px; font-size: .8rem; }
+  .landing-shell.shell nav a.create-nav { padding-inline: 9px; }
+  /* the player pages keep the same tight row */
+  header.shell.landing-shell.workspace-shell nav a { padding-inline: 6px; }
+  header.shell.landing-shell.workspace-shell nav a.create-nav { padding-inline: 9px; }
+}
+
 /* All actions stay visible. Auto-sizing the username column, while allowing
    the navigation links themselves to wrap, prevents clipping long names. */
-@media (max-width: 1060px) {
+@media (max-width: 760px) {
   header.shell.landing-shell {
     position: relative;
     display: grid;
@@ -206,16 +249,58 @@ header.shell.landing-shell {
   .landing-shell.shell nav a.create-nav { padding-inline: 10px; }
 }
 
-/* At the smallest portrait widths, use two compact rows instead of shrinking
-   text or scrolling navigation horizontally. The tab/reading order is intact. */
+/* Two rows on every phone: the links share one, spread out where they fit. Where they do not, only their
+   strip scrolls (app.tsx keeps the current page in view), a shadow marks the side with more, and Create
+   stays on screen. The tab/reading order is intact. */
+@media (max-width: 480px) {
+  .landing-shell.shell:not(.workspace-shell) nav {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 2px;
+    min-width: 0;
+    min-height: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    /* A hair of room measured in the links' font: when it arrives the strip changes size, and app.tsx
+       then brings the current page's link back into view. */
+    font-weight: 500;
+    padding-right: .2ch;
+    scrollbar-width: none;
+    --more: color-mix(in srgb, var(--text-primary) 30%, transparent);
+    background:
+      linear-gradient(to right, var(--background-primary) 40%, transparent) left / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--background-secondary) 40%, transparent) right / 36px 100% no-repeat local,
+      linear-gradient(to right, var(--more), transparent) left / 16px 100% no-repeat scroll,
+      linear-gradient(to left, var(--more), transparent) right / 16px 100% no-repeat scroll;
+  }
+  .landing-shell.shell:not(.workspace-shell) nav a { flex: 1 0 auto; padding-inline: 4px; font-size: max(13px, .82rem); }
+  .landing-shell.shell:not(.workspace-shell) nav a.create-nav { position: sticky; left: 0; right: 0; z-index: 1; padding-inline: 9px; }
+  /* A link reached by keyboard holds on to the edge of the strip, beside Create and not under it: the browser
+     leaves a half-hidden link where it is. Not the current page's link: held there, it would hide its
+     neighbour and the cut edge with it. */
+  .landing-shell.shell:not(.workspace-shell) nav a:focus-visible:not(.create-nav) { position: sticky; z-index: 2; left: 5em; right: 0; }
+  .landing-shell.shell:not(.workspace-shell) nav a:focus-visible:has(~ .create-nav) { left: 0; right: 5em; }
+  /* inside the link: the scrolling strip would cut an outer ring */
+  .landing-shell.shell:not(.workspace-shell) nav a:focus-visible { outline-offset: -3px; }
+}
+
+/* From 375 px all six links fit in the row with a little less space round them. */
+@media (min-width: 375px) and (max-width: 480px) {
+  .landing-shell.shell:not(.workspace-shell) nav { gap: 1px; width: calc(100% + 8px); margin-inline: -4px; }
+  .landing-shell.shell:not(.workspace-shell) nav a { padding-inline: 3px; }
+  .landing-shell.shell:not(.workspace-shell) nav a.create-nav { padding-inline: 7px; }
+}
+
+/* The studio and player pages at the smallest widths: two compact rows of links. */
 @media (max-width: 355px) {
-  .landing-shell.shell nav {
+  .landing-shell.shell.workspace-shell nav {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
   }
-  .landing-shell.shell nav a { grid-column: span 2; }
-  .landing-shell.shell nav a:nth-child(n+4) { grid-column: span 3; }
+  .landing-shell.shell.workspace-shell nav a { grid-column: span 2; }
+  .landing-shell.shell.workspace-shell nav a:nth-child(n+4) { grid-column: span 3; }
 }
 
 @media (prefers-reduced-motion: reduce) {

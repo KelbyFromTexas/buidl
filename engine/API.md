@@ -86,7 +86,7 @@ Set fields in setup or any time.
 |---|---|---|
 | `mode` | `'third'` | `'first'`, `'third'` (behind you), `'top'` (from above, world-aligned movement), `'none'` (you drive `camera` and `me.pos` yourself) |
 | `speed` | 7 | run speed (0 freezes you) |
-| `jump` | 8.5 | jump velocity, 0 disables jumping |
+| `jump` | 8.5 | jump velocity, 0 disables jumping; when walking, a press just after an edge or just before landing still jumps |
 | `gravity` | 22 | |
 | `distance` | 7 | third person camera distance |
 | `shoulder` | 0 | third person sideways offset (about 1 for shooters) |
@@ -95,7 +95,7 @@ Set fields in setup or any time.
 | `crosshair` | first person only | `true`/`false` to force |
 | `action` | `true` | `false` hides the touch action button |
 | `actionLabel` | `'ACT'` | its label, e.g. `'FIRE'` |
-| `markers` | `true` | arrows on the screen edge toward far friends and balls out of view |
+| `markers` | `true` | arrows on the screen edge toward friends and far balls out of view |
 | `avatars` | `true` | `false` hides all player avatars |
 | `genie` | `true` | `false` hides the genie, e.g. during a film |
 | `emotes` | `true` | `false` turns off keys 1-4 and the touch emote button |
@@ -131,7 +131,7 @@ and far: height 8 to 14 at 20 to 45 away. Phones are narrow, so keep the main at
 straight ahead of the start (toward -z), 8 to 25 away.
 
 ## Level
-- `add(obj)`, `remove(obj)` (removes from the scene, does not dispose).
+- `add(obj)`, `remove(obj)` (takes it out of the scene; it can be added again. The engine frees the graphics memory of things that stay out).
 - `addSolid(mesh)`: collide with the mesh's axis-aligned bounding box (adds it to the scene if needed). Moving the
   mesh moves the collider, but it does not carry players. Ledges up to 0.45 high are stepped onto. A rotated mesh
   gets the bigger box around it, so build ramps with `ground(fn)` instead. `removeSolid(mesh)`.
@@ -141,7 +141,8 @@ straight ahead of the start (toward -z), 8 to 25 away.
 - `sky(topColor, horizonColor)`: gradient sky. Add fog yourself with `world.scene.fog = new THREE.Fog(color, near, far)`.
 - Lights: add your own. If the scene has none after setup, the engine adds a sun and sky light.
 - Shadows are on: set `castShadow` / `receiveShadow` on meshes and `castShadow` on one DirectionalLight
-  (then widen `light.shadow.camera` left/right/top/bottom to cover the level).
+  (then widen `light.shadow.camera` left/right/top/bottom to cover the level). `kit.sky()` already has a sun with shadows.
+  A spot light may cast shadows too; keep it to one or two, every one draws the scene again without WebGPU.
 
 ## Avatars
 While a prompt shows (see Interact and Carry), the touch action button becomes it, even with `action: false`.
@@ -149,6 +150,7 @@ A game that sets `actionLabel` keeps its button, and the prompt gets a button of
 `world.input.touch` is true on touch screens: word your hints for it.
 
 The engine draws every player as `kit.avatar(player)`, with a name tag (you are hidden in first person).
+A player who picked no look wears a shirt colour taken from their name (from their id if they have none), so everyone sees the same one, again on their next visit under that name.
 - `avatar(id = me.id)`: the Object3D for that player, or null. Add children to give them a sword or a hat.
   Position and yaw are set by the engine; `visible` too.
 - `avatarFactory = (player) => object3d`: replace the look. Model it standing on y = 0, facing -z, about 1.8 tall.
@@ -156,7 +158,17 @@ The engine draws every player as `kit.avatar(player)`, with a name tag (you are 
   `world.rand()` in it (with `kit.character` pass `seed` and `add: false`). Put limbs in
   `userData.limbs = [{leg, arm, side: -1 | 1}]` to have them animated. Never use it for vehicles: see Riding.
 - The normal body is a rigged person who idles, walks, runs, jumps, lands, swims, climbs, flies, sits and carries
-  by himself. Do not animate him by hand.
+  by himself. Terrain-aware foot placement and blended locomotion are enabled by default for this body; `world.anim.configureLocomotion({enabled:false})` restores the legacy gait. `footIK:false` disables only terrain foot placement.
+- `setAvatarStyle('classic' | 'natural' | 'matte' | 'metal' | 'unlit')`: choose the game's standard avatar rendering in setup (or change it live); returns `true` for a supported preset, `false` otherwise. Classic is the original outline/toon style; natural is lit rough PBR, matte is flat shaded, metal is a metallic material, and unlit is a flat texture. The palette, skin/hair/pants, hat, player identity, body proportions, bones and collision remain unchanged. Existing attached accessories are not removed; custom factory bodies that do not use `kit.avatar` remain unchanged. These are material presets, not custom meshes or photorealistic bodies.
+- `handTarget('L' | 'R', target, {playerId, offset, weight, seconds})`: reach with a built-in avatar toward a world point (`Vector3` or `[x,y,z]`), the local origin of an attached `Object3D`, or a current thing id. Offset `[x,y,z]` is object-local for objects/things, world-space for points. Default player is `world.me`, weight is 1; optionally expire after `seconds` (0 < seconds <= 60). Pass `null` as target to release; returns `false` on invalid input. A removed target releases automatically, reachable distance is bounded, and manually animated arms and riding take priority. Presentation only: no items are acquired or hit registered, and no new network state is sent. To show a remote reach, derive the goal from shared gameplay state on every peer.
+  ```js
+  world.setAvatarStyle('natural');
+  world.handTarget('R', handle, {offset:[0, 0, -0.05], seconds:1});
+  // ... release early if needed: world.handTarget('R', null);
+  ```
+- `setAvatarHands('articulated' | 'classic')`: opt into the standard body's visible finger skeleton. The default classic hand remains for legacy games. Articulated hands preserve the original wrist, replace only the rigid hand triangles with two compact procedural skinned meshes, and add `palmL/R` plus `thumbL1`–`thumbL3`, `indexL1`–`indexL3`, `middleL1`–`middleL3`, `ringL1`–`ringL3`, `pinkyL1`–`pinkyL3` (and R). The standard skin palette/material is reused. Existing animation clips still animate the original shared bones, while the optional digits have their own presentation-only pose. Compatible built-in bodies only; custom factory rigs are not re-skinned or auto-retargeted. Changing back to classic detaches the optional digit skeleton and keeps game accessories on the original wrist.
+- `grip('L' | 'R', pose, {playerId, weight, seconds})`: with articulated hands enabled, blend a pose toward `open`, `relaxed`, `fist`, `cylinder`, `pinch` or `point`, or provide a complete map of three finite flex angles (degrees) for each of `thumb`, `index`, `middle`, `ring`, `pinky`. Angles clamp to the supported ranges; weight is 0–1; seconds may be 0 < seconds <= 60. Pass null to relax. Returns false for invalid options, unsupported actors or classic hands. No new network, grip-contact physics, item possession, hit detection, facial motion or authentication is inferred from a pose. Derive all remote grips from shared gameplay state on each peer.
+- `npcAvatar({name, look, at:[x,y,z], yaw, add})`: build a game-authored humanoid with visible `NPC · name` label, same standard rig and validated numeric clothes/skin/hair/pants colors (`look.color`, `look.skin`, `look.hair`, `look.pants`, optional `look.hat`). Does not create or impersonate a network player or account, does not read user photos, and has no automatic AI; animate `npc.userData.rig.update(dt,{idle:1})` or other clips in the game loop. NPCs inherit the current standard art style and optional hands when created; the game's own actor can later call `npc.userData.setAvatarStyle`, `setAvatarHands` and `setGrip`. Call `npc.userData.dispose()` to remove the actor. `add:false` makes a detached object.
 - `action('swing' | 'punch' | 'shoot' | 'throw' | 'use' | 'hit')`: one move of your arms, seen by everyone. Call it when a
   weapon or tool is used.
 - `bone(name, id = me.id)`: a joint to hang things on, so they move with the body: `bone('handR')?.add(sword)`. Names:
@@ -219,6 +231,7 @@ if the id is taken). `world.things` is the Map of them.
 |---|---|
 | `make(world)` | returns the Object3D (added to the scene for you); runs on every player |
 | `state` | small JSON object, copied to everyone: `x, y, z, yaw, hidden` and your own fields |
+| `fields` (optional) | typed field schema; only changed fields travel between full repair snapshots |
 | `update(thing, dt, world)` | **host only**: change `thing.state` here |
 | `onAct(thing, action, data, fromId, world)` | **host only**: a player asked with `act` |
 | `draw(thing, dt, world)` | every player, every frame: looks only (spin, color from state) |
@@ -233,6 +246,33 @@ thing by changing state, never its object. Without `state.y` it stays on the gro
 - Things made during play must be made by every player, from something in `shared` (check in `update`).
 - State survives a host change. One thing's state is at most 2 KB; keep it far smaller, and have a few hundred
   things at most. Do not put functions or objects with methods in it.
+
+### Typed fields and delta sync (opt-in)
+Existing untyped things work exactly as before. For frequently changing state, declare the same `fields` on every client:
+
+```js
+world.thing('battery-door', {
+  fields: {
+    open: 'boolean',
+    charge: { type: 'integer', min: 0, max: 100 },
+    label: { type: 'string', maxLength: 32 },
+    target: 'vec3',
+  },
+  state: { x: 0, z: -8, open: false, charge: 100, label: 'Battery door', target: [0, 1, 0] },
+  onAct(thing, action, data, fromId, world) {
+    const p = fromId === world.me.id ? world.me : world.players.get(fromId);
+    if (action !== 'open' || !p || Math.hypot(p.pos.x - thing.state.x, p.pos.z - thing.state.z) > 2) return;
+    if (thing.state.charge >= 5 && !thing.state.open) {
+      thing.state.charge -= 5;
+      thing.state.open = true;
+    }
+  },
+});
+```
+
+- Supported types: `number`, `integer`, `boolean`, `string`, and `vec3` (three finite numbers). Optional `min`/`max` for numeric and vector types (default ±1e9); optional `maxLength` for strings (default/max 128 characters). State fields may be absent; use `delete state.field` to remove one. A vector is immutable, so assign a replacement tuple, not `state.target[0] = x`.
+- `x, y, z, yaw, vx, vy, vz` (numbers), `hidden` (boolean), and `by` (string) are implicit and must not be redeclared. Up to 16 custom fields per thing; typed ids use letters, digits, `. _ : / -`, at most 96 characters. Unknown fields, wrong types and invalid bounds throw on local assignment; malformed wire messages are ignored without partial writes. Keep each complete typed snapshot, including its schema, under 2 KB and keep at most 256 active typed things in a room.
+- The host sends only changed fields and removals between complete repair snapshots. Late joins, a missed revision and a host change recover from full snapshots. The server validates schemas, field values, bounds, host identity and revision chains before relay; guests also validate against their own declaration. This is still **host-owned**, not server-executed gameplay. Never trust host state as proof of an earned ranked result or real-value reward.
 
 ### Carry and throw
 A `carry` thing has physics on the host (`state.vx, vy, vz`, holder `state.by`): it falls, bounces, rolls down
@@ -262,14 +302,47 @@ world.interact('door', { label: 'Open / close', onUse: () => world.act('door', '
 - `sound(name, { at })`: `'hit' 'jump' 'coin' 'boom' 'win' 'lose'`; with `at` it is heard from there.
 - `audio.music('happy'|'calm'|'battle'|'mystery')`, or `{ bpm, lead: [midi or null, ...], bass: [...] }`, or `null`
   to stop. `audio.volume('master'|'music'|'sfx', 0..1)`.
+- **Spatial sound:** `world.audio.play(nameOrLibraryId, { at: [x,y,z], range: 50, gain: 1, delay: false })`
+  returns a local handle with `id` and `stop()`. `world.sound(name, options)` accepts the same options.
+  Replace `at` with `follow: mesh` or `follow: thing.id` for an emitter whose actual world position is
+  updated each rendered frame (including parent transforms). Library MP3, OGG and WAV assets can use
+  `loop: true`; stop a loop with its handle, or removal of the followed scene object automatically ends it.
+  A stationary `at` is copied at the time of the request. The listener is the actual camera; attenuation
+  falls from full gain within four metres to silence at `range` (smaller ranges scale the close radius).
+  Range is 1–10,000 metres, gain 0–1. HRTF positioning is used when available, stereo panning otherwise.
+- `world.audio.configure({ propagation: true, maxDelay: 1, speed: 343 })` opts into distance delay in seconds
+  (distance / speed), bounded by `maxDelay` (0–2s) and configurable speed (100–1,000m/s). Disabled by
+  default; pass `delay: false` for immediate feedback or `delay: true` for an individual sound. Delay
+  is calculated at playback start, not continuously warped. It does not affect simulation timing.
+- `world.audio.crossfade(nextLibraryIdOrTune, seconds = 1)` (0–10s) or `audio.music(tune, { fade })`
+  blends from the existing music; a replacement library file loads before the old track fades. Pass
+  `null` to fade to silence. `audio.duck({ level: 0.3, seconds: 0.5, attack: 0.05, release: 0.3 })`
+  temporarily reduces only music volume, then releases to the user's existing level. Repeating
+  a duck updates/extends it in local gameplay time. No extra audio files are bundled.
+- `world.audio.list()` returns a copy of the last browser playback snapshot (not network state),
+  with effect `id`, `name`, `kind: 'sfx'|'music'`, `loop` and `state: 'loading'|'scheduled'|'playing'|'fading'`;
+  positional effects also expose `gain` and `distance`. Empty until browser sound is unlocked by
+  interaction. Limits: 16 one-shot requests per frame, 16 simultaneous loop requests, 32 total
+  effect voices, bounded decoded-file cache. Use player/room events if you want a sound on all clients.
+  The exposed player sound preference still multiplies every bus. Audio is local, not authoritative,
+  does not request microphone access, and is disposed on final frame teardown.
+
 - A gamepad works by itself (sticks move and look, A jumps). `input.bind('dash', 'ShiftLeft', 'KeyK')` then
   `input.action('dash')` / `input.actionPressed('dash')`; `input.rebind('KeyI', 'KeyW')` remaps a key.
 - `anim.tween(object.position, { y: 3 }, seconds, 'inOut'|'out'|'back'|'linear', done)`.
 - `anim.clip(name, { partName: [[time, [rx, ry, rz]], ...] })`, `anim.mixer(object, clips).play(name, fade)` blends
   between clips on the object's named children. `anim.retarget(clip, { partName: 'otherName' })`.
+  For bodies with two arms and two legs, from any tool: `anim.retarget(clip, { from: model, to: otherModel })` once both are loaded.
 - `anim.ik([upper, lower], hand, target)`: bend a jointed limb so its end reaches a point.
+- For a `world.model` with two arms and legs, from its `onLoad` on; each is set once, not every frame:
+  `anim.feet(model)`: the feet stand on slopes, stairs and stones. `anim.look(model, target, { limit: 1.2 })` turns the head,
+  `anim.reach(model, 'left'|'right', target)` brings a hand there: an object, Vector3 or [x, y, z]; `null` lets go.
+- `anim.warp(object, { to: [x, y, z], clip: 'Vault', seconds, arc, face, from, until, then: 'Idle', done })`: a jump, vault or
+  climb that ends exactly at `to`, whatever the length of the clip. Works without a clip too. The object must not be moved meanwhile.
+- `anim.crowd(model, { members: [{ x, z, rot, scale, clip: 'walk', speed }, ...], clips: ['cheer'] })`: up to 4000 of one model in a
+  few drawings, for spectators, zombies, armies. `crowd.set(i, { x, z, rot, clip })` moves one; `crowd.remove()`. They have no walls.
 - `burst(vector3, { color, count = 16, speed = 6, life = 0.7, size = 0.15, gravity = 14 })`: particles.
-- `shake(amount)`: camera shake, 0.3 small, 1 big.
+- `shake(amount)`: camera shake, 0.3 small, 1 big. On a device that asks for reduced motion the picture stays still.
 - `rand()`: seeded 0..1, the same sequence for every player. Use it in setup for level layout. Use `Math.random()`
   for things that happen during play (the host shares the result) and for spawn points.
 
@@ -300,6 +373,26 @@ Add `physics: true` to the exported game object; without it `world.physics` does
 - Vectors are arrays or THREE.Vector3. `world.addSolid` meshes and the ground collide already; call
   `ph.refreshGround()` if you change the ground after the first frame. Bodies are local unless given an id:
   create shared ones in `setup` so every player makes the same ids.
+- Only the host's calls move things. For a new shared car, crate or ball that players push, add `guests: true`
+  (needs an `id`): `ph.body({ id, guests: true })`, `ph.vehicle({ id, guests: true })`. Then a guest's `push`,
+  `spin` and `setVelocity` work within 12 m, and `drive` works while they sit in the car (first driver keeps it).
+
+```js
+// an enterable car for everyone: E (the action button on touch) gets in and out. Top of game.js: let car;
+setup(world) {
+  car = world.physics.vehicle({ id: 'car', at: [0, 1, -6], guests: true });
+  world.interact(car.chassis.object, { label: 'Get in / out', range: 4, onUse() {
+    const c = world.controller, out = c.target === car.chassis.object;
+    c.mode = out ? 'third' : 'follow';
+    c.target = out ? null : car.chassis.object;
+    if (out) world.me.pos.x += 2.2; // step clear of the car
+  } });
+},
+update(world) {
+  const k = world.input;
+  if (world.controller.target === car.chassis.object) car.drive({ throttle: -k.move.z, steer: -k.move.x, brake: k.down('Space') ? 1 : 0 });
+}
+```
 
 ## `world.play`: ready-made rules
 Plain local data. For multiplayer, the host owns it and copies `x.save()` into `world.shared`; others `x.load(...)`.
@@ -325,6 +418,12 @@ The server fills public rooms of 24 one after another; players can also open pri
 dropped player keeps the same id for 30 seconds. `world.spectating` is true for watchers (skip spawning them).
 `world.net.ping` is the round trip in seconds; `world.net.positionAt(playerId, ago)` is where someone was up to
 1 s ago, so the host can judge a shot fairly. The host is the authority for anything shared.
+A watcher is not in the game: leave `world.me` out of score lists while `world.spectating`. Skip player-only hints
+then too, testing it every frame because a later welcome can change it.
+
+`world.net.observeRoom()` asks the server for connection facts (returns `true` when sent; limited to once per five seconds). `world.net.observation` is initially `null` and then `{ connectedMs, players, participation }`. `world.on('room-observation', (facts) => ...)` runs when the server responds. `connectedMs` is continuous connection time on this socket, capped at 24 hours; reconnect starts again. `participation` is only whether the connection has lasted 30 seconds, **not** evidence of active play, identity, a match win, or a reason to pay someone. Watchers/offline worlds cannot request this. Old custom events with this name are reserved.
+
+`world.net.competitive` is an optional server-owned **non-financial** circles duel on operator-allowlisted published public-room revisions only. `join()`, `choose('spark'|'wave'|'stone')`, `leave()`; boolean return means request sent, not accepted. Read `status` (initially null) or subscribe via `world.on('competitive-status', (state) => ...)`. Three simultaneous-choice rounds; wave beats spark, stone beats wave, spark beats stone. States waiting/busy/unavailable/round/locked/resolved/finished/aborted; the server owns scores, deadlines and finish receipts. A disconnect or timeout aborts without a receipt. Do not use this to certify arbitrary client gameplay, identity, prizes or rewards. Game code cannot enable the service; see [competitive room budgets](../docs/COMPETITIVE-ROOM-BUDGETS.md).
 
 ## Saves, achievements, persistent worlds
 - `world.save.get()` / `world.save.set(data)`: this player's progress in this game, 16 KB of plain data, ready in
@@ -360,6 +459,11 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
   Host moves shared characters and copies the position into a `world.thing`.
 - `ai.path(from, to)` returns points or null. `ai.bt.sequence / selector / when(test) / do(run)` build behavior trees
   to call from `brain`. `ai.boss(fighter, [{ below: 0.5, enter() {} }])`, call `update()`.
+- `ai.society({id,startMinute:480,minutesPerSecond:8})` installs a bounded host-owned, fictional persistent NPC society.
+  `society.add({id,name,faction,at:[x,y,z],look,speed,balance,stock:{ore:5},needs:[{item:'ore',minimum:3,price:2}],routine:[{at:480,kind:'work',to:[x,y,z],item:'ore',quantity:1}]})`.
+  Slots repeat each fictional day: idle/work/rest/trade/social; trade and social also use `with:<NPC id>`, trade needs item/quantity/price. Labeled NPCs path around registered movement solids; `visual:false` defines a fictional inventory actor, never a player identity; `manual:true` permits `setPosition(id,[x,y,z])` and skips autonomous routines. `stockDelta(id,item,delta)` is a host-only hook for validated game pickups/spends.
+  `get(id)`, `list()`, `minute` expose copied observations; `remember(id,kind,otherNpc)`, `relationship(id,other,delta)`, `reputation(id,faction,delta)`, `joinFaction(id,faction)` change bounded fictional state; `trade(buyer,seller,item,quantity,price)` and `fulfill(issuer,questId,supplier)` require actual nearby fictional actors, valid inventory and credits. Short ID-only memories, emotional mood, faction membership and deficit-driven restock quests synchronize via typed state. Host mutations only; malicious host not prevented, never real-value rewards.
+  `snapshot()` and `restore(data)` give explicitly validated, layout-pinned game saves; compose with normal world.keep/save within existing budgets. `dispose()` removes the society. Caps: 2 societies × 8 actors, 8 slots, 7 memories, 4 relationships/reputations/items, 1 quest per actor. See [persistent NPC societies](../docs/PUMP-ENGINE-PERSISTENT-NPCS.md).
 - `gen.dungeon({ width, height, rooms })` returns `{ rows, rooms }` for `fx.tilemap(rows, { '#': { color, height } })`.
 - `gen.weather('rain'|'snow'|'fog'|'storm'|'clear')`. For rolling or procedural terrain use `kit.terrain`.
 - `hud.menu(title, ['Sword', 'Bow'], (index, item) => {})` (up to 5; keys and touch buttons; `hud.menu(null)` closes),
@@ -370,8 +474,12 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
   preference and calibrated scene exposure (0.25–4). Defaults are adaptive `auto`, ACES filmic tone mapping, sRGB output.
   The player's device-local Graphics selection can override the render tier without changing simulation or saves.
   `world.graphics.get()` reports the active tier and budgets, including pixel ratio, shadows, bloom and reduced motion;
-  `world.graphics.tier` and `world.graphics.reducedMotion` are convenient read-only presentation hints. Never use them
+  `world.graphics.tier` and `world.graphics.reducedMotion` are convenient read-only presentation hints.
+  (`world.graphics.profile`: `desktop`, `integrated` graphics, `mobile` or `software`, says what the picture is made on.) Never use them
   to decide score, hit detection, game time, collisions, movement, world layout, networking or any other shared rule.
+- On WebGPU, auto first draws up to 40% fewer pixels a side and rebuilds the full size from several frames, and lowers quality only when that does not help.
+- Auto aims for 60 frames a second on a desktop. Integrated graphics and phones try for 60 with fewer pixels, and give up shadows and detail only below 30.
+  When the game's own `update` takes most of a frame, quality stays, since lowering it would not help: `world.graphics.get().diagnostics.limitedBy` is then `'game'`, so make that code faster.
 - Auto starts from browser capabilities and adapts after sustained frame-pressure windows; low reduces resolution and
   omits shadow maps and bloom, balanced retains budgeted shadows and authored glow, high permits finer shadows,
   resolution and anti-aliasing for post-processing when applicable. These are budgets, not guaranteed FPS or GPU tiers.
@@ -441,6 +549,17 @@ With `ok: true` and a `warning`, the action succeeded but balances may be stale.
   atmospheric depth, authored landmarks and just enough surface detail to read from the normal camera. Make the game
   readable with bloom and shadows off. Test real screenshots and compact viewport without claiming native GPU speed.
 
+## `world.art`: one look for the whole game
+- `world.art.use('golden')` in setup sets sky, sun, fill, mist, exposure and finishing colours that belong together, the same on
+  strong and weak devices. Use it instead of `kit.sky`, `world.sky` and own sun or sky lights. Looks: `storybook`, `dream` (cel
+  shaded); `golden`, `overcast`, `alpine`, `desert`, `noir`, `neon`, `bunker` (physically based). `use(null)` ends the finishing.
+- Change a little, not all: `use('neon', { palette: { accent: 0x33aaff }, light: { fill: 1, mist: [20, 120] }, grade: { contrast, saturation,
+  brightness, warmth, vignette }, exposure, bloom })`. A finish applies to the picture, never to the HUD.
+- `art.material('base'|'secondary'|'accent'|'goal'|'danger', options)` and `art.color(role)`: build with these. Keep goal and danger for
+  what they say. The roles are those of the game's style note.
+- `art.fit(object, { strength: 0.5 })` brings a model or kit thing nearer to the look, for example in a model's `onLoad`.
+  `art.check()` lists plain colours that belong to no role.
+
 ## Curated visual assets, materials and modular interiors
 
 These APIs are optional and do not change existing games. The asset library is free for commercial use: pinned, same-origin CC0 model and image files load only when referenced. They are separate from a player's private asset library. Use exact stable IDs and match the requested art style; do not invent assets or assume the library contains every genre.
@@ -451,13 +570,16 @@ These APIs are optional and do not change existing games. The asset library is f
 - `world.surfaces.material('concrete'|'concreteStained'|'paintedSteel'|'rustedSteel'|'bareSteel'|'ceramicTile'|'rubberFloor'|'dampConcrete'|'safetyStripe', {wear, meters, detail, color, maps})` provides aged PBR material families. Use metre-scaled geometry with `world.surfaces.meterUV(geometry)` for box or plane geometry. Use the shared concrete scan where appropriate; original procedural maps provide a fallback. See the [industrial surface guide](../docs/INDUSTRIAL-SURFACES.md).
 - `world.interiorLighting.configure({preset:'facility', ambient, fog, exposure})` adds opted-in indoor fill, fog, environment lighting and bounded local practicals. `world.interiorLighting.fixture({at:[x,y,z], direction:[dx,dy,dz], style:'fluorescent'|'warm'|'emergency', intensity, range, shadow, visible})` creates a fixture object. `setPower(root,on)` controls a fixture's local presentation and `remove(root)` releases it; the runtime selects a few nearby light sources, never a light per decorative lamp. Use separate shared state for gameplay effects.
 - `world.facility.build({layout, at:[x,z], cellSize, height, seed, decorate})` builds modular connected interiors. Layout is an array of strings: `S` spawn, `C` corridor, `J` junction, `P` power, `R` storage, `L` lab, `E` exit, `.`/space void. The spawn cell is centered at `at`; all other cells are offset in metres. It returns `{root, anchors, spawn, exit, contains(x,z), remove(), stats}`. Walls/doorways have deterministic collision; set ground rules separately. `remove()` releases the build and its colliders.
+- `world.surfaces.material('brick'|'plaster'|'roofTile'|'asphalt'|'cobblestone'|'planks'|'floorboards'|'marble'|'carpet'|'bark'|'rock'|'soil'|'gravel'|'sand'|'snow'|'turf'|'leafLitter'|'gold'|'copper'|'chrome'|'glass', {color, wear, meters})` covers buildings, streets and land. `color` tints. Sizes are true when texture coordinates are in metres: `world.surfaces.meterUV(new THREE.PlaneGeometry(60, 60))`; for other shapes pass `meters: [w, h]`, the size one 0..1 of the coordinates covers. `world.surfaces.kinds` lists every kind.
+- `world.building.build({style:'cottage'|'townhouse'|'office'|'warehouse', at:[x,z], turn:0..3, size:[w,d], floors, seed, walls, color, interior, furnish, lights})` makes a realistic building one can enter: open door (on +z, turned by quarters), stairs when it has several floors and is at least 7 m deep, furnished rooms, windows, roof, collisions. All but `style` and `at` optional; `seed` varies colours and contents. Returns `{root, door:{outside,inside}, rooms:[{kind,floor,x,y,z,w,d}], footprint, contains(x,z,y), stats, remove()}`: put loot, people and goals at `rooms`. Set the ground first, and keep it flat under a building.
+- `world.nature.scatter({kinds:['oak','birch','pine','deadTree','bush','fern','rock','boulder','log','stump'], area:{x,z,r}|{x,z,w,d}, count, scale:[0.8,1.2], avoid:[building, {x,z,r}], seed, solid})` grows lifelike plants and stones that move in the wind and get simpler with distance. Trunks and stones are solid. Returns `{root, count, spots, remove()}`. Use one call for trees and one for undergrowth. For realistic scenes use these; for cartoon ones keep `world.kit`.
 - `world.graphics.configure({preserveArt:true})` is opt-in for a consistent palette, lighting and assets across quality tiers. Auto scales resolution, adjusts distant decorative LODs and caps shadow/effect budgets. `world.graphics.trackLOD(root,{levels:[{distance:0,object:near},{distance:30,object:far}]})` registers explicit silhouette-equivalent decorative representations; children belong directly to `root`. Never vary collisions, objectives, scores or shared rules by device quality. See the [adaptive art guide](../docs/PUMP-ENGINE-ADAPTIVE-ART.md).
 
 The `underground-facility` starting world demonstrates these pieces together with player movement, actual objectives and retry. It is a visual/functional reference slice, not a hardware performance certification, global illumination renderer or complete game generation guarantee.
 
 ## Opt-in large worlds (up to 1,000 square miles)
 
-New web projects already start in a bounded, streamed open field. For explicit open-world requests beyond or changing that foundation, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored.
+New web projects already start in a bounded, streamed open field. The built-in `world.largeWorld.openField()` configures the same collision, extent and coordinates across both backends while selecting compatible visuals. Native WebGPU uses the shared material contract; explicit premium shader-dependent scenes retain tested legacy WebGL until native ports exist. For explicit open-world requests beyond or changing that foundation, use `world.largeWorld.build({areaSquareMiles:1000,seed:47,chunkMeters:256,detailStep:4,viewRings:4,chunksPerUpdate:2})`. It returns one finite, deterministic world handle. The grid-snapped extent is at most 1,000 mi² (about 50.89 km per side); the default realizes 999.85 mi². Legacy small games are unchanged. The full map is not all resident or hand-authored. `horizon:4000` (1000 to 8000 metres, default 0) also draws the hills beyond the loaded chunks, on WebGPU only and only to look at; set `scene.fog` far enough away to see them.
 
 - `world.bounds` is not needed: use `terrain.bounds`, `terrain.contains(x,z)`, `terrain.heightAt(x,z)`, `terrain.chunkAt(x,z)`, `terrain.describeChunk(cx,cz)`, `terrain.stats()`, `terrain.dispose()`. Height samples and collision work whether or not graphics are resident. Keep positions in absolute metres. Camera/world positions remain 64-bit JS; tile meshes are local and only a bounded neighborhood is drawn.
 - `terrain.regions` lazily supplies authored/scattered props. Use `register({id,at:[x,z],kind:'tree'|'rock'|'box'|'marker'|'curated',size:[w,h,d],asset,solid,persistent})`, `scatter({id,kind,count,size,scale,biomes})`, `patch(id,{removed,activated,value})`, `snapshot()`, `restore(data)`, `stats()`. Only near colliders and bounded local visual groups exist; explicitly save the sparse snapshot with the game's own save logic and validate shared changes. Distant props are not globally simulated.
@@ -470,12 +592,27 @@ The `baseHeight` option (default 12 m, range –1000 to 1000) and `appearance` (
 The [large-world terrain](../docs/PUMP-ENGINE-LARGE-WORLD-TERRAIN.md), [regions](../docs/PUMP-ENGINE-LARGE-WORLD-REGIONS.md), [spatial precision](../docs/LARGE-WORLD-SPATIAL.md), [local interest](../docs/PUMP-ENGINE-LARGE-WORLD-INTEREST.md) and [expedition](../docs/PUMP-ENGINE-LARGE-WORLD-EXPEDITION.md) guides cover limits and examples.
 
 ## `world.fx`: rendering extras
-- `fx.water({ at, size, color, wave })`, `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
+- `fx.water({ at, size, color, wave, realistic })` (`realistic: true` adds ripples, gloss and the sky's reflection at low angles;
+  tune with `ripples`, `mirror` 0..1 and `sky` colour), `fx.light({ at, color, intensity, range, kind: 'spot', target })`.
+- `fx.water({ ..., surfaceEffects:true })` adds local player splashes and wakes only near that surface. For boats and other moving objects, use `fx.waterEffects.track(object,{level:0,width:1.2,minSpeed:.7,contactHeight:.65,contains:(x,z)=>true})` and stop the handle when done. `level` can be a function; use the real water boundary, not an unbounded function. Standalone `fx.waterEffects.splash({at:[x,y,z],strength:2})`, `ripple({at,radius,duration})`, and `stream({from,to,width,speed})` create bounded decorative surface, splash and waterfall accents. `waterEffects.stats()` reports budgets. They do not affect waves, flotation, collision or game RNG.
+- `terrain.edits.dig({at:[x,z],radius:12,depth:3})` and `sculpt({at,radius,depth})` edit the active large-world canonical height lattice. Dig always lowers; signed sculpt can raise or lower. The brush radius must be at least `detailStep`, at most `min(256,32*detailStep)`; one edit changes at most 16m vertically, with total ±64m per sample and 16,384 modified samples per world. Collision updates immediately; affected visual chunks rebuild within ordinary streaming budgets. No caves or overhangs. Save and validate `terrain.edits.snapshot()`, `restore(snapshot)`, `clear()`, `stats()` explicitly; synchronize only authoritative edits.
+- `fx.shallowWater.build({at:[x,z],cells:[24,24],cellMeters:2,conductivity:2,auto:false})` is a local finite-volume height-field flowing-water solver, not 3D liquid physics. `grid.fill(x,z,metres)` adds or drains a cell depth; `grid.step(1)` advances one 0.1s fixed step and samples actual terrain, including digs. `depthAt(x,z)`, `levelAt(x,z)` (negative infinity when dry), `flowAt(x,z)` (two-axis transport estimate), `snapshot()`, `restore(snapshot)`, `stats()`, `stop()`. Up to 4 grids of 48×48 cells; opt into `auto:true` for local decorative flooding or step on game authority. Existing fixed-level swimmers/boats are unchanged; callers must wire local water height to their logic.
+- `fx.roomSmoke.build({at:[x,y,z],size:[12,5,12],cells:[16,8,16],wind:[0,.2,0],auto:true})` creates a coarse local signed-distance field from actual solid AABBs and conservative occupancy. `room.inject([x,y,z],amount)`, `setWind([x,y,z])`, `impulse([x,y,z],{velocity:[x,y,z],radius:2})`, `step(n)` (0.1s fixed steps), `refresh()` after collider changes, `densityAt(x,y,z)`, `distanceAt(x,y,z)`, `occupiedAt(x,y,z)`, `blocksSegment(from,to)`, `stats()`, `stop()`. Up to 3 rooms, 4,096 voxels and 128 overlapping solid AABBs each. Smoke transport cannot cross occupied cells and uses bounded billboards, not volumetric lighting or physical smoke. Pass `collider: room` to `fx.emitter` to stop particles crossing room solids. See [water, terrain and room smoke](../docs/PUMP-ENGINE-WATER-TERRAIN-SMOKE.md).
 - `fx.emitter('fire'|'smoke'|'snow'|'rain'|'sparkle'|'embers'|'mist', { at, rate, color, size })` returns `{ at, stop() }`.
+  `many: true` allows storms: `rate` up to 40000 a second, for snow or rain over a wide `spread`. Needs WebGPU; otherwise it is an ordinary emitter.
 - `fx.lod([[0, near], [30, far]], { at })`, `fx.instances(geometry, material, count, (i) => ({ at, rot, scale }))`.
 - `fx.sprite(rows, { k: 'black', r: '#f33' }, { at, height })`: pixel art from strings; pass an array of frames to animate.
 - `fx.tilemap(['####', '#..#'], { '#': { color, height, solid } }, { at, tile })`: levels from strings.
-- `fx.post({ bloom, threshold })`: opt-in glow on bright things. It can be reduced or disabled by the display's quality tier.
+- `fx.post({ bloom, threshold, occlusion, bounce, reflect, haze, hazeTop })`: opt-in glow on bright things. `occlusion` 0..1 darkens corners and contact points, `bounce`
+  0..3 lets lit things lend their colour to what is near; `reflect` 0..1 mirrors what is on the
+  screen in polished flat floors (material roughness below 0.5) and in `fx.water`; `haze` 0..1 is mist that shows beams of the sun and of the nearest 8 lamps (0.02..0.15
+  outdoors, 0.3..0.8 in a room), thinning out up to the height `hazeTop`. All default to 0 and need WebGPU. With any of the last four, frames are added up, which smooths
+  edges and grain by itself. For these without glow pass `bloom: 0`.
+  Effects can be reduced or disabled by the display's quality tier.
+- `fx.probes({ at, size, spacing, strength })`: light that bounces through a room or building, WebGPU only. `at` is the middle and `size` the
+  metres of the box, `spacing` 1..3 for rooms. Call it at the end of setup, once walls and lamps are there; it is worked out in the first
+  seconds. Returns `{ bake(), stop() }`: call `bake()` after walls or lamps change (`interiorLighting.setPower` does so itself). At most 4 boxes.
+  Without WebGPU nothing is added, so keep enough fill light for the game to be playable.
 - `fx.impact({ at, color, radius, duration })` creates a short decorative contact ring and radial sparks, returning a `stop()`
   handle. Bounded shared pool. Use on actual hit, landing, reward or interaction events; no gameplay collision or score.
   Particle density respects the display quality and reduced-motion preference.
@@ -507,6 +644,9 @@ on the host or only after a local input).
 - `kit.path(points, {width=2.4, color})`
 - `kit.grass({count=900, area, avoid, color, scale})`, `kit.flowers({count=150, area, avoid, colors, scale})` -
   instanced, sway. Ponds, paths and buildings added later clear them.
+- `kit.meadow({density=6, reach=45, area, avoid, color, scale})`: thick grass around the camera wherever it goes, for
+  forests, fields and `world.largeWorld`. `density` is tufts per square metre near by (at most 30), `reach` metres (at most 120).
+  One is enough. Keeps off paths, water and buildings. Without WebGPU it becomes ordinary `kit.grass` near the middle. Only to look at.
 - `kit.tree({kind:'round'|'apple'|'pine'|'blossom'|'autumn'})`, `kit.bush({berries})`, `kit.rock()`
 - `kit.pond({at, radius=6, depth, color})`: digs the terrain and fills it. `kit.waterAt(x,z)` is the water
   height there, or `-Infinity`.
@@ -574,7 +714,11 @@ world.forgeEntity({ id: 'wolf-1', recipe: wolf, kind: 'wildlife', x: 6, z: -4, s
 - A message is at most 8 KB and a player sends at most 40 a second; the engine spaces its own, so never
   build your own networking loop on `send`.
 - Create geometry and materials once and reuse them; remove what you spawn (bullets, enemies).
-- Never loop without an end; keep lights under about 8 and meshes under about 1500 (use `InstancedMesh` for more).
+- Never loop without an end; about 60 point and spot lights without shadows are fine if each has a `range`
+  (without WebGPU only the 16 point and 8 spot lights that matter most to the view are drawn); meshes under about 1500 (use `InstancedMesh` for more).
+- A phone manages about 250 draws, 450,000 triangles, 12 bodies with bones and 4 lamps with shadows at once. Six or more solid things of the same shape
+  and look count as one draw, so repeat a few good pieces in several sizes and turns instead of making every one different.
+- Round shapes far away or small need 12 to 16 segments, not 64. Spend detail on what the player comes close to.
 - No `document`, `window`, `fetch`, images or fonts. WebRTC is removed, and parsing HTML or SVG from a string
   (`innerHTML`, `DOMParser`, `SVGLoader.parse`) is blocked: build shapes with `THREE.Shape` and geometry.
 
@@ -582,8 +726,13 @@ world.forgeEntity({ id: 'wolf-1', recipe: wolf, kind: 'wildlife', x: 6, z: -4, s
 Only for ids listed in `<library>`. All return at once and fill in when the file arrives; a wrong id shows nothing.
 - `world.model(id, { at: [x,z], y, rot, scale, height, solid = true, play, clips, add, onLoad })`: a Group standing on the
   ground, `height` metres tall. It moves like any object. `model.userData.play('Walk', fade)` switches its animation (part of a name will do)
+  A body with two arms and legs can also play what its file lacks: idle, walk, run, dance, cheer, sit, climb, swim, wave, punch and the other movements of people.
   (an idle clip starts by itself; `userData.clips` lists names once loaded). `clips: [otherId]` borrows animations from
-  another file made for the same skeleton. Use `add: false, solid: false` inside a `world.thing` `make`.
+  another file made for the same skeleton: `<library>` gives each skeleton a kind, and the kinds must be equal. It also
+  gives sizes in metres: pass a sensible `height` when the size is odd. Weak devices get a lighter copy by themselves; `detail: 'full'` keeps the whole one. `turn` (radians) and `up: 'z'` set a body straight
+  that looks sideways or lies down. `solid: 'shape'` gives walls that follow a still model, at most 32 boxes: for arches,
+  houses one can enter, tables, bridges, stairs. `pivot: 'file'` keeps the file's own origin (a door on its hinge).
+  Use `add: false, solid: false` inside a `world.thing` `make`.
 - `world.picture(id, { at, y, height })`: a picture that faces the camera. `world.texture(id, { repeat, pixels })`: a
   texture for a material's `map`.
 - `world.sound(id, { at })` plays a sound file; `world.audio.music(id)` loops one as music.
@@ -597,6 +746,24 @@ while the local player stands in it. `world.spawnPoint` is `{x, z, r}` or null. 
 ## Add-ons
 A block between \`//#addon name: Title\` and \`//#end name\` that exports \`addon_name\` with
 \`{ options, setup(world, options), update(world, dt, options) }\` runs beside the game. It must use only THREE and world.
+
+## Renderer
+Players get WebGPU where the browser has it and WebGL elsewhere; ordinary three.js materials look the same in both, and a game is tested on both.
+A game that uses `ShaderMaterial`, `onBeforeCompile`, `Points`, `clippingPlanes`, `transmission`, post-processing passes or the word `renderer` always
+gets WebGL, for everyone. Prefer the built-in materials, `world.fx.emitter` for particles and `world.fx.post` for glow. Never import `three/tsl` or `three/webgpu`.
+- Better on WebGPU, and never needed to play: more lamps at once, `fx.probes`, the `occlusion`, `bounce`, `reflect` and `haze` of `fx.post`, storms
+  (`many: true`), `kit.meadow`, far more plants and copies. Everyone must be able to see the way and the goal without them.
+- `renderer: 'webgl'` in the default export gives everyone WebGL. Only for a game that cannot be made to work on both.
+- `world.materials.effect(material, name, options)` gives a lit material (Standard, Physical, Toon, Lambert, Phong) an effect that
+  looks the same in both renderers, instead of a shader: `'wave'` {height, length, speed}, `'wind'` {strength, speed}, `'rim'`
+  {color, strength, power}, `'dissolve'` {amount 0..1, color, scale}. Several combine on one material. It returns
+  `{ material, set({...}), get(key), bind(key, read), unbind(key) }`; `set` is cheap enough for every frame. Wave needs geometry with enough segments.
+  `bind` automatically reads a numeric shader option from a game value (including a synchronized entity field) when the
+  renderer consumes it. For example `dissolve.bind('amount', () => 1 - door.state.hp / 100)` binds a damage effect to
+  an existing typed door entity. The read function must be pure and cheap; finite values are clamped to the recipe range,
+  invalid or throwing sources use the last explicitly configured value, and the returned function unbinds that particular
+  binding. This does not grant authority to change state, and is not a custom shader or compute interface.
+- `world.materials.check()` lists what in the scene one renderer could not draw, as `[{ where, why }]`.
 
 ## Testing without a browser (engine developers)
 `createWorld({ THREE, headless: true })` from `engine/runtime.js`, then `await game.setup(world)` and
@@ -642,4 +809,67 @@ Choose a coherent scene direction. The following are opt-in; old versions retain
 - **Atmosphere:** `world.atmospherics.configure({sunElevation,sunAzimuth,turbidity,cloudCover,wind,fogDensity,fogHeight,fogBase,fogColor})` installs a deterministic analytic sky, bounded procedural clouds and fog. Align lighting direction to sun. `world.atmospherics.fogMaterial(material)` opts a compatible standard material into approximate height haze; `unpatch(material)`. `world.atmospherics.disable()` removes owned sky/fog. `world.atmospherics.precipitation({type:'rain'|'snow'|'none',intensity,wind:[x,z],color})` uses a bounded camera-local visual effect; no gameplay or audio. `world.atmospherics.water({at:[x,y,z],width,length,color,roughness,ripple,depth})` returns local decorative dielectric water using Fresnel and analytic sky reflection. It does not implement dynamic scene reflections, swimming or fluid physics. Check exact options and limits in [atmospherics guide](../docs/PUMP-ENGINE-ATMOSPHERICS.md).
 - **Terrain:** `world.largeWorld.build({areaSquareMiles:1000,terrainBlend:{distance:120},vegetation:{density:56,rings:2,cellsPerUpdate:2}})` blends three real scanned PBR families in the near field, fades into existing terrain palette, and streams deterministic instanced grass cells. Do not use terrainBlend and a single surface together. Lower graphics tier reduces the local window; no colliders, shared state or random-game state change. Exclude roads, pads and water using up to 64 `vegetation.exclusions:[{at:[x,z],size:[width,length]}]` rectangles. See `terrain.stats()` for residency.
 - **Decals:** `world.decals.add({at:[x,y,z],normal:[0,1,0],size:[width,height],kind:'dirt'|'scuff'|'moss'|'impact',opacity:.8,rotation:0,lifetime:0,ground:false})` gives a bounded local visual decal handle; `world.decals.remove(handle)`, `clear()`, `stats()`. Ground-conforming decals sample deterministic terrain; use subtle controlled amounts; no gameplay authority.
-- **Humanoid animation:** `world.anim.configureLocomotion({enabled:true,walkSpeed:1.8,runSpeed:5.2,strideWalk:1.2,strideRun:2.2,footIK:true,motionMatch:true})` uses normalized gait weights, distance-driven stride phase, bounded baked pose matching and terrain-aware ankle/leg placement on built-in avatars. No full motion-capture database or root motion. `world.anim.twoBoneIK(upper,lower,end,target,{pole,minBend,maxBend,weight})` solves a valid direct custom skeletal chain; it changes visual bone rotations, not player collision. See [enhanced locomotion guide](../docs/animation-locomotion.md).
+- **Humanoid animation:** `world.anim.configureLocomotion({enabled:true,walkSpeed:1.8,runSpeed:5.2,strideWalk:1.2,strideRun:2.2,footIK:true,motionMatch:true})` uses normalized gait weights, distance-driven stride phase, bounded baked pose matching and terrain-aware ankle/leg placement on built-in avatars (on by default). No full motion-capture database or root motion. `world.anim.twoBoneIK(upper,lower,end,target,{pole,minBend,maxBend,weight})` solves a valid direct custom skeletal chain; it changes visual bone rotations, not player collision. See [enhanced locomotion guide](../docs/animation-locomotion.md).
+
+### Runtime spatial observations for creator wishes
+In Studio, open Diagnostics & settings, select Spatial, then Attach spatial observation to wish.
+This supplies Genie with a bounded sample of nearby actual world-axis object bounds and world matrices, registered movement solids (including invisible walls), and active rigid/sensor collider bounds. Visual vertices are measured where within the diagnostic budget; cached fallback envelopes are conservative. Bounds use engine world units and are rounded to 0.001 units. Matrix entries are column-major. A collider-only or hidden object can obstruct movement even if a screenshot does not show it. Sensor volumes do not block movement. Samples exclude player avatars, and do not enumerate continuous procedural terrain, every object, or hidden multiplayer authority state. The snapshot is attached only by the creator, to the exact draft playing at capture, and is untrusted descriptive input, not a gameplay or security authority.
+
+### Host-driven destruction and wind-reactive vegetation
+
+`world.destruction.box({id,at:[x,y,z],size:[width,height,depth],health:100,pieceHealth:25,color:0xbb9475,impactThreshold:12,impactDamageScale:1,onFracture})` creates an axis-aligned brittle box with an intact collision solid. IDs must be stable in every client setup; boxes are capped at 32 per world, dimensions at .25–20m, and HP at 10,000. The returned handle exposes `object`, `health`, `fractured`, `remaining`, `parts` (indexed fragment meshes and health), `damage(amount,pieceIndex=null)`, `reset()` (host only) and `dispose()` (local lifecycle). `world.destruction.impactAt(point,amount,tolerance=.06)` targets one solid within the stated tolerance; `impact(mesh,amount)` uses a known solid. Damage APIs return false to guests/spectators and reject invalid input. Call only after host-owned gameplay validates a contact; never expose `damage` directly as an unsolicited guest event. `onFracture({id,piece,remaining,object},world)` executes on the host, once per fracture; `piece:null` means primary break.
+
+The box's host-calculated fracture positions and eight chunk HP values are replicated; joining players and promoted hosts reconstruct the same solid debris. Each chunk can break again, removing its collider and producing local dust using the existing capped particle pool. Landings are deterministic settled pieces checked against the terrain and nearby solids, not continuous rigid-body fragment simulation or arbitrary mesh booleans. If a safe landing cannot be found, the fragment crumbles rather than creating an invisible obstruction. In `physics:true` games, host Rapier contacts from dynamic bodies above `impactThreshold` automatically apply bounded damage by solved normal impulse; resting contacts do not continuously deal damage. The host is a room peer, not a dedicated trusted server; these features do not prove ranked rewards or prevent a malicious host. For example:
+
+```js
+const crate=world.destruction.box({id:'supply-crate',at:[2,1,-4],size:[2,2,2],health:30,pieceHealth:8});
+// After a validated host-owned game collision with the crate:
+if(world.isHost)world.destruction.impactAt(hitPoint,12);
+// Or use physics:true and allow actual rigid-body contacts to break it.
+```
+
+The open-field starter now streams wind-reactive instanced grass on both renderer backends. Explicit terrain can use `vegetation:{rings:2,density:56,cellsPerUpdate:2,sway:.52,windSpeed:1}` (`sway`: 0–.85, `windSpeed`: 0–6). The portable material contract animates tips on the GPU and gently fades motion and scale near the outer ring, keeps conservative culling bounds, reduces local rings/amplitude on low quality, and freezes wind with reduced motion. No per-frame per-instance CPU rewrites, collision or network state. `terrain.vegetation.invalidate({minX,minZ,maxX,maxZ})` evicts touched visual cells for deterministic reseating after terrain edits; omit bounds to refresh all resident cells. The kit's trees and instanced distant woods also sway with a shared bounded shader; `world.kit.tree({wind:false})` preserves a static tree. Its trunk collider stays fixed. Shadows use the unbent legacy canopy silhouette; wind is small and purely visual.
+
+### World understanding (Studio diagnostics)
+Open Diagnostics → Spatial in the current playable draft. An explicit attachment to a wish can supply Genie with measured nearby geometry/solid/rigid bounds, frustum intersection (not occlusion), active non-player mixer clips and weights, live Rapier joint endpoint references and local anchors, cumulative fixed-category event counts and up to 16 recent event categories with frame numbers (never event text or player identifiers), and wall-clock update/draw submission/UI timings. The optional 9×9 local ground grid is a conservative stock-controller sample; it does not prove reachability, test jumps or model every collision/controller. Missing evidence is not evidence of absence. These untrusted draft-pinned observations cannot grant privileges, validate competitive results or change game state.
+
+For games that already have hand-authored navigation triangle geometry, register its static THREE.Mesh via `world.ai.setNavigationMesh(mesh)` (or null to clear). Diagnostics samples actual world-space triangles, reports the declared triangle count, and flags truncation. This is a diagnostic registration only; it does not bake or validate a navmesh, change the existing `world.ai.path` grid solver, or promise routes are traversable.
+
+## Premium game craft: opt-in authored assets, composition, movement and UI
+
+The following local helpers are available in every new world. They do not start network requests, change existing game rules or require a model provider. Use the original assets only where their form and style fit your project's art direction; a consistent custom style is equally valid.
+
+### Modular prop library — `world.props`
+
+- `world.props.list()` gives the original catalog (id, style family, category and description). Families:
+  - Highland: `ridge-arch`, `trail-lantern`, `field-pack`, `cedar`.
+  - Relay: `signal-pylon`, `relay-case`, `visor-helm`, `conduit-gate`.
+  - Tidal: `tide-arch`, `reef-fan`, `tide-buoy`, `shell-satchel`.
+- `world.props.make(id, {at:[x,z], y?, rot?, scale?, add:true})` returns a named group with cached PBR material geometries. Omit y to sample the ground; `add:false` creates an unattached local-origin group for attaching to actors/things. Rotation is radians and scale is uniform.
+- `world.props.batch(id, placements, {add:true})` draws 1–256 copies efficiently as one instanced mesh per prop material group. Placements use the same positions/scales/rotations. These are static decorative assets and have no automatic collision, damage, networking, animation or gameplay authority. Remove an old group before replacing it. Use `world.addSolid` or a distinct authored collider only where the gameplay actually calls for one; use `world.thing` to synchronize a movable object.
+- Do not dispose the shared geometries/materials on individual props. The world owns their shared resources; terminal teardown releases them.
+
+### Intentional scene composition — `world.levelcraft`
+
+- `world.levelcraft.recipes` lists `pilgrim-pass` (exploration), `signal-circuit` (course/relay) and `glasshouse-court` (quiet puzzle).
+- `world.levelcraft.plan(recipe,{seed?,origin?:[x,z],heading?,detail?:'low'|'balanced'|'high',colors?:[base,secondary,accent]})` gives a deterministic map. All route/start/objective/landmark/camera positions use world [x,z]; colors are numeric hex. Inspect `route`, `start`, `objective`, `landmark`, `sightline`, `beats`, `pockets` and `clearRadius` before placing actual goals and other objects.
+- `world.levelcraft.compose(recipe,options)` returns `{plan,object,dispose()}` with batched layered architecture and markings. Define terrain first; it samples existing ground, skips void, does not modify physics, place the player, create objectives or add collision data. The layout leaves its designed traversal/sight lines clear; add actual colliders only with care and verify them. Up to eight active compositions; dispose old ones.
+- Optional world.levelcraft.grade(plan,x,z) returns the plan's smooth terrain elevation. Author the ground geometry and matching world.ground function deliberately before composing; the helper never sets physics.
+- Aim to give the scene an identifiable landmark, deliberate open space and a clear start-to-goal route. Avoid overdecorating the path and do not force a recipe that does not fit.
+
+### Physical-feeling presentation — `world.motion`
+
+- `const actor = world.motion.actor({height:1, walkSpeed:2.5, runSpeed:6, mixer?, clips?})`: attach `actor.root` to your authored/replicated anchor and your existing model to `actor.visual`. Call `actor.locomotion(speed,{turn?,grounded?})` with actual speed and grounded state; it blends idle/walk/run/(optional air) clip weights where a mixer is supplied and deforms only the visual child. Use a documented engine mixer supporting `weight(name,value)` with authored clips. See `actor.weights` for normalized blend weights.
+- `actor.cue('launch'|'land'|'strike'|'collect'|'recoil',{strength:0..1})` plays a short authored pose envelope without altering hitboxes, position or timing. `actor.stop()` neutralizes and releases animation; `actor.dispose()` also detaches its root. Up to 48 active actors. Do not attach physics/colliders to the visual child.
+- `world.motion.camera('land'|'impact'|'launch',{strength:0..1})` adds brief reversible presentation displacement. Real camera aim and game state remain unchanged. Reduced motion disables secondary decorative movement and camera cues; gameplay feedback should remain readable without them.
+
+### Genre-led game interface — `world.ui`
+
+- `ui.theme('expedition'|'circuit'|'arena'|'noir')`: use a coherent type, shape and contrast preset rather than a generic overlay.
+- `ui.hud({section?,objective,stats:[{label,value,max?}]})`: compact objective/status panel, at most three stats, optional meters. Send real game values; stable readings avoid DOM churn.
+- `ui.menu({kind:'title'|'pause'|'result',eyebrow?,title,description?,actions:[{id,label,hint?}]}, id=>{ ... })`: up to four action buttons, actual keyboard, touch and menu gamepad navigation. Close with `ui.close()`; clear all with `ui.clear()`. `ui.notice(text,seconds?)` is a transient status readout. `ui.open` indicates menu state. Menus are presentation only: gameplay pause/retry/selection semantics must be implemented by your game, and other players must not be silently paused. Do not fabricate menus that look like a login or payments.
+- Use `world.hud` when you need existing action buttons, interaction prompts, map, or the declarative tester's text/bar observations. The tester can also observe visible UI fields using HUD keys ui:menu, ui:objective, ui:section, ui:stat:0/1/2 and ui:notice. Hidden HUD values beneath a menu are not reported. The themed UI is not a substitute for accessible, tested gameplay controls.
+
+### Playable reference
+
+The Last Signal starter (`games-templates/last-signal/game.js`) demonstrates these helpers together: a weathered relay outpost with a real co-op calibration objective, opening briefing, progression, feedback, result and replay. It uses only existing engine capabilities and original local procedural assets.

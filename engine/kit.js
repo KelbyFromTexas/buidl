@@ -3,6 +3,7 @@
 // Every factory takes exactly one number from world.rand() to seed its own details, so each player
 // builds the same world. Visual motion runs in onBeforeRender and never touches game state.
 
+import { describe } from './materials.js';
 import { createPeople } from './person.js';
 
 const TAU = Math.PI * 2;
@@ -12,6 +13,31 @@ const smooth = (a, b, v) => {
   const t = clamp((v - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
+
+// Far enough apart to tell at a glance once person.js has shaded them. SHIRTS below is for made characters.
+const PLAYER_SHIRTS = [0xe8353f, 0xff8a1f, 0xffd829, 0x3fbf4a, 0x22c9d6, 0x2f6bff, 0x9b4dff, 0xff77c8];
+
+// Given to whoever has no name (server/rooms.ts and auth.ts, createWorld and addPlayer, a test play), so not a name.
+const NO_NAME = new Set(['', 'Guest', 'Player', 'Tester']);
+
+/** What a player's own shirt is picked from: their name, so a friend who comes back wears it again, else their id. */
+export function shirtSeed(player) {
+  // Cut as cleanText in server/store.ts cuts it (control and direction marks become spaces, trim, 24 UTF-16 units,
+  // trim), so your own uncut name and the copy everyone else gets agree. Only then are inner spaces collapsed.
+  const name = String(player.name ?? '').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim()
+    .slice(0, 24).replace(/\s+/g, ' ').trim();
+  return NO_NAME.has(name) ? player.id : 'name:' + name;
+}
+
+/** The shirt of a player who chose no look: from shirtSeed alone, so everyone sees the same one. */
+export function shirtFor(id) {
+  const text = String(id);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); // stir, or ids one letter apart land together
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return PLAYER_SHIRTS[h >>> 29];
+}
 
 export function seeded(seed) {
   let a = Math.floor(seed * 4294967296) >>> 0;
@@ -57,15 +83,7 @@ export function toonStyle(THREE) {
     const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, toneMapped: false });
     const thickness = { value: width };
     m.userData.thickness = thickness;
-    m.onBeforeCompile = (shader) => {
-      shader.uniforms.outlineWidth = thickness;
-      if (deform) Object.assign(shader.uniforms, deform.uniforms);
-      shader.vertexShader = 'attribute vec3 onormal;\nuniform float outlineWidth;\n' + (deform?.head ?? '') +
-        shader.vertexShader.replace('#include <begin_vertex>',
-          `#include <begin_vertex>\n vec3 kitN = onormal;\n ${deform?.body ?? ''}\n transformed += kitN * outlineWidth;`);
-    };
-    m.customProgramCacheKey = () => (deform ? 'kit-outline-deform' : 'kit-outline');
-    return m;
+    return describe(m, 'outline', { width: thickness, ...deform });
   };
 
   /** Averages normals of coincident corners, so the outline shell stays closed on hard edges. */
@@ -179,25 +197,6 @@ export function toonStyle(THREE) {
   return style;
 }
 
-// Animals are one mesh each; legs, head, tail and wings move in the vertex shader.
-const DEFORM_HEAD = `
-attribute float aPart; attribute vec3 aPivot;
-uniform float uGait, uSwing, uHead, uWag, uFlap;
-vec3 kitTurn(vec3 v, vec3 axis, float a) { return v * cos(a) + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - cos(a)); }
-`;
-const DEFORM = (v, n) => `
-if (aPart > 0.5) {
-  vec3 axis = vec3(1.0, 0.0, 0.0); float a = 0.0;
-  if (aPart < 2.5) a = sin(uGait + (aPart - 1.0) * 3.14159) * uSwing;
-  else if (aPart < 4.5) a = sin(uGait + (4.0 - aPart) * 3.14159) * uSwing;
-  else if (aPart < 5.5) a = uHead;
-  else if (aPart < 6.5) { axis = vec3(0.0, 1.0, 0.0); a = uWag; }
-  else { axis = vec3(0.0, 0.0, 1.0); a = (aPart < 7.5 ? -1.0 : 1.0) * uFlap; }
-  ${v} = kitTurn(${v} - aPivot, axis, a) + aPivot;
-  ${n} = kitTurn(${n}, axis, a);
-}
-`;
-
 // ---------------------------------------------------------------- 5x7 letters for signs
 const FONT = Object.fromEntries(('A:ehhvhhh B:uhhuhhu C:ehggghe D:uhhhhhu E:vgguggv F:vgguggg G:ehgnhhf H:hhhvhhh I:e44444e ' +
   'J:72222ic K:hikokih L:ggggggv M:hrllhhh N:hpljhhh O:ehhhhhe P:uhhuggg Q:ehhhlid R:uhhukih S:fgge11u T:v444444 U:hhhhhhe ' +
@@ -230,6 +229,7 @@ export function createKit(world) {
   let terrain = null;
   const ponds = [];
   const pathList = []; // {mesh, lift}
+  const clearings = []; // {x, z, r} where plants were taken away
   const plants = new Set(); // {mesh, list: [[x, z]]} instanced grass and flowers
   let skyParts = null;
   let updateSky = null;
@@ -343,7 +343,7 @@ export function createKit(world) {
         boxes = solid(obj, spec.solids);
         cut = obj.rotation.y;
       }
-      if (spec.footprint !== false) footprints.add(print);
+      if (spec.footprint !== false) { footprints.add(print); changed(); }
       obj.updateWorldMatrix(true, true);
       for (const b of boxes) world.addSolid(b);
     };
@@ -351,7 +351,7 @@ export function createKit(world) {
     settlers.set(obj, enter);
     obj.addEventListener('added', enter);
     obj.addEventListener('removed', () => {
-      footprints.delete(print);
+      footprints.delete(print); changed();
       for (const b of boxes) world.removeSolid(b);
     });
     if (spec.clears) clearPlants(at[0], at[1], radius * spec.clears);
@@ -361,6 +361,8 @@ export function createKit(world) {
 
   /** Removes grass and flowers from a spot that something else has just taken. */
   function clearPlants(x, z, r) {
+    clearings.push({ x, z, r }); if (clearings.length > 4000) clearings.shift();
+    changed();
     const matrix = new THREE.Matrix4();
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (const { mesh: m, list } of plants) {
@@ -375,8 +377,11 @@ export function createKit(world) {
       if (changed) m.instanceMatrix.needsUpdate = true;
     }
   }
+  /** Meadows look at the land again. */
+  const changed = () => { for (const m of world.meadows ?? []) m.version++; };
   /** Keeps grass and flowers on the ground after the ground changes shape. */
   function reseatPlants() {
+    changed();
     const matrix = new THREE.Matrix4();
     for (const { mesh: m, list } of plants) {
       list.forEach(([x, z], i) => {
@@ -449,26 +454,7 @@ export function createKit(world) {
     // World-sized, derivative-filtered detail. No texture downloads, extra geometry or draw calls.
     // Legacy low tier retains baked color patches without fragment-noise hashes; preserveArt keeps the authored grain.
     const grain = { value: world.graphics?.tier === 'low' && !world.graphics?.preserveArt ? 0 : 1 };
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.kitGroundGrain = grain;
-      shader.vertexShader = 'varying vec2 kitGroundUV;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n kitGroundUV = position.xz;');
-      shader.fragmentShader = `varying vec2 kitGroundUV;
-uniform float kitGroundGrain;
-float kitGrain(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-  float a = fract(sin(dot(i,vec2(127.1,311.7)))*43758.5453);
-  float b = fract(sin(dot(i+vec2(1,0),vec2(127.1,311.7)))*43758.5453);
-  float c = fract(sin(dot(i+vec2(0,1),vec2(127.1,311.7)))*43758.5453);
-  float d = fract(sin(dot(i+vec2(1,1),vec2(127.1,311.7)))*43758.5453);
-  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-}
-` + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-  if (kitGroundGrain > 0.5) {
-    float detailFade = 1.0 - smoothstep(0.2, 0.9, max(fwidth(kitGroundUV.x), fwidth(kitGroundUV.y)) * 5.0);
-    if (detailFade > 0.0) diffuseColor.rgb *= 1.0 + (kitGrain(kitGroundUV * 5.0) - 0.5) * 0.13 * detailFade;
-  }`);
-    };
-    material.customProgramCacheKey = () => 'kit-ground-detail-v2';
+    describe(material, 'ground', { grain });
     const land = new THREE.Mesh(geo, material);
     land.receiveShadow = true;
     land.name = 'terrain';
@@ -544,12 +530,20 @@ float kitGrain(vec2 p) {
     reseatPlants();
   }
 
+  // One set of shader uniforms per world, with no CPU pose updates and no
+  // coupling to the fixed trunk collider. Geometry bounds include the bend.
+  let stillTreeTime=0;
+  const treeTime={get value(){if(!world.graphics?.reducedMotion)stillTreeTime=Number.isFinite(world.time)?world.time:0;return stillTreeTime;}};
+  const treeAmount={get value(){return world.graphics?.tier==='low'?.025:world.graphics?.tier==='balanced'?.055:.085;}};
+  const treeWindMaterial=instanced=>cached('tree-wind:'+instanced,()=>describe(toon(0xffffff,{vertexColors:true}),'treeWind',{time:treeTime,amount:treeAmount,instanced}));
+  const treeWindLine=()=>cached('tree-wind-line',()=>describe(style.outline(.045),'treeWind',{time:treeTime,amount:treeAmount,instanced:false}));
+
   /** A far ring of trees on the outer hills, instanced so it costs two draw calls. */
   function woods(size, rand) {
     const dummy = new THREE.Object3D();
     for (const kind of ['round', 'pine']) {
       const count = 90;
-      const trees = new THREE.InstancedMesh(treeGeometry(kind, 0), style.painted, count);
+      const trees = new THREE.InstancedMesh(treeGeometry(kind, 0), treeWindMaterial(true), count);
       for (let i = 0; i < count; i++) {
         const a = ((i + rand()) / count) * TAU, d = size * (0.47 + rand() * 0.3);
         const x = Math.cos(a) * d, z = Math.sin(a) * d;
@@ -653,7 +647,7 @@ float kitGrain(vec2 p) {
   function sky(o = {}) {
     const top = o.top ?? 0x3f9dff, bottom = o.bottom ?? 0xd4f1ff;
     world.sky(top, bottom);
-    scene.fog = new THREE.Fog(bottom, 80, 290);
+    scene.fog = new THREE.Fog(bottom, o.fog?.[0] ?? 80, o.fog?.[1] ?? 290);
     if (skyParts) {
       const disposed = new Set();
       for (const part of skyParts) {
@@ -671,9 +665,11 @@ float kitGrain(vec2 p) {
     const count = o.clouds === false ? 0 : typeof o.clouds === 'number' ? (Number.isFinite(o.clouds) ? clamp(Math.floor(o.clouds), 0, 60) : 22) : 22;
 
     const light = o.light ?? 1;
-    const hemi = new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25 * light);
-    const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, 2.15 * light);
-    sun.position.set(22, 34, 18);
+    const hemi = new THREE.HemisphereLight(o.fill ?? 0xdcefff, o.ground ?? 0x8fae5a, (o.fillLight ?? 1.25) * light);
+    const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, (o.sunLight ?? 2.15) * light);
+    const from = new THREE.Vector3(22, 34, 18); // where the light comes from
+    if (o.sunFrom) { const far = from.length(); from.fromArray(o.sunFrom); from.y = Math.max(from.y, 1); from.setLength(far); }
+    sun.position.copy(from);
     sun.castShadow = true;
     sun.userData.graphicsShadow = true;
     const shadowSize = world.graphics?.tier === 'balanced' ? 1024 : 2048;
@@ -691,15 +687,18 @@ float kitGrain(vec2 p) {
       vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
       fragmentShader: 'uniform vec3 color; varying vec2 vUv; void main(){float d=length(vUv-0.5)*2.0;float a=pow(max(0.0,1.0-d),3.0)*0.42;gl_FragColor=vec4(color,a);\n#include <colorspace_fragment>\n}',
     }));
+    describe(halo.material, 'halo', halo.material.uniforms);
     // The visible sun and its directional light share a direction, so shadows agree with the sky.
     glow.position.copy(sun.position).normalize().multiplyScalar(330);
     glow.lookAt(0, 0, 0);
     halo.position.copy(glow.position);
     halo.quaternion.copy(glow.quaternion);
-    heaven.add(glow, halo);
+    if (o.disk === false) glow.scale.setScalar(1e-4); // still drawn: it moves the sky along
+    heaven.add(glow);
+    if (o.disk !== false) heaven.add(halo);
 
     const drift = new THREE.Group();
-    const cloudMat = count ? new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false }) : null;
+    const cloudMat = count ? new THREE.MeshBasicMaterial({ color: o.cloud ?? 0xffffff, vertexColors: true, fog: false, toneMapped: false }) : null;
     const dummy = new THREE.Object3D();
     for (let v = 0; v < Math.min(2, count); v++) {
       const clouds = new THREE.InstancedMesh(cloudGeometry(rand), cloudMat, Math.floor((count + 1 - v) / 2));
@@ -727,7 +726,7 @@ float kitGrain(vec2 p) {
       const texel = 64 / sun.shadow.mapSize.x;
       const x = Math.round((eye.x + ahead.x * 14) / texel) * texel, z = Math.round((eye.z + ahead.z * 14) / texel) * texel;
       sun.target.position.set(x, 0, z);
-      sun.position.set(x + 22, 34, z + 18);
+      sun.position.set(x + from.x, from.y, z + from.z);
       sun.target.updateMatrixWorld();
       sun.updateMatrixWorld();
       heaven.updateMatrixWorld(true);
@@ -776,7 +775,11 @@ float kitGrain(vec2 p) {
           }
         }
       }
-      return shadeNature(b.build());
+      const geo=shadeNature(b.build());
+      // Maximum wind bend < 0.25m on the tallest kit canopy. Keep GPU/CPU
+      // culling conservative at screen edges; collisions use the trunk box.
+      geo.boundingBox.expandByScalar(.35);geo.boundingSphere.radius+=.35;
+      return geo;
     });
   }
   function tree(o = {}) {
@@ -785,7 +788,7 @@ float kitGrain(vec2 p) {
     const kind = o.kind ?? kinds[Math.floor(rand() * kinds.length)];
     const variant = Math.floor(rand() * 3);
     const g = new THREE.Group();
-    const m = mesh(treeGeometry(kind, variant), { outline: 0.045 });
+    const m = mesh(treeGeometry(kind, variant), o.wind===false ? {outline:.045} : {outline:.045,material:treeWindMaterial(false),line:treeWindLine()});
     g.add(m);
     const size = 0.88 + rand() * 0.3;
     m.scale.setScalar(size);
@@ -849,20 +852,13 @@ float kitGrain(vec2 p) {
     return out;
   }
   /** Sways the tops of instanced plants in the vertex shader. */
-  function swaying(material, amount) {
+  function swaying(material, amount, upright = false) {
     const time = { value: 0 };
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.kitTime = time;
-      shader.vertexShader = 'uniform float kitTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec3 root = instanceMatrix[3].xyz;
-        float w = sin(kitTime * 1.9 + root.x * 0.45 + root.z * 0.3) + 0.4 * sin(kitTime * 3.7 + root.z);
-        transformed.xz += w * ${amount.toFixed(3)} * position.y;`);
-    };
-    material.customProgramCacheKey = () => 'kit-sway' + amount;
+    describe(material, 'sway', { time, amount: { value: amount }, upright });
     return time;
   }
   function instanced(geo, material, list, rand, o) {
-    const time = swaying(material, o.sway);
+    const time = swaying(material, o.sway, o.upright);
     const m = new THREE.InstancedMesh(geo, material, list.length);
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
@@ -916,7 +912,13 @@ float kitGrain(vec2 p) {
   function grass(o = {}) {
     const rand = local();
     const count = clamp(o.count ?? 900, 1, 5000);
-    const geo = cached('grass', () => {
+    const m = instanced(tuft(), toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale, upright: true });
+    m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
+    world.add(m);
+    return m;
+  }
+  function tuft() {
+    return cached('grass', () => {
       const position = [], normal = [], color = [];
       const low = new THREE.Color(0x66bb38), high = new THREE.Color(0xb4ea5c);
       const mid = low.clone().lerp(high, 0.6);
@@ -936,16 +938,42 @@ float kitGrain(vec2 p) {
       g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
       return g;
     });
-    const m = instanced(geo, toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale });
-    // blades seen from behind would flip their up normal and go dark
-    const compile = m.material.onBeforeCompile;
-    m.material.onBeforeCompile = (shader) => {
-      compile(shader);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);');
-    };
-    m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
-    world.add(m);
-    return m;
+  }
+  /** Dense grass around the camera, wherever it goes. Needs WebGPU; otherwise it is ordinary grass. */
+  function meadow(o = {}) {
+    const g = new THREE.Group();
+    g.name = 'Meadow'; g.userData.scenery = true;
+    const density = clamp(Number(o.density) || 6, 0.2, 30), reach = clamp(Number(o.reach) || 45, 10, 120);
+    const all = o.area === undefined, a = all ? { x: 0, z: 0, w: terrain?.span ?? 60, d: terrain?.span ?? 60 } : areaOf(o.area, o.at, 30);
+    if (world.renderer?.backend?.isWebGPUBackend !== true) {
+      // fewer, near the middle, where they do most
+      const w = Math.min(a.w ?? Infinity, 80), d = Math.min(a.d ?? Infinity, 80), land = a.r === undefined ? w * d : Math.PI * a.r ** 2;
+      const m = grass({ ...o, area: a.r === undefined ? { x: a.x, z: a.z, w, d } : a, count: Math.min(4000, Math.round(land * density * 0.4)) });
+      g.add(m); world.add(g);
+      return g;
+    }
+    const from = { value: new THREE.Vector2() }, time = { value: 0 };
+    const material = toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide });
+    describe(material, 'meadow', { time, from, amount: { value: 0.22 } });
+    const avoid = circles(o.avoid), whole = all && !terrain; // a streamed world has no end here
+    const wish = { object: g, geometry: tuft(), material, density, reach, scale: clamp(Number(o.scale) || 1, 0.1, 5), seed: Math.floor(local()() * 1e9), from, version: 0, height: groundY,
+      /** How far a spot is from what keeps grass away; below zero there is none. */
+      clear(X, Z, half) {
+        const near = [...footprints, ...avoid].map((f) => ({ x: f.x, z: f.z, r: f.r + 0.15 })).concat(clearings, ponds.map((p) => ({ x: p.x, z: p.z, r: p.r })))
+          .filter((f) => Math.abs(f.x - X) < half + f.r + 1 && Math.abs(f.z - Z) < half + f.r + 1);
+        return (x, z) => {
+          let d = whole ? 1 : a.r === undefined ? Math.min(a.w / 2 - Math.abs(x - a.x), a.d / 2 - Math.abs(z - a.z)) : a.r - Math.hypot(x - a.x, z - a.z);
+          for (const f of near) d = Math.min(d, Math.hypot(x - f.x, z - f.z) - f.r);
+          return clamp(d, -1, 1);
+        };
+      } };
+    // on the group, and before its tufts: those are made by the renderer
+    const tick = () => { if (!world.graphics?.reducedMotion) time.value = world.time; };
+    wish.tick = tick;
+    g.addEventListener('removed', () => { const i = world.meadows.indexOf(wish); if (i >= 0) world.meadows.splice(i, 1); });
+    g.addEventListener('added', () => { if (!world.meadows.includes(wish)) world.meadows.push(wish); });
+    world.add(g);
+    return g;
   }
 
   // ---------------- built things ----------------
@@ -1375,14 +1403,8 @@ float kitGrain(vec2 p) {
     });
     const uniforms = { uGait: { value: 0 }, uSwing: { value: 0 }, uHead: { value: 0 }, uWag: { value: 0 }, uFlap: { value: 0 } };
     const skin = toon(0xffffff, { vertexColors: true });
-    skin.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
-      shader.vertexShader = DEFORM_HEAD + shader.vertexShader
-        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n vec3 kitP = position;\n ${DEFORM('kitP', 'objectNormal')}`)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = kitP;');
-    };
-    skin.customProgramCacheKey = () => 'kit-animal';
-    const line = style.outline(0.028, OUTLINE, { uniforms, head: DEFORM_HEAD, body: DEFORM('transformed', 'kitN') });
+    describe(skin, 'animal', uniforms);
+    const line = style.outline(0.028, OUTLINE, uniforms);
     const body = mesh(geo, { material: skin, line, receive: false });
     body.frustumCulled = false; // legs and head move outside the resting bounds
     body.children[0].frustumCulled = false;
@@ -1514,7 +1536,10 @@ float kitGrain(vec2 p) {
   }), { outline: 0.02, receive: false }));
   /** The body a player has unless the game gives them another: skinned, with `userData.rig` to move it. */
   function avatar(player = {}) {
-    return person(player.avatar);
+    const look = player.avatar;
+    const chosen = ['color', 'skin', 'hair', 'pants'].some((k) => look?.[k] != null) || (look?.hat && look.hat !== 'none');
+    // nothing picked on the profile page: a shirt of their own, only to draw with (never saved or sent)
+    return person(chosen || player.id == null ? look : { color: shirtFor(shirtSeed(player)) });
   }
 
   function ball(o = {}) {
@@ -1726,6 +1751,7 @@ float kitGrain(vec2 p) {
     rock,
     flowers,
     grass,
+    meadow,
     fence,
     barn,
     house,

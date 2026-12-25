@@ -1,5 +1,5 @@
 // "Show me how": points an arrow at the real buttons, one at a time, and moves on when the thing was really done.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { auth, type Config } from './auth.ts';
 import { Cubes, type CubeState } from './Cubes.tsx';
@@ -34,16 +34,142 @@ export default function Tour({ config }: { config: Config }) {
   return status === 'new' ? <Hello /> : <Guide genie={config.genie !== 'off'} />;
 }
 
+/** The first card starts closed on a window lower than this. */
+const SHORT = '(max-height: 719.98px)';
+/** The questions, idea boxes, main buttons and the words under "Play now": the round button is never on these, however
+ *  far the page is scrolled. Those words are empty until the worlds have loaded, and empty they reserve nothing. */
+const MAIN = '#landing-title, .landing-hero-start label, .landing-hero-start textarea, .landing-hero-hint, .landing-hero-actions .button,'
+  + ' #landing-play-note:not(:empty), .sitewide-composer-prompt > span, .sitewide-create textarea, .sitewide-launch-submit button, .sitewide-quickstart button';
+/** Everything the greeting leaves clear on the first screen. */
+const NEEDED = `${MAIN}, .landing-hero-coin button, .landing-hero-examples button, .sitewide-world-preview`;
+/** Where the page is one narrow or low column, so whatever is further down scrolls through the corner. */
+const NARROW = '(max-width: 700px), (max-height: 520px)';
+const ROUND = 48;
+
+type Box = { left: number; right: number; top: number; bottom: number };
+type Thing = Box & { main: boolean };
+/** Where those things are on the first screen, however far the page is scrolled now. */
+const needed = (): Thing[] => [...document.querySelectorAll(NEEDED)].map((el) => {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY, main: el.matches(MAIN) };
+}).filter((r) => r.right > r.left && r.bottom > r.top);
+const hit = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+/** A box of this size in the bottom right corner. */
+const corner = (width: number, height: number, right: number, bottom: number): Box => {
+  const r = document.documentElement.clientWidth - right, b = innerHeight - bottom;
+  return { left: r - width, right: r, top: b - height, bottom: b };
+};
+const roundAt = (lift: number) => corner(ROUND, ROUND, 12, 16 + lift);
+
+/** How far up the round button goes to cover nothing on the first screen, or null when no place there is free. */
+function freeLift(things: Thing[]): number | null {
+  const header = document.querySelector('#root > header')?.getBoundingClientRect().height ?? 0;
+  for (let lift = 0; ;) {
+    const box = roundAt(lift);
+    if (lift && box.top < Math.max(80, header)) return null; // never up into the header
+    const under = things.filter((t) => hit(box, t));
+    if (!under.length) return lift;
+    lift = innerHeight - Math.min(...under.map((t) => t.top)) + 8 - 16;
+  }
+}
+
+/** Whether the round button may be seen now. It never moves for scrolling; it only waits until what is under it has gone by. */
+function roundShows(things: Thing[], lift: number | null, seen: boolean) {
+  const box = roundAt(lift ?? 0);
+  const column = things.filter((t) => t.main && t.left < box.right && t.right > box.left);
+  // at the top of the page, and down to where something main reaches it
+  if (lift !== null && (!matchMedia(NARROW).matches || column.every((t) => t.bottom <= box.top || t.top - scrollY >= box.bottom))) return true;
+  // after that, once the last of them has gone past: it appears once, and stays
+  if (!column.every((t) => t.bottom - scrollY <= box.top)) return false;
+  return seen || !things.some((t) => hit(box, { ...t, top: t.top - scrollY, bottom: t.bottom - scrollY }));
+}
+
+/** The greeting: a card where there is room for it, else a round button that opens it. */
 function Hello() {
+  const [hand, setHand] = useState<'open' | 'closed' | null>(null); // what the person asked for
+  const [room, setRoom] = useState<boolean | null>(null); // null: not measured yet
+  const [lift, setLift] = useState(0); // how far the round button moved up, off something needed
+  const [shows, setShows] = useState(false); // false while there is no place for the round button
+  const seen = useRef(''); // the page and width it has appeared on after scrolling
+  const card = useRef<HTMLElement>(null);
+  const round = useRef<HTMLButtonElement>(null);
+  const size = useRef<[number, number, number, number]>(null);
+  const open = hand ? hand === 'open' : room === true;
+  const unmeasured = !hand && room === null;
+
+  // Pages load in pieces and windows change size, so look again and again.
+  useEffect(() => {
+    const short = matchMedia(SHORT);
+    const check = () => {
+      const c = card.current;
+      if (c) {
+        const css = getComputedStyle(c);
+        size.current = [c.offsetWidth, c.offsetHeight, parseFloat(css.right) || 0, parseFloat(css.bottom) || 0];
+      }
+      if (!document.querySelector('#root > main') || document.querySelector('[data-route-loading="true"]')) return;
+      const things = needed();
+      // a card somebody is using is not taken away from under them
+      if (!c?.contains(document.activeElement)) {
+        if (short.matches) setRoom(false);
+        else if (size.current) {
+          const box = corner(...size.current);
+          if (matchMedia(NARROW).matches) box.top -= 16; // as a bar across a phone, it must not crowd the last thing above it
+          setRoom(!things.some((t) => hit(box, t)));
+        }
+      }
+      const up = freeLift(things);
+      const page = `${innerWidth} ${location.pathname}`;
+      // nor is the button somebody has reached with the keyboard
+      const show = round.current === document.activeElement && !!round.current || roundShows(things, up, seen.current === page);
+      if (show && scrollY > 0) seen.current = page;
+      setLift(up ?? 0);
+      setShows(show);
+    };
+    // Phones change only the height as their bars and keyboard come and go: the card keeps its size then,
+    // and measuring again from nothing would make the greeting blink and drop the focus.
+    let width = innerWidth, frame = requestAnimationFrame(check);
+    const soon = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(check);
+    };
+    const resized = () => {
+      if (innerWidth !== width) { width = innerWidth; size.current = null; }
+      if (!size.current && !short.matches) setRoom(null);
+      soon();
+    };
+    const timer = setInterval(check, 300);
+    addEventListener('resize', resized);
+    addEventListener('scroll', soon, { passive: true });
+    short.addEventListener('change', resized);
+    return () => { clearInterval(timer); cancelAnimationFrame(frame); removeEventListener('resize', resized); removeEventListener('scroll', soon); short.removeEventListener('change', resized); };
+  }, []);
+
+  // Only what the person did moves the focus: into the card they opened, back to the button they closed it to.
+  useEffect(() => {
+    if (hand === 'open') card.current?.querySelector<HTMLElement>('.primary')?.focus({ preventScroll: true });
+    if (hand === 'closed') round.current?.focus({ preventScroll: true });
+  }, [hand]);
+  // closed by hand, it gives the focus back to the button, so the button has to be there
+  const close = () => { setShows(true); setHand('closed'); };
+
+  if (!open && !unmeasured) return (
+    <button ref={round} type="button" className="tour-genie" aria-label="Need a hand?" title="Need a hand?" data-away={shows ? undefined : ''} style={{ '--lift': `${lift}px` } as CSSProperties} onClick={() => setHand('open')}>
+      <Cubes size={28} state="happy" />
+    </button>
+  );
   return (
-    <aside className="tour-card tour-hello" aria-label="Welcome">
-      <Cubes size={76} state="happy" />
-      <h2>Hi! I’m Genie.</h2>
-      <p>Do you want to make your own game? I will show you where to press. It’s easy!</p>
+    <aside ref={card} className="tour-card tour-welcome" aria-label="Welcome" style={unmeasured ? { visibility: 'hidden' } : undefined}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}>
+      <Cubes size={34} state="happy" />
+      <div>
+        <h2>Hi! I’m Genie.</h2>
+        <p>Shall I show you how to make a game?</p>
+      </div>
       <div className="tour-buttons">
-        <button className="primary large" onClick={startTour}>Yes, show me!</button>
+        <button className="primary" onClick={startTour}>Yes, show me!</button>
         <button className="quiet" onClick={() => setTour({ status: 'off' })}>No thanks</button>
       </div>
+      <button type="button" className="quiet tour-close" aria-label="Close" onClick={close}>×</button>
     </aside>
   );
 }

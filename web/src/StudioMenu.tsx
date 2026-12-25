@@ -24,8 +24,8 @@ const BUILD: [MenuPick & keyof typeof ICONS, string][] = [['edit', 'Edit world']
 const PROJECT: [MenuPick, string, boolean?][] = [['builders', 'Builders'], ['board', 'Wish board'], ['multiplayer', 'Multiplayer', true], ['details', 'Details', true], ['community', 'Community', true], ['token', 'Token', true], ['budget', 'Budget', true]];
 
 /** Everything that is not playing or wishing. It is out of sight until asked for, so the game has the whole screen. */
-export function StudioMenu({ game, owner, playing, players, open, paused, canPublish, canTest, here, onPick, onPause, onRestart, onClose, children }: {
-  game: Game; owner: boolean; playing?: number; players: number; open: string; paused: boolean; canPublish: boolean; canTest: boolean; here: ReactNode;
+export function StudioMenu({ corner, game, owner, playing, players, open, paused, canPublish, canTest, unsaved, here, onPick, onPause, onRestart, onClose, children }: {
+  corner: boolean; game: Game; owner: boolean; playing?: number; players: number; open: string; paused: boolean; canPublish: boolean; canTest: boolean; unsaved: boolean; here: ReactNode;
   onPick(what: MenuPick): void; onPause(): void; onRestart(): void; onClose(): void; children: ReactNode;
 }) {
   const box = useRef<HTMLElement>(null);
@@ -44,7 +44,7 @@ export function StudioMenu({ game, owner, playing, players, open, paused, canPub
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); window.removeEventListener('blur', blur); };
   }, []);
   return (
-    <section id="studio-menu" className="studio-menu" aria-label="Studio menu" ref={box} tabIndex={-1}>
+    <section id="studio-menu" className={`studio-menu${corner ? ' from-corner' : ''}`} aria-label="Studio menu" ref={box} tabIndex={-1}>
       <header>
         <strong>{game.title}</strong>
         <small>Draft v{game.draft} · Playing {playing ? `v${playing}` : '—'} · {game.live === null ? 'Not published' : `Published v${game.live}`}{players > 0 ? ` · ${players} playing` : ''}</small>
@@ -52,13 +52,17 @@ export function StudioMenu({ game, owner, playing, players, open, paused, canPub
         {owner && <button className="primary" data-tour="publish" disabled={!canPublish} onClick={() => onPick('release')}>{game.live === game.draft ? 'Published' : 'Publish'}</button>}
       </header>
       <div className="studio-menu-tools" role="group" aria-label="Build">
-        {BUILD.map(([d, label]) => <button key={d} data-tour={d === 'edit' ? 'edit' : undefined} aria-pressed={open === d} onClick={() => onPick(d)}><Icon name={d === 'edit' && open === d ? 'play' : d} />{d === 'edit' && open === d ? 'Play' : label}</button>)}
+        {BUILD.map(([d, label]) => {
+          const lost = d === 'code' && unsaved;
+          return <button key={d} data-tour={d === 'edit' ? 'edit' : undefined} aria-pressed={open === d} aria-label={lost ? 'Code, not saved' : undefined} onClick={() => onPick(d)}><Icon name={d === 'edit' && open === d ? 'play' : d} />{lost ? <span className="code-unsaved">Code <small><span aria-hidden="true">● </span>not saved</small></span> : d === 'edit' && open === d ? 'Play' : label}</button>;
+        })}
         <Link className="button" href={`/forge?game=${game.id}`}><Icon name="forge" />Forge</Link>
-        <button aria-pressed={open === 'test'} disabled={!canTest} onClick={() => onPick('test')}><Icon name="test" />Test it</button>
+        <button aria-pressed={open === 'test'} disabled={!canTest} onClick={() => onPick('test')}><Icon name="test" />Test my game</button>
         <button onClick={onPause}><Icon name={paused ? 'play' : 'pause'} />{paused ? 'Resume' : 'Pause'}</button>
         <button onClick={onRestart}><Icon name="restart" />Restart</button>
       </div>
       <div className="studio-menu-tools" role="group" aria-label="Project">
+        {game.live !== null && <button aria-pressed={open === 'release'} onClick={() => onPick('release')}>Share</button>}
         {PROJECT.filter(([, , mine]) => owner || !mine).map(([d, label]) => <button key={d} aria-pressed={open === d} onClick={() => onPick(d)}>{label}</button>)}
       </div>
       {children}

@@ -144,6 +144,7 @@ describe('shared hosting', () => {
       await studio.getByLabel('Players per room').fill('6');
       await studio.getByRole('button', { name: 'Save hosting' }).click();
       await studio.getByText('Saved.').waitFor();
+      await studio.getByText('Playing now', { exact: true }).waitFor();
 
       const first = await open();
       await first.goto(`${s.appOrigin}/p/${id}`);

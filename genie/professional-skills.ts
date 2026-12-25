@@ -19,7 +19,7 @@ export type CatalogSkill = Skill & { discipline: Discipline };
 export type SkillCatalog = { skills: readonly CatalogSkill[]; fingerprint: string };
 
 // Keep retrieval predictable and inexpensive. Change this version when the selection logic changes.
-export const SKILL_VERSION = 1;
+export const SKILL_VERSION = 2;
 export const MAX_SELECTED_SKILLS = 6;
 export const MAX_SKILL_GUIDANCE_BYTES = 9_500;
 const PACK_MAX_BYTES = 250_000;
@@ -80,7 +80,21 @@ export function loadSkillCatalog(): Promise<SkillCatalog> {
   }).catch(err => { catalog = undefined; throw err; });
 }
 
-const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// Words that end in s but are not plurals (words ending ss, us or is, such as boss, bonus and tennis, never are).
+const KEEP_S = new Set(['physics','canvas','atlas','lens','news','series','species']);
+const PLURALS = new Map(Object.entries({ quizzes:'quiz', buses:'bus', heroes:'hero', zombies:'zombie', movies:'movie', cookies:'cookie', genies:'genie', menus:'menu', caches:'cache', headaches:'headache', avalanches:'avalanche', axes:'axe' }));
+/** One simple English word to its singular. Both the wish and the triggers go through it, so either form matches. */
+export function singular(word: string): string {
+  const known = PLURALS.get(word);
+  if (known) return known;
+  if (word.length < 4 || !word.endsWith('s') || /(?:ss|us|is)$/.test(word) || KEEP_S.has(word)) return word;
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
+  return word.slice(0, /(?:ss|x|ch|sh)es$/.test(word) ? -2 : -1);
+}
+const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').split(/[^a-z0-9]+/).filter(Boolean).map(singular).join(' ');
+// "60 fps", "improve the fps" or "fps drops" is frame rate, not the shooter genre.
+const FRAME_RATE = /\b(?:\d+|low|higher|high|better|stable|steady|smooth|smoother|max|good|bad|improve|increase|boost|fix|with) fps\b|\b(?:the|my) fps\b(?! (?:game|shooter|arena|map|level))|\bfps\b(?= (?:drops?|rate|counter|cap|limit|is)\b)/gi;
+export const withoutFrameRate = (text: string) => text.replace(FRAME_RATE, 'framerate');
 const padded = (value: string) => ` ${value} `;
 const COMMON = new Set(['game','player','make','add','new','world','design','create','build','better','improve','change','quality','system','professional','feature','test','play','data','frame','time']);
 const BROAD_POLISH = /\b(?:aaa|professional|polish|better|more fun|more engaging|higher quality|improve|upgrade|enhance)\b/;
@@ -98,13 +112,17 @@ export function selectSkills(skills: readonly CatalogSkill[], wish: string, limi
   if (!cap) return [];
   // User text is only used for lexical scoring, never inserted into the system prompt. The context
   // suffix is separately supplied as untrusted data to the model and cannot choose more skill files.
-  const query = padded(normalize(wish.slice(0, MAX_QUERY)));
+  // A name, price, dog or gift tag is a label, not the game of tag.
+  const query = padded(normalize(wish.slice(0, MAX_QUERY))).replace(/ (name|price|dog|gift) tag(?= )/g, ' $1 label');
+  // Frame rate talk still counts for the engineering playbooks, but not for the shooter one.
+  const shooterQuery = withoutFrameRate(query);
   const frequency = new Map<string, number>();
   for (const skill of skills) for (const p of new Set([...skill.triggers, ...skill.tags].map(normalize))) frequency.set(p, (frequency.get(p) ?? 0) + 1);
   const rank = skills.map(s => {
-    const triggers = [...new Set(s.triggers.map(normalize))].map(p => matchScore(query, p, frequency)).sort((a,b)=>b-a);
+    const text = s.id === 'design-shooters' ? shooterQuery : query;
+    const triggers = [...new Set(s.triggers.map(normalize))].map(p => matchScore(text, p, frequency)).sort((a,b)=>b-a);
     // Cap accumulation so stuffing repeated/general triggers is not an advantage over a specific match.
-    const tagScore = Math.max(0, ...[...new Set(s.tags.map(normalize))].map(p => matchScore(query, p, frequency)));
+    const tagScore = Math.max(0, ...[...new Set(s.tags.map(normalize))].map(p => matchScore(text, p, frequency)));
     const score = (triggers[0] ?? 0) + (triggers[1] ?? 0) * .45 + (triggers[2] ?? 0) * .2 + tagScore * .55;
     return { skill:s, score };
   }).filter(r=>r.score>0).sort((a,b)=>b.score-a.score || a.skill.id.localeCompare(b.skill.id,'en'));

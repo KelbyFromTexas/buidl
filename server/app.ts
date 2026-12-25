@@ -6,13 +6,15 @@ import type { Duplex } from 'node:stream';
 import { isIP, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createSocialPlatform } from './social/index.ts';
-import { createApi, assertMayWish } from './api.ts';
+import { createApi, assertMayWish, hasVerifiedLogin } from './api.ts';
 import { createAuth } from './auth.ts';
 import { dataDir, isId, ROOT } from './files.ts';
 import { gameData, closeGameData } from './game-data.ts';
+import { flush as flushProblems } from './player-problems.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRelay, RELAY } from './relay.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { configuredCompetitiveGames } from './competitive.ts';
 import { liveFromEnv } from './live.ts';
 import type { Live } from './live.ts';
 import { gamesRepoFromEnv } from './git.ts';
@@ -53,7 +55,8 @@ export type ServerOptions = {
   helloTimeoutMs?: number; idleTimeoutMs?: number;
   ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number;
-  trustProxy?: boolean; requireLoginToWish?: boolean;
+  competitiveGames?: ReadonlySet<string>; competitiveReceiptSecret?: string;
+  trustProxy?: boolean; requireLoginToWish?: boolean; guestWishes?: number;
   wishers?: string[]; unlimited?: string[]; proxySecret?: string;
   live?: Live | null;
   publicData?: PublicDataOptions;
@@ -131,7 +134,11 @@ export function deploymentPolicy(o: ServerOptions = {}, env: NodeJS.ProcessEnv =
     || providerIsExternal(o.maker && Object.hasOwn(o.maker, 'tripoKey') ? o.maker.tripoKey : env.TRIPO_API_KEY, o.maker?.tripoUrl)
     || providerIsExternal(o.maker && Object.hasOwn(o.maker, 'elevenKey') ? o.maker.elevenKey : env.ELEVENLABS_API_KEY, o.maker?.elevenUrl);
   const realNetwork = !o.chain && (env.SOLANA_MAINNET_SENDS === '1' || env.SOLANA_MAINNET_LAUNCHES === '1');
-  const protectedDeployment = publicFacing || paidProvider || realNetwork;
+  const planOwner = env.GENIE_SUBSCRIPTION_USER?.trim();
+  if (planOwner && !/^w_[a-z0-9]+$/.test(planOwner)) throw new Error('GENIE_SUBSCRIPTION_USER must be the id of one wallet account');
+  const ownPlanProvider = !!planOwner && !o.loadGenie;
+  if (ownPlanProvider && !(env.TESTER_KEY && env.TESTER_KEY.length >= 32) && !(env.GENIE_SUBSCRIPTION_LOCAL_CLI === '1' && env.GENIE_LOCAL_CLI === '1')) throw new Error('GENIE_SUBSCRIPTION_USER must have a configured remote tester or explicitly enabled local subscription CLI');
+  const protectedDeployment = publicFacing || paidProvider || realNetwork || ownPlanProvider;
   function flag(name: string, override: boolean | undefined, fallback: boolean): boolean {
     if (override !== undefined) return override;
     const value = env[name];
@@ -144,7 +151,7 @@ export function deploymentPolicy(o: ServerOptions = {}, env: NodeJS.ProcessEnv =
   // A live provider or transaction path must never be funded by fabricated
   // credits, nor permit unverified guest spending. Mock fixtures and offline
   // demos can explicitly select the previous developer behavior.
-  const liveSpending = paidProvider || realNetwork || (publicFacing && !o.loadGenie && env.GENIE_LOCAL_CLI === '1');
+  const liveSpending = ownPlanProvider || paidProvider || realNetwork || (publicFacing && !o.loadGenie && env.GENIE_LOCAL_CLI === '1');
   if (liveSpending && testCredits) throw new Error('TEST_CREDITS must be 0 when real paid or public subscription services are configured');
   if (liveSpending && !requireLoginToWish) throw new Error('GENIE_REQUIRE_LOGIN must be 1 when real paid or public subscription services are configured');
   return {host, appOrigin, gameOrigin, oldOrigins, proxySecret, publicFacing, paidProvider, protectedDeployment, testCredits, requireLoginToWish};
@@ -183,6 +190,7 @@ export async function startServers(o: ServerOptions = {}) {
   const storage = dataDir();
   gameData(storage); // migrate old boards and shop books before accepting requests
   own(6, 'game data', () => closeGameData(storage));
+  own(5, 'player problem reports', async () => { await flushProblems(); });
   let ready = false;
   own(0, 'admission', () => { ready = false; });
   const unavailable = (res: ServerResponse) => { res.writeHead(503, {'Cache-Control':'no-store'}); res.end(); };
@@ -217,6 +225,8 @@ export async function startServers(o: ServerOptions = {}) {
     auth, wishers: wishers.length ? new Set(wishers) : null,
     requireLoginToWish,
   };
+  const guestWishes = o.guestWishes ?? num(env.GENIE_GUEST_WISHES, 0);
+  if (!Number.isSafeInteger(guestWishes) || guestWishes < 0) throw new Error('GENIE_GUEST_WISHES must be a whole number, 0 or more');
   const trustProxy = proxySecret ? true : o.trustProxy ?? env.TRUST_PROXY === '1';
   const proof = Buffer.from(proxySecret);
   function letIn(req: IncomingMessage): boolean {
@@ -251,6 +261,7 @@ export async function startServers(o: ServerOptions = {}) {
   own(3, 'payment reviewer', async () => { await reviewing; });
   const wisher = createWisher(o.loadGenie ?? loadGenieModule, {
     unlimited,
+    guestLimit: async (id) => requireLoginToWish && guestWishes > 0 && !await hasVerifiedLogin(id, auth) ? guestWishes : null,
     feedbackBlocked: (a,b) => social.blocked(a,b),
     perUser: o.dailyLimit ?? num(env.GENIE_DAILY_LIMIT, 50),
     perIp: o.ipDailyLimit ?? num(env.GENIE_IP_DAILY_LIMIT, 50),
@@ -341,6 +352,8 @@ export async function startServers(o: ServerOptions = {}) {
   const rooms = createRooms({
     allowedOrigins, checkDraftKey: auth.checkDraftKey, mayPlay, trustProxy,
     helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
+    competitiveGames: o.competitiveGames ?? configuredCompetitiveGames(env.COMPETITIVE_GAMES),
+    competitiveReceiptSecret: o.competitiveReceiptSecret ?? (env.COMPETITIVE_RECEIPT_SECRET || undefined),
     socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
@@ -356,7 +369,7 @@ export async function startServers(o: ServerOptions = {}) {
     writesPerMinute: o.writesPerMinute ?? 240,
     readsPerMinute: o.readsPerMinute ?? 1200,
     trustProxy, live,
-    requireLoginToWish: wishPolicy.requireLoginToWish,
+    requireLoginToWish: wishPolicy.requireLoginToWish, guestWishes,
     wishers: wishPolicy.wishers,
     guestsPerMinute: o.guestsPerMinute ?? 30,
     maxGamesPerUser: o.maxGamesPerUser ?? 100,
@@ -401,10 +414,13 @@ export async function startServers(o: ServerOptions = {}) {
   reviewPayments();
   return {
     appOrigin, gameOrigin, port, gamePort, close,
+    // In-process operator telemetry only; no public diagnostics route.
+    roomPerformanceBudget: rooms.performanceBudget,
+    verifyCompetitiveReceipt: rooms.verifyCompetitiveReceipt,
     // Safe for local startup output, never keys, URLs or account identifiers.
     settings: {
       publicFacing: policy.publicFacing, paidProvider: policy.paidProvider, protectedDeployment: policy.protectedDeployment,
-      testCredits, requireLoginToWish, emailLogin: !!auth.privyAppId, restrictedWishers: wishers.length > 0,
+      testCredits, requireLoginToWish, guestWishes, emailLogin: !!auth.privyAppId, restrictedWishers: wishers.length > 0,
       unlimitedAccounts: unlimited.size, freePool: !!mainGame,
     },
   };

@@ -64,7 +64,9 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
   const shellFits = async (p: Page, label: string) => {
     const dimensions = await p.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     assert.ok(dimensions.scroll <= dimensions.width + 2, `${label} overflows viewport: ${JSON.stringify(dimensions)}`);
-    assert.equal(await p.locator('header.shell').isVisible(), !await p.locator('main.studio').count(), `${label}: only the studio goes without the site menu`);
+    const small = await p.evaluate(() => matchMedia('(max-width: 700px), (max-height: 520px) and (pointer: coarse)').matches);
+    const bare = await p.locator('main.studio').count() || small && await p.locator('main.sitewide-play').count();
+    assert.equal(await p.locator('header.shell').isVisible(), !bare, `${label}: only the studio, and a game on a small screen, go without the site menu`);
     assert.equal(await p.locator('#root > main:visible').count(), 1, `${label} main count`);
   };
   {
@@ -85,7 +87,7 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
       page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
       page.on('response', r => { const u = new URL(r.url()); if (u.origin === s.appOrigin && /^\/assets\/.+\.js$/.test(u.pathname) && r.ok()) scripts.add(u.pathname); });
       phase('Discover');
-      await page.goto(s.appOrigin);
+      await page.goto(s.appOrigin+'/#site'); // the plain page: the bare address opens the 3D room
       await page.locator('main.discover h1').waitFor();
       await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
       await shellFits(page, `${profile.label} discover`);
@@ -108,7 +110,7 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
       await page.keyboard.press('Escape');
       await modal.waitFor({ state: 'detached' });
       assert.equal(await signIn.evaluate(e => e === document.activeElement), true, 'Escape did not restore opener');
-      const finder = page.getByRole('button', { name: 'Open command palette' });
+      const finder = page.getByRole('button', { name: 'Find anything' });
       await finder.click();
       const palette = page.getByRole('dialog', { name: 'Command palette' });
       await palette.waitFor();
@@ -182,6 +184,12 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
           // Compact screens stack their panels; capture the full document so
           // evidence includes the actual running viewport AND open inspector.
           await save(page, `${profile.label}-studio-inspector`, profile.label !== 'desktop');
+          await activate(panel.getByRole('button', { name: 'performance' }));
+          // from the profiler in the game's frame, through the checks of the page, to the table
+          await panel.getByRole('table', { name: 'Processor time by part' }).getByRole('rowheader', { name: 'drawing' }).waitFor();
+          await panel.getByText(/in all · .* textures/).waitFor();
+          await stable(`${profile.label} Studio frame profile`);
+          await save(page, `${profile.label}-studio-profile`, profile.label !== 'desktop');
           phase('Inspector passed with same running iframe');
           await activate(panel.getByRole('button', { name: 'Close', exact: true }));
           await panel.waitFor({ state: 'detached' });
@@ -191,15 +199,19 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
         }
         if (name === 'play') {
           const { node,frame } = await runningFrame(page, 'iframe[title="Game"]');
+          await page.getByRole('button', { name: 'More', exact: true }).click(); // the setting is under More on all of these screens
           const quality=page.getByRole('combobox',{name:'Graphics quality'});
           assert.equal(await quality.inputValue(),'low');
           await frame.waitForFunction(()=> (window as any).__genie.graphics?.playerQuality==='low',undefined,{timeout:15000});
           await quality.selectOption('auto');
           await frame.waitForFunction(()=> (window as any).__genie.graphics?.playerQuality==='auto',undefined,{timeout:15000});
           assert.ok(await node.evaluate(e=>e.isConnected),'published quality setting replaced frame');
+          await page.getByRole('button', { name: 'Close', exact: true }).click();
           if (profile.label === 'desktop') {
             await frame.locator('#view').click();
             assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'IFRAME');
+            await page.keyboard.press('Tab'); await page.waitForTimeout(300);
+            assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'IFRAME', 'Tab belongs to a published game');
             await page.keyboard.press('Shift+Tab');
             await page.waitForFunction(() => document.activeElement?.tagName !== 'IFRAME');
           }

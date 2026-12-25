@@ -1,3 +1,4 @@
+import { spatialRef } from './spatial-evidence.js';
 // world.physics: rigid bodies on Rapier, for games that export `physics: true`.
 // The host simulates. A body given an id is a shared thing, so everyone sees it move.
 
@@ -5,6 +6,18 @@ const MAX_BODIES = 300;
 const STEP = 1 / 60;
 const GROUND_HALF = 80;
 const GROUND_CELL = 2;
+// `guests: true`: what a guest may ask of the host (see "what guests ask for" below)
+const ASK = 'physics:guest';
+const SEND_EVERY = 0.15; // at most 7 messages a second, leaving room for the game's own events
+const REPEAT = 0.2; // a driver's unchanged input is sent again this often
+const SILENT = 0.6; // a driver not heard from for this long has let go
+const REACH = 12;
+const MAX_SPEED = 30; // m/s one request may give a body
+const MAX_SPIN = 10; // torque impulse per unit of mass
+const ASK_RATE = 10; // messages a second used from each player
+const ASK_BURST = 15;
+const MAX_ASKED = 16; // bodies in one message
+const MAX_DRIVEN = 4; // cars in one message
 
 export function createPhysics(world, RAPIER, report = () => {}) {
   const { THREE } = world;
@@ -12,6 +25,8 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   sim.timestep = STEP;
 
   const bodies = new Set(); // handles
+  const constraints = new Set(); // bounded actual live authored impulse joints, no player-body records
+  let constraintsOverflow=false;
   const byCollider = new Map(); // collider handle -> handle
   const solids = new Map(); // mesh -> fixed collider and its last bounds
   const players = new Map(); // id -> { body, collider }
@@ -19,9 +34,16 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   const waters = new Set();
   const vehicles = new Set();
   const shots = new Set();
+  const open = new Map(); // thing id -> handle of a `guests: true` body
+  const asks = new Map(); // on a guest: handle -> { v, p, s } not yet sent
+  const budgets = new Map(); // on the host: player id -> { tokens, at }
+  let listening = false;
+  let lastHost = null;
+  let sentAt = -Infinity;
   let ground = null;
   let owed = 0;
   let serial = 0;
+  let fractureContacts = new Set();
 
   const xyz = (v) => (Array.isArray(v) ? { x: v[0], y: v[1], z: v[2] } : { x: v.x, y: v.y, z: v.z });
   const num = Number.isFinite;
@@ -49,7 +71,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
 
   /**
    * opts: { shape, size, radius, height, at, type: 'dynamic'|'fixed'|'kinematic', id, object, color,
-   *         mass, bounce, friction, gravity (scale), damping, layer, collides, ccd }
+   *         mass, bounce, friction, gravity (scale), damping, layer, collides, ccd, guests }
    */
   function body(opts = {}) {
     if (bodies.size >= MAX_BODIES) throw new Error(`physics: more than ${MAX_BODIES} bodies`);
@@ -73,13 +95,16 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     object.position.set(at.x, at.y, at.z);
     if (!id) world.add(object);
 
+    const key = opts.guests === true && id ? id : null; // guests may push it
+    // before the room has named a host (as in setup) a call acts here, as it does without the option
+    const forwards = () => key !== null && !world.isHost && world.hostId !== null;
     const handle = {
       id: opts.id ?? `b${++serial}`, rigid, collider, object, data: {}, thing: null, dead: false,
       get position() { return object.position; },
       get velocity() { return rigid.linvel(); },
-      setVelocity(v) { rigid.setLinvel(xyz(v), true); },
-      push(v) { rigid.applyImpulse(xyz(v), true); },
-      spin(v) { rigid.applyTorqueImpulse(xyz(v), true); },
+      setVelocity(v) { if (forwards()) ask(handle, 'v', v); else rigid.setLinvel(xyz(v), true); },
+      push(v) { if (forwards()) ask(handle, 'p', v); else rigid.applyImpulse(xyz(v), true); },
+      spin(v) { if (forwards()) ask(handle, 's', v); else rigid.applyTorqueImpulse(xyz(v), true); },
       moveTo(v) {
         if (type === 'kinematic') rigid.setNextKinematicTranslation(xyz(v));
         else rigid.setTranslation(xyz(v), true);
@@ -88,7 +113,10 @@ export function createPhysics(world, RAPIER, report = () => {}) {
         if (handle.dead) return;
         handle.dead = true;
         bodies.delete(handle);
+        for(const entry of constraints)if(entry.a===handle||entry.b===handle)constraints.delete(entry);
         shots.delete(handle);
+        asks.delete(handle);
+        if (open.get(key) === handle) open.delete(key);
         byCollider.delete(collider.handle);
         sim.removeRigidBody(rigid);
         if (id) world.removeThing(id);
@@ -107,6 +135,10 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     }
     bodies.add(handle);
     byCollider.set(collider.handle, handle);
+    if (key) {
+      open.set(key, handle);
+      listen();
+    }
     return handle;
   }
 
@@ -118,7 +150,9 @@ export function createPhysics(world, RAPIER, report = () => {}) {
       : type === 'rope' ? RAPIER.JointData.rope(length, p, q)
       : RAPIER.JointData.spherical(p, q);
     const made = sim.createImpulseJoint(data, a.rigid, b.rigid, true);
-    return { remove: () => { if (!a.dead && !b.dead) sim.removeImpulseJoint(made, true); } };
+    const entry={made,a,b,type:['ball','hinge','fixed','rope'].includes(type)?type:'other'};
+    if(constraints.size<512)constraints.add(entry);else constraintsOverflow=true;
+    return { remove: () => { constraints.delete(entry);if (!a.dead && !b.dead && made.isValid()) sim.removeImpulseJoint(made, true); } };
   }
 
   /** A floppy figure. Returns { parts: { torso, head, armL, armR, legL, legR }, push(v), remove() }. */
@@ -147,8 +181,8 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   }
 
   /** A four wheeled car. Call drive({ throttle: -1..1, steer: -1..1, brake: 0..1 }) from update. */
-  function vehicle({ at = [0, 2, 0], size = [1.6, 0.6, 3], color = 0xe4463c, id, power = 18, maxSteer = 0.5 } = {}) {
-    const chassis = body({ at, size, color, id, mass: 6, damping: 0.1 });
+  function vehicle({ at = [0, 2, 0], size = [1.6, 0.6, 3], color = 0xe4463c, id, power = 18, maxSteer = 0.5, guests } = {}) {
+    const chassis = body({ at, size, color, id, guests, mass: 6, damping: 0.1 });
     chassis.object.userData.ride = { pose: 'drive', seat: [0, size[1] / 2 - 0.12, 0.2] }; // whoever follows it sits in it
     const control = sim.createVehicleController(chassis.rigid);
     const radius = 0.38;
@@ -168,8 +202,14 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     const car = {
       chassis,
       control: { throttle: 0, steer: 0, brake: 0 },
-      drive(input) { Object.assign(car.control, input); },
-      get speed() { return control.currentVehicleSpeed(); },
+      // `guests: true` only. drivers: what guests sent; holder: who has the wheel; wants: drive() was called in the seat
+      key: guests === true && id != null ? `physics:${id}` : null,
+      drivers: new Map(), holder: null, wants: false, sent: null, sentAt: 0, trail: [], guestSpeed: 0,
+      drive(input) {
+        Object.assign(car.control, input);
+        if (car.key && !world.isHost && sits(car)) car.wants = true;
+      },
+      get speed() { return car.key && !world.isHost ? car.guestSpeed : control.currentVehicleSpeed(); },
       remove() {
         vehicles.delete(car);
         sim.removeVehicleController(control);
@@ -177,7 +217,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
       },
       step() {
         const clamp = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
-        const { throttle, steer, brake } = car.control;
+        const { throttle, steer, brake } = car.key && world.isHost ? wheel(car) : car.control;
         // the front of the car is -z, like the players
         for (let i = 0; i < 4; i++) {
           control.setWheelEngineForce(i, -clamp(throttle) * power);
@@ -190,6 +230,171 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     };
     vehicles.add(car);
     return car;
+  }
+
+  // ---- what guests ask for, with `guests: true` ----
+  // A guest sends one small message to the host; the host does the pushing and driving. All of it is untrusted.
+  const round = (v) => Math.round(v * 100) / 100;
+  const clamp1 = (v, lo = -1) => Math.max(lo, Math.min(1, v));
+  const sits = (car) => world.controller.mode === 'follow' && world.controller.target === car.chassis.object;
+  const rest = (car) => Object.assign(car.control, { throttle: 0, steer: 0, brake: 0 });
+  /** A guest may send only to a host who is really there. */
+  const canAsk = () => !world.isHost && !world.spectating && world.players.has(world.hostId);
+
+  function listen() {
+    if (listening) return;
+    listening = true;
+    world.on(ASK, hear);
+  }
+
+  /** Guest: pushes and spins add up until they are sent; the last setVelocity wins. */
+  function ask(handle, kind, v) {
+    const { x, y, z } = xyz(v);
+    if (handle.dead || ![x, y, z].every(num)) return;
+    let a = asks.get(handle);
+    if (!a) asks.set(handle, (a = { v: null, p: null, s: null }));
+    if (kind === 'v') {
+      a.v = [x, y, z];
+      a.p = null; // a push before it would have been overwritten
+    } else {
+      const sum = (a[kind] ??= [0, 0, 0]);
+      sum[0] += x; sum[1] += y; sum[2] += z;
+    }
+  }
+
+  function flush() {
+    if (!canAsk()) asks.clear();
+    const b = [], c = [];
+    const due = world.time - sentAt >= SEND_EVERY;
+    for (const car of vehicles) {
+      if (!car.key || world.isHost) continue;
+      if (!sits(car)) {
+        if (car.wants) rest(car);
+        car.wants = false;
+        car.sent = null;
+        continue;
+      }
+      if (!due || !car.wants || !canAsk()) continue;
+      const { throttle, steer, brake } = car.control;
+      const line = [car.key.slice('physics:'.length), ...[throttle, steer, brake].map((v) => round(clamp1(Number(v) || 0)))];
+      const text = line.join();
+      if (text === car.sent && world.time - car.sentAt < REPEAT) continue;
+      car.sent = text;
+      car.sentAt = world.time;
+      if (c.length < MAX_DRIVEN) c.push(line);
+    }
+    if (!due) return;
+    for (const [handle, a] of asks) {
+      if (b.length >= MAX_ASKED) break; // the rest go next time
+      b.push([String(handle.id), ...[a.v, a.p, a.s].map((v) => v && v.map(round))]);
+      asks.delete(handle);
+    }
+    if (!b.length && !c.length) return;
+    sentAt = world.time;
+    world.send(ASK, { b, c }, world.hostId);
+  }
+
+  function allowed(from) {
+    let t = budgets.get(from);
+    if (!t) budgets.set(from, (t = { tokens: ASK_BURST, at: world.time }));
+    t.tokens = Math.min(ASK_BURST, t.tokens + Math.max(0, world.time - t.at) * ASK_RATE);
+    t.at = world.time;
+    if (t.tokens < 1) return false;
+    t.tokens--;
+    return true;
+  }
+
+  /** A vector from a message, shortened to `max`, or null if it is not three finite numbers. */
+  function vector(v, max) {
+    if (!Array.isArray(v) || v.length !== 3 || !v.every(num)) return null;
+    const length = Math.hypot(...v);
+    if (!num(length)) return null;
+    const k = length > max ? max / length : 1;
+    return { x: v[0] * k, y: v[1] * k, z: v[2] * k };
+  }
+
+  const speedOf = (h) => { const l = h.rigid.linvel(); return Math.hypot(l.x, l.y, l.z); };
+
+  /** Host: a guest asks. Bad data is dropped without a word. */
+  function hear(data, from) {
+    const player = world.players.get(from);
+    if (!world.isHost || !player || player.seen === false || !allowed(from)) return;
+    const done = new Set(); // each body once a message, so repeating one cannot multiply the limits
+    for (const item of Array.isArray(data?.b) ? data.b.slice(0, MAX_ASKED) : []) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string') continue;
+      const h = open.get(`physics:${item[0]}`);
+      if (!h || h.dead || done.has(h) || !h.rigid.isDynamic()) continue;
+      done.add(h);
+      const at = h.rigid.translation();
+      if (!(Math.hypot(player.pos.x - at.x, player.pos.y - at.y, player.pos.z - at.z) <= REACH)) continue;
+      const mass = h.rigid.mass();
+      const v = vector(item[1], MAX_SPEED), p = vector(item[2], MAX_SPEED * mass), s = vector(item[3], MAX_SPIN * mass);
+      const was = speedOf(h);
+      if (v) h.rigid.setLinvel(v, true);
+      if (p) h.rigid.applyImpulse(p, true);
+      if (s) h.rigid.applyTorqueImpulse(s, true);
+      // message after message of pushes must not build up without end
+      const now = speedOf(h), top = Math.max(MAX_SPEED, was);
+      if (now > top) {
+        const l = h.rigid.linvel(), k = top / now;
+        h.rigid.setLinvel({ x: l.x * k, y: l.y * k, z: l.z * k }, true);
+      }
+    }
+    for (const item of Array.isArray(data?.c) ? data.c.slice(0, MAX_DRIVEN) : []) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || !item.slice(1, 4).every(num) || item.length !== 4) continue;
+      const key = `physics:${item[0]}`;
+      for (const car of vehicles) {
+        if (car.key !== key || car.chassis.dead) continue;
+        car.drivers.set(from, { throttle: clamp1(item[1]), steer: clamp1(item[2]), brake: clamp1(item[3], 0), at: world.time });
+      }
+    }
+  }
+
+  /** Host: whose input moves this car. Whoever took the wheel first keeps it while in the seat and heard from. */
+  function wheel(car) {
+    for (const [id, d] of car.drivers) if (world.time - d.at > SILENT || !world.players.has(id)) car.drivers.delete(id);
+    // `inside` is how the engine marks who sits in a car
+    const holds = (id) => (id === world.me.id ? world.me.inside === car.key
+      : car.drivers.has(id) && world.players.get(id)?.inside === car.key);
+    if (car.holder !== null && !holds(car.holder)) {
+      car.holder = null;
+      rest(car);
+    }
+    car.holder ??= holds(world.me.id) ? world.me.id : [...car.drivers.keys()].find(holds) ?? null;
+    return car.drivers.get(car.holder) ?? car.control; // the host's own drive() otherwise
+  }
+
+  function newHost() {
+    if (world.hostId === lastHost) return;
+    // taking over from someone else: keep only the input for the car we sit in
+    const tookOver = world.isHost && lastHost !== null;
+    lastHost = world.hostId;
+    budgets.clear();
+    asks.clear();
+    for (const car of vehicles) {
+      if (!car.key) continue;
+      if (tookOver && !sits(car)) rest(car);
+      car.drivers.clear();
+      car.holder = null;
+      car.sent = null;
+    }
+  }
+
+  /** Guest: a car's speed, from how the shared position moves (the local body is only copied into place). */
+  function watchSpeed(car) {
+    const s = car.chassis.thing.state;
+    if (![s.x, s.y, s.z].every(num)) return;
+    const trail = car.trail, last = trail.at(-1);
+    if (last && world.time - last.t > 0.35) { // it stood still
+      car.guestSpeed = 0;
+      last.t = world.time - 0.125;
+    }
+    if (last && last.x === s.x && last.y === s.y && last.z === s.z) return;
+    trail.push({ t: world.time, x: s.x, y: s.y, z: s.z });
+    while (trail.length > 2 && world.time - trail[0].t > 0.4) trail.shift();
+    const first = trail[0], span = world.time - first.t;
+    if (!(span > 0)) return;
+    car.guestSpeed = Math.hypot(s.x - first.x, s.y - first.y, s.z - first.z) / span;
   }
 
   /** A fast ball that reports what it hits, then vanishes. onHit({ body, player, point }) */
@@ -279,6 +484,36 @@ export function createPhysics(world, RAPIER, report = () => {}) {
       }
     }
     for (const [m, entry] of solids) if (!world.solids.has(m)) { sim.removeCollider(entry.collider, false); solids.delete(m); }
+  }
+
+  // Only the host's solved rigid-body contacts affect brittle gameplay objects.
+  // A resting body is not a stream of damage: a pair must first separate.
+  function fractureImpacts() {
+    if (!world.isHost || world.spectating || !world.destruction?.hasColliders) { fractureContacts.clear(); return; }
+    const next = new Set(), hits = new Map();
+    let inspected = 0;
+    for (const [mesh, { collider }] of solids) {
+      if (!world.destruction.hasCollider(mesh)) continue;
+      sim.contactPairsWith(collider, other => {
+        const h = byCollider.get(other.handle);
+        if (!h || h.dead || !h.rigid.isDynamic() || other.isSensor()) return;
+        const key = `${collider.handle}/${other.handle}`;
+        let impulse = 0;
+        // Track every live pair, but limit new impact manifold work per tick.
+        if (next.size >= 8192 && !next.has(key)) return;
+        next.add(key);
+        if (fractureContacts.has(key) || inspected++ >= 256) return;
+        sim.contactPair(collider, other, manifold => {
+          for (let i = 0; i < Math.min(16, manifold.numContacts()); i++) impulse += Math.max(0, manifold.contactImpulse(i));
+        });
+        if (Number.isFinite(impulse) && impulse > 0) hits.set(mesh, Math.max(impulse, hits.get(mesh) ?? 0));
+      });
+    }
+    fractureContacts = next;
+    let changed = false;
+    // No collider or rigid body removal while Rapier's contact visitor runs.
+    for (const [mesh, impulse] of hits) if (world.destruction.physicsImpact(mesh, impulse)) changed = true;
+    if (changed) mirrorSolids();
   }
 
   function mirrorPlayers() {
@@ -371,12 +606,58 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     }
   }
 
+  // Read the active Rapier shapes, rather than inferring colliders from their render meshes.
+  // Player colliders and generated terrain are deliberately excluded from authored-object evidence.
+  function spatialColliders(limit = 512) {
+    const records = [];
+    let count = 0, truncated = false;
+    const round = v => Math.round(v * 1000) / 1000;
+    function add(collider, kind, object, id) {
+      if (++count > limit) { truncated = true; return false; }
+      const t = collider.translation(), q = collider.rotation(), type = collider.shapeType();
+      const center = new THREE.Vector3(t.x,t.y,t.z);
+      const rotation = new THREE.Quaternion(q.x,q.y,q.z,q.w);
+      let extent;
+      if (type === RAPIER.ShapeType.Ball) extent = new THREE.Vector3().setScalar(collider.radius());
+      else if (type === RAPIER.ShapeType.Capsule) {
+        const v = new THREE.Vector3(0,collider.halfHeight(),0).applyQuaternion(rotation);
+        const radius = collider.radius();
+        extent = new THREE.Vector3(Math.abs(v.x)+radius,Math.abs(v.y)+radius,Math.abs(v.z)+radius);
+      } else if (type === RAPIER.ShapeType.Cuboid) {
+        const h = collider.halfExtents();
+        const box = new THREE.Box3(new THREE.Vector3(-h.x,-h.y,-h.z),new THREE.Vector3(h.x,h.y,h.z));
+        extent = box.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(rotation)).getSize(new THREE.Vector3()).multiplyScalar(.5);
+      } else { truncated = true; return true; }
+      const min = center.clone().sub(extent).toArray().map(round);
+      const max = center.clone().add(extent).toArray().map(round);
+      if ([...min,...max].every(Number.isFinite)) records.push({kind,object,id,min,max,measured:'rapier-shape'});
+      else truncated = true;
+      return true;
+    }
+    for (const h of bodies) if (!add(h.collider,'rigid',h.object,h.id)) break;
+    for (const trigger of triggers) if (!add(trigger.collider,'sensor')) break;
+    return {objects:records,truncated};
+  }
+
+  function spatialConstraints(){
+    const items=[];let scanned=0,partial=constraintsOverflow;
+    for(const {a,b,made,type} of constraints){
+      if(++scanned>64||items.length>=8){partial=true;break;}
+      if(a.dead||b.dead||!made.isValid())continue;
+      const point=v=>[v.x,v.y,v.z].map(n=>Math.round(n*1000)/1000);
+      items.push({a:spatialRef(a.id,'body-a'),b:spatialRef(b.id,'body-b'),type,anchorA:point(made.anchor1()),anchorB:point(made.anchor2())});
+    }
+    return {items,partial};
+  }
+
   return {
-    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast,
+    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast, spatialColliders, spatialConstraints,
     refreshGround: buildGround,
     get bodies() { return [...bodies]; },
     step(dt) {
       if (!ground) buildGround();
+      newHost();
+      for (const id of budgets.keys()) if (!world.players.has(id)) budgets.delete(id);
       mirrorSolids();
       owed = Math.min(owed + dt, STEP * 6); // a slow frame does not spiral
       while (owed >= STEP) {
@@ -385,9 +666,14 @@ export function createPhysics(world, RAPIER, report = () => {}) {
         for (const car of vehicles) car.step();
         float();
         sim.step();
+        fractureImpacts();
         sense();
       }
       sync();
+      if (listening) {
+        for (const car of vehicles) if (car.key && !world.isHost) watchSpeed(car);
+        flush();
+      }
     },
   };
 }

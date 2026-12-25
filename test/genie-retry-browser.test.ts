@@ -33,11 +33,16 @@ test('Studio keeps active repairs professional while preserving work log and ter
  await page.getByLabel('Your wish').fill('Change the background color');
  await page.getByRole('button',{name:'Wish',exact:true}).click();
  const speech=page.frameLocator('iframe[data-game-frame="active"]').locator('#genie');
- await speech.filter({hasText:TEST_REFINING}).waitFor({timeout:20000});
+ const stage=page.locator('.wish-stage'); // the stage is told beside the wish box, not in her bubble
+ await stage.filter({hasText:TEST_REFINING}).waitFor({timeout:20000});
+ assert.doesNotMatch(await stage.innerText(),/broke|trying again|fixture diagnostic/i);
  assert.doesNotMatch(await speech.innerText(),/broke|trying again|fixture diagnostic/i);
  await pick(page,'Wishes');
- const log=page.getByRole('region',{name:'Genie run timeline'});
- await log.getByText(/fixture diagnostic: missing objective/).first().waitFor({timeout:15000});
+ const log=page.getByRole('region',{name:'Your wishes'});
+ const technical=log.locator('details.creator-technical'); // the raw log is one press away, never in the story itself
+ assert.equal(await technical.evaluate(e=>(e as HTMLDetailsElement).open),false);
+ await technical.locator('summary').first().click();await technical.locator('details summary').first().click();
+ await technical.getByText(/fixture diagnostic: missing objective/).first().waitFor({timeout:15000});
  resume();await page.locator('.wish-trouble').filter({hasText:terminal}).waitFor({timeout:20000}); // the reason, whole, on the page
  const current=await fetch(s.appOrigin+'/api/games/'+game.id,{headers:{Authorization:'Bearer '+owner.token}}).then(r=>r.json());
  assert.equal(current.draft,1);assert.deepEqual(errors,[]);

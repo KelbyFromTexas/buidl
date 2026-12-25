@@ -133,6 +133,7 @@ export function createForming({ THREE, world, renderer }) {
     const m = material.clone();
     m.clippingPlanes = [...(material.clippingPlanes ?? []), plane];
     m.clipShadows = true;
+    m.gpu = { effects: [], ...material.gpu, forming: { plane, glow, at: new THREE.Vector4() } };
     const key = material.customProgramCacheKey();
     m.customProgramCacheKey = () => 'forming ' + key;
     m.onBeforeCompile = (shader, r) => {

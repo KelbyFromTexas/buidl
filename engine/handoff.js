@@ -1,6 +1,7 @@
 // Staged frame handoff: bounded plain data only, never a live Three/Rapier object.
 // A new game has already run setup before restoration. Its code/config wins.
 import { isLook, lookOf } from './forming.js';
+import { cleanTypedState } from './typed-fields.js';
 export const MAX_HANDOFF_BYTES = 60 * 1024;
 const DATA_BYTES = 4096, SHARED_BYTES = 6000, THING_BYTES = 1700, CUSTOM_BYTES = 8192, SAVE_BYTES = 16 * 1024;
 const MAX_THINGS = 128, LIMIT = 1e6, SPEED = 1000;
@@ -138,7 +139,7 @@ function signature(thing,initial) {
     const geometry=o?.geometry;
     const details={
       carry:!!carry,handling,home:thing.home??null,lift:thing.lift??0,radius:thing.radius??0,
-      defaults:thing.spec?.state??{}, object:o?.type??null, geometry:geometry?.type??null,
+      defaults:thing.spec?.state??{}, ...(thing.fields?{fields:thing.fields.schema}:{}), object:o?.type??null, geometry:geometry?.type??null,
       scale:o?.scale?xyz(o.scale):null,
       ...(geometry?.parameters&&plain(geometry.parameters)?{parameters:geometry.parameters}:{}),
       ...(initial===undefined?{}:{initial}),
@@ -349,6 +350,7 @@ export function restoreHandoff(world,game,value) {
       const t=world.things.get(entry.id), sig=t&&(baseline?.things.get(entry.id)??signature(t));
       if(!t||sig!==entry.signature) continue;
       const old=entry.state;
+      if(t.fields&&!cleanTypedState(t.fields,old)) continue;
       if(own(old,'rider')&&old.rider===state.authority.playerId) continue; // parked/physics attachment is intentionally not adopted
       if(t.spec?.carry) {
         if(old.by===state.authority.playerId&&!report.player) continue;

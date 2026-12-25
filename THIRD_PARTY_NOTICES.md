@@ -61,3 +61,7 @@ Additional authored static GLB environment models (CC0, 1K embedded PBR maps, or
 ## Technical knowledge references
 
 `genie/techniques/catalog.json` incorporates attributed, text-only material from [Blueprint Bin](https://blueprintbin.com/) at [portons/blueprintbin, edd8a6088a08743f4f8d97315dd09dfad9176e0b](https://github.com/portons/blueprintbin/tree/edd8a6088a08743f4f8d97315dd09dfad9176e0b/content), licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/); see [the original content-license notice](https://github.com/portons/blueprintbin/blob/edd8a6088a08743f4f8d97315dd09dfad9176e0b/CONTENT-LICENSE.md). The snapshot selects descriptive text, provenance/evidence, and goal/pack metadata, omits illustrations and upstream code, and reorganizes the data for bounded offline lookup. All 223 guides retain their referenced repository, revision, upstream-license label and evidence. Upstream projects' own licenses remain in force, and an unclear license is not permission to copy. Pump Engine's own retrieval and integration code is MIT; the reference content retains CC BY 4.0.
+
+## Compiled WebAssembly
+
+`engine/tiles-wasm.js` is compiled from this project's own recipes by `scripts/build-tiles.mjs` with [AssemblyScript](https://github.com/AssemblyScript/assemblyscript) (Apache License 2.0). It contains a few mathematical functions of its standard library.

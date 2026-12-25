@@ -58,7 +58,7 @@ test('an owner puts their own picture on the front page and takes it off again',
   if (process.env.PICTURE_SHOTS) await page.screenshot({ path: path.join(process.env.PICTURE_SHOTS, 'studio.png') });
 
   const home = await context.newPage();
-  await home.goto(s.appOrigin);
+  await home.goto(s.appOrigin + '/#worlds'); // the list itself: the bare front page opens on the room
   const card = home.locator(`#worlds img[src*="/api/games/${game.id}/cover"]`);
   await card.scrollIntoViewIfNeeded();
   const seen = await card.evaluate(async (node) => {

@@ -14,14 +14,14 @@ const PARTS: [string, string, ReactNode][] = [
     <p>BUIDL is a place to make 3D multiplayer games in the browser. You start in an open field with a genie beside you, tell her what you want, and the game changes. Friends join with a link. Nobody installs anything.</p>
     <p>A game can also have a token. Launching one is optional. When people trade it, part of the fee goes back into the game.</p>
     <ol>
-      <li><Link href="/create">Start a game</Link> as a guest, by email or with a Solana wallet.</li>
+      <li><Link href="/create">Start a game</Link> as a guest, with Google or email, or with a Solana wallet.</li>
       <li>Shape it: ask the genie, edit the world by hand, or write code.</li>
       <li>Publish it and share the link.</li>
       <li>If you like, launch its token from the studio.</li>
     </ol>
   </>],
   ['account', 'Accounts and wallets', <>
-    <p>A guest account lives in your browser. If you sign out of it, its games cannot be recovered, so add a wallet or an email first if you want to keep them.</p>
+    <p>You can start without signing in, and make one wish; sign in to make more. A guest account lives in your browser. If you sign out of it, its games cannot be recovered, so add a wallet, Google or an email first if you want to keep them.</p>
     <p>Any Solana browser wallet can sign in. You sign a sentence that names this site; that costs nothing and moves nothing. An account can hold up to 5 wallets.</p>
     <p>BUIDL never holds your wallet’s key. Every payment, launch and trade is shown to you first, outside the game’s own window, and happens only when you approve it in your wallet.</p>
     <p><strong>Never type a seed phrase into a game.</strong> Neither BUIDL nor a game on it ever needs one.</p>

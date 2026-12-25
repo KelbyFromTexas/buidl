@@ -36,18 +36,42 @@ export const seen = (n: Node): Mesh => n.shown ?? n.mesh;
 export const editNode = (d: Doc, id: string, change: Partial<Node> | ((n: Node) => Partial<Node>)): Doc => ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, ...(typeof change === 'function' ? change(n) : change) } : n)) });
 export const freeName = (name: string, used: string[]) => { let n = name, i = 2; while (used.includes(n)) n = `${name} ${i++}`; return n; };
 
+/** The same values all the way down, so that setting them again is not a change. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (ArrayBuffer.isView(a)) { const x = a as unknown as Uint8Array, y = b as unknown as Uint8Array; if (a.constructor !== b.constructor || x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  for (const k in x) if (!same(x[k], y[k])) return false;
+  for (const k in y) if (!(k in x) && y[k] !== undefined) return false;
+  return true;
+}
+/** How long a named change waits for its next part. */
+const PAUSE = 800;
+
 export class Store {
   doc: Doc; past: Doc[] = []; future: Doc[] = []; versions: { name: string; at: number; doc: Doc }[] = []; saved: Doc;
   private listeners = new Set<() => void>();
-  constructor(doc = emptyDoc()) { this.doc = this.saved = doc; }
+  /** The continuous change that may still grow: its name and when it last moved. */
+  private joined: { name: string; at: number } | null = null;
+  now: () => number;
+  constructor(doc = emptyDoc(), now: () => number = Date.now) { this.doc = this.saved = doc; this.now = now; }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   get = () => this.doc;
   private tell() { for (const f of this.listeners) f(); }
-  /** quiet: part of the same action as the change before it, like a drag. */
-  set(doc: Doc, quiet = false) { if (doc === this.doc) return; if (!quiet) { this.past.push(this.doc); if (this.past.length > 80) this.past.shift(); } this.future = []; this.doc = doc; this.tell(); }
-  undo() { const d = this.past.pop(); if (d) { this.future.push(this.doc); this.doc = d; this.tell(); } }
-  redo() { const d = this.future.pop(); if (d) { this.past.push(this.doc); this.doc = d; this.tell(); } }
-  keep(name: string) { this.versions = [{ name, at: Date.now(), doc: this.doc }, ...this.versions].slice(0, 30); this.tell(); }
+  /**
+   * A change is a step for Undo. how = true: part of the step before it, like the rest of a drag. A string names a
+   * continuous change, like a slider: changes with the same name that follow each other closely are one step.
+   */
+  set(doc: Doc, how: boolean | string = false, at = this.now()) {
+    if (same(doc, this.doc)) return;
+    const name = typeof how === 'string' ? how : '';
+    if (how !== true && !(name && this.joined?.name === name && at - this.joined.at <= PAUSE)) { this.past.push(this.doc); if (this.past.length > 80) this.past.shift(); }
+    this.joined = name ? { name, at } : null; this.future = []; this.doc = doc; this.tell();
+  }
+  undo() { this.joined = null; const d = this.past.pop(); if (d) { this.future.push(this.doc); this.doc = d; this.tell(); } }
+  redo() { this.joined = null; const d = this.future.pop(); if (d) { this.past.push(this.doc); this.doc = d; this.tell(); } }
+  keep(name: string) { this.joined = null; this.versions = [{ name, at: Date.now(), doc: this.doc }, ...this.versions].slice(0, 30); this.tell(); }
 }
 
 /** What a node looks like after its modifiers. They can be changed or taken off at any time. */

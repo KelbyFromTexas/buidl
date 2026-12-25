@@ -61,5 +61,14 @@ test('the Forge makes, changes, paints, rigs, animates, saves and tests a model'
 
   await page.getByRole('button', { name: 'Save', exact: true }).click(); await good(); assert.equal((await call('/api/assets', guest.token)).assets.length, 2); const bones = await num('Bones'), tri = await num('Triangles'), all = await page.locator('.forge-outline li').allInnerTexts();
   await tab('Create'); await page.locator('.forge-panel summary', { hasText: 'Open a model' }).click(); const id = (await call('/api/assets', guest.token)).assets[0].id; await panel.getByLabel('Open from library').selectOption(id); await good(); assert.equal(await num('Bones'), bones); assert.equal(await num('Triangles'), tri); assert.deepEqual(await page.locator('.forge-outline li').allInnerTexts(), all, 'every part keeps its name'); await tab('Animate'); assert.equal(await page.locator('.forge-clips li').count(), clips + 1); await shot('9-reopened'); say('a saved model opens whole');
+  // Undo takes back the colour alone, and the model waits while another page of the site is open.
+  const parts = () => page.locator('.forge-outline li').count(), colour = panel.getByLabel('Colour', { exact: true }), pick = async () => { await tab('Paint'); await page.locator('.forge-outline .forge-part').first().click(); }, undo = () => page.getByRole('button', { name: 'Undo' }).click(), nav = (n: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: n }).click();
+  await pick(); const was = await colour.inputValue(), count = await parts(); await colour.fill('#ff0000'); await colour.fill('#00ff00'); await undo();
+  assert.equal(await colour.inputValue(), was); assert.equal(await parts(), count); assert.equal(await num('Triangles'), tri, 'the model is still there'); await colour.fill('#0000ff'); say('one colour change undone');
+  await nav('Docs'); await page.locator('.forge').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, 'closing the tab still asks');
+  await nav('Forge'); await page.locator('.forge-note', { hasText: 'Your unsaved model is still here.' }).waitFor();
+  assert.equal(await parts(), count); assert.equal(await num('Triangles'), tri); await pick(); assert.equal(await colour.inputValue(), '#0000ff'); await shot('10-back'); await undo(); assert.equal(await colour.inputValue(), was, 'undo steps came along');
+  await page.getByRole('button', { name: 'Start new' }).click(); assert.equal(await parts(), 0); await undo(); assert.equal(await parts(), count); say('the model waited');
   assert.deepEqual(errors, []);
 });

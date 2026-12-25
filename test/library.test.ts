@@ -56,12 +56,12 @@ test('a plan is a short list of wishes, and nothing else gets through', async ()
   assert.deepEqual(await planSteps('g', async () => 'no'), []);
 });
 
-test('the genie wanders off by himself, comes when busy and never gets lost', async () => {
+test('the genie wanders off by himself, works where he is and never gets lost', async () => {
   const { roam } = await import('../engine/genie.js');
   const me = { x: 0, z: 0 }, ahead = { x: 0, z: -1 };
   let n = 7;
   const rand = () => (n = (n * 48271) % 2147483647) / 2147483647;
-  const g = { x: 1.8, z: 0, goal: null as null | { x: number; z: number }, rest: 0 };
+  const g = { x: 1.8, z: 0, goal: null as null | { x: number; z: number }, rest: 0, home: null as null | { x: number; z: number } };
   const far = () => Math.hypot(g.x - me.x, g.z - me.z);
   let most = 0;
   const spots = new Set<string>();
@@ -71,9 +71,24 @@ test('the genie wanders off by himself, comes when busy and never gets lost', as
     spots.add(`${g.goal!.x},${g.goal!.z}`);
   }
   assert.ok(spots.size >= 4 && most > 6 && most < 20, `${spots.size} spots, ${most}`);
-  for (let i = 0; i < 150; i++) roam(g, 1 / 30, me, ahead, true, rand);
-  assert.ok(far() < 3.2);
-  g.x = 200;
+  // a wish: the player runs off, and he goes about his work around the place where he was
+  const desk = { x: g.x, z: g.z }, seen = new Set<string>();
+  let strayed = 0, still = 0;
+  for (let i = 0; i < 1800; i++) {
+    me.x += 5 / 30;
+    const was = { x: g.x, z: g.z };
+    roam(g, 1 / 30, me, ahead, true, rand);
+    strayed = Math.max(strayed, Math.hypot(g.x - desk.x, g.z - desk.z));
+    if (g.x === was.x && g.z === was.z) still++;
+    seen.add(`${g.goal!.x},${g.goal!.z}`);
+  }
+  assert.ok(strayed > 1 && strayed <= 6.01, `strayed ${strayed}`);
+  assert.ok(seen.size >= 4 && still > 600, `${seen.size} spots, still for ${still}`);
+  assert.ok(far() > 200, 'the player was not followed');
+  // done: he comes looking again
+  for (let i = 0; i < 900; i++) roam(g, 1 / 30, me, ahead, false, rand);
+  assert.ok(far() < 25);
+  g.x = me.x + 200;
   for (let i = 0; i < 400; i++) roam(g, 1 / 30, me, ahead, false, rand);
   assert.ok(far() < 25);
 });

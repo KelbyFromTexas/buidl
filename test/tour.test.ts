@@ -48,7 +48,7 @@ test('tour is offered once, only where a game begins', () => {
 });
 
 const built = existsSync(path.join(import.meta.dirname, '../web/dist/index.html'));
-test('tour: a first visitor presses only what the arrow points at and ends with a published game', { timeout: 150_000 }, async (t) => {
+test('tour: a first visitor presses only what the arrow points at and ends with a published game', { timeout: 220_000 }, async (t) => {
   if (!built) return t.skip('Build the web app first.');
   let browser: Browser;
   try { browser = await launchChrome({ args: ['--enable-unsafe-swiftshader', '--mute-audio'] }); } catch { return t.skip('A Chrome-compatible browser is required.'); }
@@ -93,13 +93,14 @@ test('tour: a first visitor presses only what the arrow points at and ends with 
     const say = (button: string) => card.getByRole('button', { name: button, exact: true }).click();
 
     await page.goto(s.appOrigin);
+    // In the room the greeting is simply there; where it would cover something it waits as a round button.
+    const genie = page.getByRole('button', { name: 'Need a hand?' });
+    await genie.or(card).first().waitFor(); if (await genie.isVisible()) await genie.click();
     await step('Hi! I’m Genie.');
     await say('Yes, show me!');
     await step('Let’s make a game!', 'create'); await press('create');
-    await step('Pick a world', 'worlds'); await say('I picked one!');
     await step('Give it a name', 'name'); await page.getByLabel('Game name').fill('Sheep land'); await say('I named it!');
     await step('Ready?', 'make'); await press('make');
-    await step('Who are you?', 'guest'); await press('guest');
     await step('This is YOUR world!', 'game'); await say('I walked around!');
     await step('Now let’s change it', 'more');
     // a reload in the middle goes on where it was, and leaving the game offers the way back
@@ -116,12 +117,31 @@ test('tour: a first visitor presses only what the arrow points at and ends with 
     await step('Show it to everyone?', 'publish'); await press('publish');
     await step('The big moment!', 'go'); await press('go');
     await card.getByText('Beep boop!').waitFor();
+    // Publication may use a real browser validator with a 90s server deadline.
+    // Wait for the result, not for an arbitrary short UI interaction deadline.
+    const publishStarted=Date.now();
+    const reportQuality=async()=>page.evaluate(()=>{
+      const q=document.querySelector<HTMLElement>('[data-tour-release]');
+      return {state:q?.dataset.tourRelease??'', quality:(q?.innerText??'').slice(0,1200),card:(document.querySelector<HTMLElement>('.tour-card')?.innerText??'').slice(0,500)};
+    });
+    const publishHeading=card.getByRole('heading',{name:'Tell your friends!',exact:true});
+    let result='running';
+    for(let i=0;i<10;i++){
+      try{await publishHeading.waitFor({timeout:10_000});result='passed';break;}
+      catch(e){
+        if(!(e instanceof Error)||e.name!=='TimeoutError')throw e;
+        const state=await reportQuality();t.diagnostic(JSON.stringify({name,seconds:Math.round((Date.now()-publishStarted)/1000),...state}));
+        if(state.state==='failed'){if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,name+'-publish-failed.png')});throw Error(name+' real publication failed: '+state.quality);}
+      }
+    }
+    assert.equal(result,'passed',name+' real publication exceeded validator deadline: '+JSON.stringify(await reportQuality()));
+    t.diagnostic(name+' publication completed in '+Math.round((Date.now()-publishStarted)/1000)+'s');
     await step('Tell your friends!', 'share'); await say('All done!');
     await step('Hooray! You made a game!');
     await say('Keep building');
     await card.waitFor({ state: 'detached' });
     // answered once: it does not come back by itself, but it does when asked
-    await page.goto(s.appOrigin); await page.locator('#landing-title').waitFor(); await page.waitForTimeout(600);
+    await page.goto(`${s.appOrigin}/#site`); await page.locator('#landing-title').waitFor(); await page.waitForTimeout(600);
     assert.equal(await card.count(), 0);
     await page.getByRole('button', { name: 'New here? Show me how' }).click();
     await step('Let’s make a game!', 'create'); await say('Stop the tour');

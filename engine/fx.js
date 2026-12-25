@@ -1,54 +1,51 @@
 // Rendering extras on world.fx: water, emitters, lights, level of detail, instancing, pixel
 // sprites and tile maps. No DOM and no files, so everything also builds headless.
 
+import { describe } from './materials.js';
 import { createParticleFx } from './particle-fx.js';
+import { createWaterEffects } from './water-effects.js';
+import { createShallowWater } from './shallow-water.js';
+import { createRoomSmoke } from './room-smoke.js';
 const MAX_INSTANCES = 4000;
 
 export function createFx(world) {
+  world.lightProbes = [];
+  world.meadows = []; // grass the card places, see kit.meadow
+  world.horizon = null; // far land, see largeWorld.build({ horizon })
   const { THREE } = world;
   const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
   const vec = (at = [0, 0, 0]) => (Array.isArray(at) ? new THREE.Vector3(...at) : at.clone());
 
   const surfaces = new Set();
+  const waterEffects = createWaterEffects(world);
+  const shallowWater = createShallowWater(world);
+  const roomSmoke = createRoomSmoke(world);
 
-  function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82 } = {}) {
+  const waterTime = { get value() { return world.graphics?.reducedMotion ? 0 : world.time; } };
+  /**
+   * The waves run on the graphics card. `realistic` adds small ripples, a glossy surface and the sky's colour where the
+   * water is seen at a low angle; each can also be set by itself.
+   */
+  function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82, realistic = false,
+    ripples = realistic ? 0.8 : 0, mirror = realistic ? 0.85 : 0, sky, surfaceEffects = false } = {}) {
     const edges = world.graphics?.tier === 'low' ? 24 : 48;
     const geometry = new THREE.PlaneGeometry(size, size, edges, edges).rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({
-      color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd,
-    }));
+    const material = realistic ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: 0.12, metalness: 0 })
+      : new THREE.MeshPhongMaterial({ color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd });
+    // Same colours as usual, but leaves 0 in the alpha of the picture, which mirror.js takes for water.
+    if (THREE.WebGPURenderer) Object.assign(material, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor });
+    const over = world.skyMesh?.material.uniforms;
+    const above = sky !== undefined || !over ? new THREE.Color(sky ?? 0xa9cde8) : over.horizon.value.clone().lerp(over.top.value, 0.4);
+    describe(material, 'water', { wave: { value: num(wave, 0.18) }, time: waterTime, ripples: { value: num(ripples, 0) }, mirror: { value: num(mirror, 0) }, sky: { value: above } });
+    const mesh = new THREE.Mesh(geometry, material);
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), size * Math.SQRT1_2 + Math.abs(num(wave, 0.18)));
     mesh.position.copy(vec(at)); mesh.receiveShadow = true;
-    const p = geometry.attributes.position, normal = geometry.attributes.normal;
-    p.setUsage(THREE.DynamicDrawUsage); normal.setUsage(THREE.DynamicDrawUsage);
-    const side = edges+1, heights = new Float32Array(side), slopes = new Float32Array(side);
-    let still = false;
-    function update() {
-      const reduced = !!world.graphics?.reducedMotion;
-      if (still && (reduced || !wave)) return;
-      still = reduced || !wave;
-      const t = reduced ? 0 : world.time, amp = wave*.5;
-      // Separable waves: evaluate each row and column just once. Analytic normals
-      // move the specular glint with the same crest without a face-normal rebuild.
-      for (let x=0; x<side; x++) {
-        const phase = p.getX(x)*.6+t*1.7;
-        heights[x]=Math.sin(phase)*amp; slopes[x]=-Math.cos(phase)*amp*.6;
-      }
-      for (let z=0; z<side; z++) {
-        const phase = p.getZ(z*side)*.8+t*1.3;
-        const height = Math.cos(phase)*amp, slope = Math.sin(phase)*amp*.8;
-        for (let x=0; x<side; x++) {
-          const i=z*side+x, nx=slopes[x], k=1/Math.sqrt(1+nx*nx+slope*slope);
-          p.setY(i,heights[x]+height); normal.setXYZ(i,nx*k,k,slope*k);
-        }
-      }
-      p.needsUpdate = normal.needsUpdate = true;
-    }
-    update();
-    const cancel = world.every(.05, update);
     world.add(mesh);
+    const follow = surfaceEffects && world.me ? waterEffects.track(world.me, { level: () => mesh.position.y, contains: (x,z) => Math.abs(x-mesh.position.x)<=size/2 && Math.abs(z-mesh.position.z)<=size/2 }) : null;
     const stop = () => {
       if (!surfaces.delete(stop)) return;
-      cancel(); world.remove(mesh); geometry.dispose(); mesh.material.dispose();
+      follow?.stop();
+      world.remove(mesh); geometry.dispose(); mesh.material.dispose();
     };
     surfaces.add(stop);
     return Object.assign(mesh, { stop });
@@ -162,13 +159,29 @@ export function createFx(world) {
     return world.add(group);
   }
 
-  return { water, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
-    dispose() { disposeParticles(); for (const stop of surfaces) stop(); },
+  return { water, waterEffects, shallowWater, roomSmoke, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
+    dispose() { waterEffects.dispose(); shallowWater.dispose(); roomSmoke.dispose(); disposeParticles(); for (const stop of surfaces) stop(); world.lightProbes.length=0; },
+    /** Bounced light for a box of the world, WebGPU only. Call it in setup, after the lamps and walls are there. */
+    probes({ at = [0, 1.5, 0], size = [12, 3, 12], spacing = 2, strength = 1 } = {}) {
+      if (world.lightProbes.length >= 4) throw new RangeError('At most 4 boxes of light probes');
+      const three = (v, or, low, high) => or.map((d, i) => Math.min(high, Math.max(low, num(v?.[i], d))));
+      size = three(size, [12, 3, 12], 1, 200); spacing = Math.min(20, Math.max(0.5, num(spacing, 2)));
+      while (size.reduce((n, s) => n * Math.max(1, Math.round(s / spacing)), 1) > 1500) spacing *= 1.1;
+      const wish = { at: three(at, [0, 1.5, 0], -1e5, 1e5), size, spacing, strength: Math.min(4, Math.max(0, num(strength, 1))), version: 0,
+        /** After walls or lamps have changed. */
+        bake() { wish.version++; },
+        stop() { const i = world.lightProbes.indexOf(wish); if (i >= 0) world.lightProbes.splice(i, 1); } };
+      world.lightProbes.push(wish);
+      return wish;
+    },
     /** Screen effects, drawn by the browser only. */
-    post({ bloom = 0.35, threshold = 1.1 } = {}) {
+    post({ bloom = 0.35, threshold = 1.1, occlusion = 0, bounce = 0, reflect = 0, haze = 0, hazeTop = 60 } = {}) {
       bloom = num(bloom, 0.35);
       threshold = num(threshold, 1.1);
-      if (world.postEffects?.bloom !== bloom || world.postEffects?.threshold !== threshold) world.postEffects = { bloom, threshold };
+      const within = (v, high) => Math.min(high, Math.max(0, num(v, 0)));
+      const next = { bloom, threshold, occlusion: within(occlusion, 1), bounce: within(bounce, 3), reflect: within(reflect, 1), haze: within(haze, 1), hazeTop: num(hazeTop, 60) };
+      const now = world.postEffects;
+      if (!now || Object.keys(next).some((k) => now[k] !== next[k])) world.postEffects = next;
     },
   };
 }

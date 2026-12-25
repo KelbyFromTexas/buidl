@@ -150,7 +150,7 @@ for (const withLive of [true, false]) test(`two people build one game${withLive 
     const later = new Promise<void>((done) => { tellOlive = done; });
     await olive.route('**/builders/news*', async (route) => { await later; await route.continue(); });
     await say('budget', 'PUT', { on: true, dayLimit: '5', jobLimit: '1' });
-    await sam.getByPlaceholder('I wish…').waitFor();
+    await sam.getByPlaceholder('Tell Genie what to build…').waitFor();
     await sam.getByLabel('Your wish').fill('a boss');
     await button(sam, 'Wish').click();
     await sam.getByText('A boss is here').first().waitFor();

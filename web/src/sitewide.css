@@ -39,7 +39,7 @@ header.shell.landing-shell.workspace-shell {
 .landing-shell.shell.workspace-shell .brand .cubes { width: 30px; height: 30px; }
 .landing-shell.shell.workspace-shell nav a { padding-inline: 9px; }
 .landing-shell.shell.workspace-shell nav a.create-nav { padding-inline: 14px; }
-@media (max-width: 1060px) {
+@media (max-width: 760px) {
   header.shell.landing-shell.workspace-shell { min-height: 0; padding: max(4px,env(safe-area-inset-top)) 10px 4px; gap: 3px 6px; }
   .landing-shell.shell.workspace-shell nav { gap: 3px; }
 }

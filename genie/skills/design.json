@@ -1136,5 +1136,267 @@
         "url": "https://www.gdcvault.com/play/1027236/AI-Summit-Automated-Game-Testing"
       }
     ]
+  },
+  {
+    "id": "design-shooters",
+    "title": "Build a fair, readable shooter",
+    "roles": [
+      "combat designer",
+      "level designer",
+      "network gameplay programmer"
+    ],
+    "tags": [
+      "shooter",
+      "fps"
+    ],
+    "triggers": [
+      "shooter",
+      "fps",
+      "first person shooter",
+      "third person shooter",
+      "shooting game",
+      "blaster",
+      "gun game",
+      "laser tag",
+      "paintball"
+    ],
+    "guidance": [
+      "Set world.controller.mode to 'first', or 'third' with a shoulder offset of about 1. Fire on world.input.mouse.down, aim with world.input.aimDir, limit shots with world.play.weapon fire() (rate, ammo, reload) and show ammo or cooldown with world.hud.bar.",
+      "Make each hit unmistakable: world.action('shoot') for the arm, world.fx.impact where it lands, world.sound('hit'), and a health bar that drops. Give targets distinct silhouettes and put waist-high and full-height cover with world.addSolid, with more than one way round it.",
+      "The shooter sends a hit claim with world.send; only the host checks range and fire rate (world.net.positionAt judges lag) and changes health and score in world.shared. Respawn at a point away from opponents with a short moment of safety (world.play.fighter gives hp and that pause).",
+      "One player alone still has moving practice targets or simple bots with a score goal. A late joiner gets full health and sees the current score from world.shared. On touch the action button fires (world.input.mouse.down) with world.hud.button for reload, and aim is forgiving."
+    ],
+    "checks": [
+      "Alone, a player can aim, hit a target, see it react and the score rise, run out of ammo or cooldown and recover.",
+      "Cover blocks a shot, and a player who is knocked out returns away from danger and can act again.",
+      "A second player joining mid-round spawns with full health, sees the same score and can be hit only once per shot."
+    ],
+    "sources": [
+      {
+        "title": "Riot Games: Counterplay principles",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/quick-gameplay-thoughts-may-14/"
+      },
+      {
+        "title": "Riot Games: Clarity in League",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"
+      },
+      {
+        "title": "GDC: Handling Network Latency Variation in Modern Warfare",
+        "url": "https://gdcvault.com/play/1026833/Handling-Network-Latency-Variation-in"
+      }
+    ]
+  },
+  {
+    "id": "design-obstacle-courses",
+    "title": "Build a fair obstacle course",
+    "roles": [
+      "level designer",
+      "movement designer"
+    ],
+    "tags": [
+      "obstacle course",
+      "obby"
+    ],
+    "triggers": [
+      "obstacle course",
+      "obby",
+      "parkour",
+      "parkour course",
+      "obstacle run",
+      "jump course"
+    ],
+    "guidance": [
+      "Build short sections that each teach one idea (gap, moving block, narrow beam), then combine two. Solid platforms come from world.addSolid; set world.ground to return -Infinity where there is a drop, and keep the next goal visible from the normal camera.",
+      "Size jumps from the real physics: world.controller.jump 8.5 and world.controller.gravity 22 give a rise of about 1.6 and, at speed 7, about 5 along. Keep required rises at 1.2 or less and gaps at 3.5 or less, with wide landings; ledges up to 0.45 are simply stepped onto.",
+      "Put a checkpoint after each section with a clear flag, world.sound('coin') and world.hud.toast. When world.me.pos.y drops below the course, set world.me.pos back to the last checkpoint and stop the fall (vel.set(0, 0, 0)) at once; do not wait for the long fall. world.play.race can track checkpoints in order.",
+      "Show a running timer and section count with world.hud.text, a finish result and a restart. Alone, the player races their best time (world.save.set). A late joiner starts at the first checkpoint with their own timer. On touch check every jump with the stick and jump button."
+    ],
+    "checks": [
+      "Each required jump can be made with the default movement, and a miss puts the player back at the last checkpoint within about a second.",
+      "Reaching the finish shows a time, and restarting resets the timer and checkpoints.",
+      "A second player joining late starts at the beginning with their own timer and does not move the first player's checkpoint."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Level Design Workshop: Designing Celeste",
+        "url": "https://www.gdcvault.com/play/1024307/Level-Design-Workshop-Designing-Celeste"
+      },
+      {
+        "title": "Maddy Thorson: Celeste & Forgiveness",
+        "url": "https://www.maddymakesgames.com/articles/celeste_and_forgiveness/"
+      }
+    ]
+  },
+  {
+    "id": "design-tycoon",
+    "title": "Build a tycoon or idle builder with visible growth",
+    "roles": [
+      "systems designer",
+      "economy designer"
+    ],
+    "tags": [
+      "tycoon",
+      "clicker",
+      "idle game"
+    ],
+    "triggers": [
+      "tycoon",
+      "idle game",
+      "idle clicker",
+      "clicker",
+      "idle builder",
+      "idle tycoon",
+      "incremental game"
+    ],
+    "guidance": [
+      "Let the first purchase happen within seconds: a first action or starting coins pays for one machine, and the next goal and its price are on screen with world.hud.text. Buy by stepping on a pad or with world.interact, so it works with keys and touch.",
+      "Make growth something you can see: every purchase adds or enlarges a building in the world (world.kit.house, world.kit.barn or your own meshes) and income shows with world.sound('coin'). Give each building a fixed at: [x, z] so it matches for everyone. Offer a few upgrades with rising prices and a clear final goal.",
+      "Give each player one plot, listed by id in world.shared. A purchase goes to the host with world.send; only the host checks the price, holds totals and adds income using dt. Keep that data small, and make buildings from it on every player.",
+      "Save each player's own levels and coins with world.save.set when they change, and offer them to the host after world.on('welcome'); check the types. A late joiner gets a free plot or their saved one, and one player alone has a full game. Use play coins only, never real money or world.wallet."
+    ],
+    "checks": [
+      "A new player buys the first upgrade within a few seconds and sees something new appear.",
+      "Totals never go below zero, a purchase without enough coins is refused with a reason, and progress returns after a reload.",
+      "A second player joining later gets their own plot, and buying on it does not change the first player's coins."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Fast Fail Your Systems with Modeling",
+        "url": "https://gdcvault.com/play/1021449/Fast-Fail-Your-Systems-with"
+      },
+      {
+        "title": "GDC: Gameplay System Design for Indies, Monica Fan",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
+      }
+    ]
+  },
+  {
+    "id": "design-pet-games",
+    "title": "Build a pet or creature game that feels alive",
+    "roles": [
+      "gameplay designer",
+      "character designer"
+    ],
+    "tags": [
+      "pet",
+      "puppy"
+    ],
+    "triggers": [
+      "pet",
+      "puppy",
+      "kitten",
+      "pet sim",
+      "pet simulator",
+      "pet game",
+      "virtual pet",
+      "creature game",
+      "creature collecting",
+      "pet creature"
+    ],
+    "guidance": [
+      "Start with one creature the player can see at once. world.kit.herd gives shared animals with a Pet prompt that follow; for your own pet use world.thing with world.kit.animal (add: false) or a forged model, and move its state toward its owner in the host's update.",
+      "Make it react to what you do: a hop, world.sound, world.burst hearts and a short world.hud.toast. Show one or two needs or a friendship bar with world.hud.bar, and let world.interact or world.hud.button feed, play or collect. Neglect slows progress but never deletes the pet.",
+      "Close a small loop: care or collect, earn something, grow or find a new creature. Save the pet's kind, name choice and progress with world.save.set and rebuild it from world.save.get in setup.",
+      "One player alone has the whole loop. Pets are owned by player id in world.shared, so a late joiner gets their own and sees the others; requests go through world.act and the host checks who is asking and how close. All care actions have touch buttons or the Pet prompt."
+    ],
+    "checks": [
+      "The creature follows its owner and visibly reacts within a moment of being cared for.",
+      "Progress and the chosen pet are still there after a reload.",
+      "A second player joining late has their own pet, and cannot take or reset the first player's."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Trees Company: Systemic AI Design in Just Cause 3",
+        "url": "https://www.gdcvault.com/play/1024020/Tree-s-Company-Systemic-AI"
+      },
+      {
+        "title": "GDC: Gameplay System Design for Indies, Monica Fan",
+        "url": "https://media.gdcvault.com/gdc2025/Slides/Fan_Monica_Gameplay%2BSystem%2BDesign.pdf"
+      }
+    ]
+  },
+  {
+    "id": "design-tag-hide-seek",
+    "title": "Run a clear game of tag or hide and seek",
+    "roles": [
+      "multiplayer designer",
+      "level designer"
+    ],
+    "tags": [
+      "tag",
+      "hide and seek"
+    ],
+    "triggers": [
+      "tag",
+      "tag game",
+      "freeze tag",
+      "hide and seek",
+      "hide n seek",
+      "hide and go seek",
+      "hiding game",
+      "seeker"
+    ],
+    "guidance": [
+      "Make roles obvious: the host keeps who is It or seeking in world.shared, and every player shows it with a colour or hat added to world.avatar(id) plus a world.hud.text line saying what to do. A tag counts only when the host sees the two within reach, with a short no-tag-back pause.",
+      "Play short rounds with world.play.match on the host (countdown, playing, result, then the next by itself) and save it into world.shared. For hide and seek give a counting head start, several hiding places built with world.addSolid, and end when everyone is found or time runs out.",
+      "Work with one player: add a simple bot with world.ai.agent that flees or seeks (the host shares its position in a world.thing), or a find-the-hidden-friends practice goal. Replace the bot when a second person arrives.",
+      "A late joiner waits as a watcher or joins as a hider or runner, never as It in the middle of a chase; if It leaves, the host picks another. Tag by touching, so touch players need only the stick and jump, with any extra ability on world.hud.button."
+    ],
+    "checks": [
+      "Alone, a player can start a round, tag or find the bot or practice targets, and see the result and the next round.",
+      "Roles and time left are readable without relying on colour alone, and tag-back is not instant.",
+      "A second player joining mid-round gets a role that is fair, and the round carries on if the seeker leaves."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Designing for Co-Operative Play in an Open World",
+        "url": "https://gdcvault.com/play/1012565/Designing-for-Co-Operative-Play"
+      },
+      {
+        "title": "Riot Games: Clarity in League",
+        "url": "https://www.leagueoflegends.com/en-us/news/dev/clarity-in-league/"
+      }
+    ]
+  },
+  {
+    "id": "design-party-minigames",
+    "title": "Run quick party mini-games",
+    "roles": [
+      "game designer",
+      "multiplayer designer"
+    ],
+    "tags": [
+      "party game",
+      "mini game"
+    ],
+    "triggers": [
+      "party game",
+      "party minigame",
+      "mini game",
+      "minigame",
+      "party round",
+      "party mode"
+    ],
+    "guidance": [
+      "Pick two or three tiny games with one verb each (collect, dodge, stay on the platform) and finish one before adding the next. Keep every round 30 to 90 seconds and give each its own arena objects, removed or reset when it ends.",
+      "Before each round show a rule card with world.hud.text in the center: goal, how to act (worded for world.input.touch) and a countdown. Run the order with world.play.match on the host so countdown, play, result and the next round follow by themselves.",
+      "Only the host changes round number and scores in world.shared; players report actions with world.send. Show a running world.hud.board and name the winner, then carry totals on into the next round.",
+      "One player alone plays against a target score or a simple bot. A late joiner sees the rule card or current scores and enters at the next round. On touch use the stick, jump and at most one world.hud.button."
+    ],
+    "checks": [
+      "Alone, one round starts, ends between 30 and 90 seconds with a score, and the next starts without a button press.",
+      "The rule card says the goal and control before play begins.",
+      "A second player joining late sees the scores and takes part from the next round without breaking the current one."
+    ],
+    "sources": [
+      {
+        "title": "GDC: Rapid, Iterative Prototyping Best Practices",
+        "url": "https://www.gdcvault.com/play/1016000/Rapid-Iterative-Prototyping-Best"
+      },
+      {
+        "title": "GDC: Prime, Teach, Observe: Tutorializing Innovative Mechanics",
+        "url": "https://gdcvault.com/play/1021120/Prime-Teach-Observe-Tutorializing-Innovative"
+      }
+    ]
   }
 ]

@@ -51,9 +51,12 @@ test('while a wish is being written a building site grows in the running game, a
     const sign = running().locator('#site');
     await sign.filter({ hasText: /Tower \d+%/ }).waitFor({ timeout: 15_000 });
     const help = running().locator('#help');
-    await help.getByText('Help the genie build while you wait!').waitFor({ timeout: 5_000 });
-    await help.getByText('Your effort helps her build faster.').waitFor();
+    await help.getByText('Build something while you wait!').waitFor({ timeout: 5_000 });
+    await help.getByText('Just for fun. Carry glowing blocks to the site. Your wish is being made meanwhile.').waitFor();
     const [asks, line, bubble] = [(await help.boundingBox())!, (await sign.boundingBox())!, await page.locator('.wish-row').boundingBox()];
+    // more words than it once had, and still hardly taller, so it covers no more of the genie's bubble
+    t.diagnostic(`${name} sign ${JSON.stringify(asks)}`);
+    assert.ok(asks.height <= 76, `the sign stays small: ${JSON.stringify(asks)}`);
     assert.ok(asks.x >= 0 && asks.x + asks.width <= width && asks.y >= line.y + line.height && asks.y + asks.height < bubble!.y, `the sign fits: ${JSON.stringify([asks, line])}`);
     await page.waitForTimeout(1000);
     await shot('help');

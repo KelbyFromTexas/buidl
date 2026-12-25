@@ -48,6 +48,16 @@ function observatory(world) {
 // Where stars can appear: [x, height, z]. The high ones need some climbing.
 const SPOTS = [[0, 1.2, 0], [-8, 3.2, -6], [9, 4.7, -5], [12, 1.2, 9], [-11, 1.2, 8], [0, 6.2, -13], [-15, 1.2, -2], [6, 1.2, 14]];
 
+// touch screens have little room: shorter names, but full ones where two would read the same
+function shortNames(rows) {
+  const cut = (s, n) => { const c = Array.from(s); return c.length > n + 1 ? c.slice(0, n).join('') + '…' : s; };
+  const short = rows.map(({ name }) => {
+    const [, word, num] = name.match(/^(\S+)\s(?:.*\s)?(\d{1,6})$/) ?? [];
+    return num ? `${cut(word, 10 - num.length)} ${num}` : cut(name, 9);
+  });
+  rows.forEach((r, i) => { if (short.indexOf(short[i]) === short.lastIndexOf(short[i])) r.name = short[i]; });
+}
+
 export default {
   title: 'Empty Arena',
 
@@ -157,16 +167,21 @@ export default {
     halo.rotation.set(Math.PI / 2 + Math.sin(time) * 0.4, time, 0);
     beam.position.set(x, y + 20, z);
 
-    if (grabbed !== shared.star.n && Math.hypot(me.pos.x - x, me.pos.y + 1 - y, me.pos.z - z) < 1.5) {
+    if (!world.spectating && grabbed !== shared.star.n && Math.hypot(me.pos.x - x, me.pos.y + 1 - y, me.pos.z - z) < 1.5) {
       grabbed = shared.star.n;
       world.send('grab', { n: shared.star.n });
     }
 
-    const rows = [me, ...world.players.values()]
+    // someone who only watches is not in the race
+    const rows = [...(world.spectating ? [] : [me]), ...world.players.values()]
       .map((p) => ({ name: p === me ? 'You' : p.name, score: shared.scores?.[p.id] ?? 0 }))
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
-    hud.text('score', rows.map((r) => `★ ${r.score}  ${r.name}`).join('\n'), 'top-left');
-    hud.text('goal', 'Race to the star', 'top');
+    if (world.input.touch) shortNames(rows);
+    if (rows.length) hud.text('score', rows.map((r) => `★ ${r.score}  ${r.name}`).join('\n'), 'top-left');
+    else hud.clear('score');
+    // an upright phone keeps the top clear for friends' names
+    const low = world.input.touch && world.players.size && world.camera.aspect < 0.7;
+    hud.text('goal', 'Race to the star', low ? 'bottom' : 'top');
   },
 };

@@ -93,9 +93,9 @@ export function createMaker(o: MakerOptions) {
     }
   }
 
-  async function can(): Promise<Record<Make, boolean>> {
+  async function can(userId?: string): Promise<Record<Make, boolean>> {
     const module = await o.load();
-    const awake = !!module?.drawPicture && module.genieMode() !== 'off';
+    const awake = !!module?.drawPicture && module.genieMode(userId) !== 'off';
     const paid = (kind: Paid) => offers.some((x) => x.kind === kind);
     return { picture: awake, effect: awake, tidy: !!o.blender, model: paid('model'), rig: paid('rig'), voice: paid('voice'), music: paid('music'), sound: paid('sound'), concept: paid('concept'), texture: paid('texture'),
       sculpt: awake && !!module.forge, adjust: awake && !!module.forge, motion: awake && !!module.forge };
@@ -110,7 +110,7 @@ export function createMaker(o: MakerOptions) {
     if (service && paidFor(job.kind)) {
       const most = job.kind === 'concept' ? SHEET_PROMPT : ['model', 'texture'].includes(job.kind) ? MESHY_PROMPT : Infinity;
       if (prompt.length > most) {
-        const module = await o.load(), mode = module?.genieMode();
+        const module = await o.load(), mode = module?.genieMode(userId);
         if (!module?.condense || !mode || mode === 'off') throw new HttpError(400, `This service takes at most ${most} characters`);
         job.note = 'Reading the description';
         prompt = await module.condense(mode, prompt, most, signal, purse);
@@ -124,7 +124,8 @@ export function createMaker(o: MakerOptions) {
     }
     if (job.kind === 'tidy') { job.note = 'Tidying in Blender'; return keep(await tidy(source!, signal), `${source!.name} tidy`); }
     const module = (await o.load())!;
-    const mode = module.genieMode() as 'api' | 'claude-cli';
+    const mode = module?.genieMode(userId);
+    if (!mode || mode === 'off') throw new HttpError(503, 'The Genie is not available on this server');
     if (isForge(job.kind)) {
       job.note = { sculpt: 'The genie is modelling', adjust: 'The genie is changing the model', motion: 'The genie is animating' }[job.kind];
       const pictures = [source && { asset: source, data: (await readAsset(source.id))! }, ...(options.more ?? [])].filter((p) => p !== null)
@@ -154,7 +155,7 @@ export function createMaker(o: MakerOptions) {
     async start(user: User, ip: string, body: Record<string, unknown>, hold?: (kind: Exclude<Make, 'tidy'>, what: string, price?: number) => Purse | null): Promise<Job> {
       const kind = MAKES.find((k) => k === body.kind);
       if (!kind) throw new HttpError(400, 'Pick what to make');
-      if (!(await can())[kind]) throw new HttpError(503, 'This server cannot make that yet');
+      if (!(await can(user.id))[kind]) throw new HttpError(503, 'This server cannot make that yet');
       const source = body.from === undefined ? null : await ownedAsset(user.id, body.from);
       const wants = kind === 'tidy' || kind === 'rig' || kind === 'texture' ? 'model' : source ? 'picture' : null;
       if (wants && source?.kind !== wants) throw new HttpError(400, `Pick a ${wants} from your library`);
@@ -187,7 +188,9 @@ export function createMaker(o: MakerOptions) {
       jobs.set(job.id, job); // claimed before the next await
       let purse: Purse | undefined;
       try {
-        if (kind !== 'tidy') purse = hold?.(kind, job.name, service && paidFor(kind) ? cost(service) : undefined) ?? undefined;
+        // the genie's own work on somebody's own Claude plan takes no money; the paid services still do
+        const own = !paidFor(kind) && (await o.load())?.genieMode(user.id) === 'subscription';
+        if (kind !== 'tidy' && !own) purse = hold?.(kind, job.name, service && paidFor(kind) ? cost(service) : undefined) ?? undefined;
         if (kind === 'picture' || kind === 'effect' || isForge(kind)) await o.takeFree(user.id, ip);
         else if (kind !== 'tidy') await takePaidRun(user.id, o.paidPerUser, o.paidPerDay);
       } catch (e) { jobs.delete(job.id); purse?.end(); throw e; }
@@ -197,7 +200,7 @@ export function createMaker(o: MakerOptions) {
         (e) => {
           job.status = 'failed';
           const known = e instanceof HttpError || e?.constructor?.name === 'GenieError';
-          if (!known) console.error('make:', e);
+          if (!known) console.error('make: request failed');
           job.note = known ? cleanText(e.message, 300) : signal.aborted ? 'That took too long' : 'That did not work. Try again.';
         },
       );

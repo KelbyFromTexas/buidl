@@ -1,0 +1,16 @@
+/* Who came and went. Low and centred: the connection notice and achievements are at the top, touch controls in the corners,
+   and the watching line and the use prompt in engine/frame.html end below it. */
+.room-news { position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%); width: max-content; max-width: min(80%, 320px); padding: 4px 12px; border-radius: 99px; background: var(--raised); text-align: center; overflow-wrap: anywhere; pointer-events: none; animation: room-news-in 0.2s ease-out; }
+/* stays in the page while empty, so that screen readers hear what arrives in it */
+.room-news:empty { padding: 0; background: none; animation: none; }
+@keyframes room-news-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .room-news { animation: none; } }
+
+/* a touch game has its move stick there, 156px up; small enough that two lines still end under the use prompt */
+@media (pointer: coarse) { .room-news { bottom: 166px; padding-block: 2px; font-size: 13px; line-height: 16px; } .room-news:empty { padding: 0; } }
+.frame-badge.room-full { right: 8px; width: fit-content; max-width: 420px; padding: 10px 12px; border-radius: 16px; }
+.room-full__text { line-height: 1.35; }
+.room-full__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.room-full__actions :is(button, a) { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 4px 14px; border: 1px solid var(--border-control); border-radius: 99px; color: var(--text); line-height: 1.35; text-decoration: none; }
+.room-full__note { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.35; }
+@media (pointer: coarse) { .room-full__actions :is(button, a) { min-height: 44px; } }

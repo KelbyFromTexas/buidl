@@ -6,10 +6,10 @@ import * as THREE from 'three';
 import { FAST_MODEL, SMALL_MODEL } from './cli.ts';
 import { tidySummary } from './code.ts';
 import { ask } from './make.ts';
+import type { Mode } from './make.ts';
 import { GenieError } from './types.ts';
 import type { Purse } from './types.ts';
 
-type Mode = 'api' | 'claude-cli';
 export type Picture = { data: Buffer; type: 'image/png' | 'image/jpeg' | 'image/webp' };
 export type ForgeTask = 'sculpt' | 'adjust' | 'motion';
 export type ForgeInput = { prompt: string; recipe?: unknown; select?: string[]; model?: unknown; rig?: string; triangles?: number; pictures?: Picture[] };

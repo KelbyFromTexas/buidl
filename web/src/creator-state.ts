@@ -3,7 +3,6 @@ import type { Game } from './api.ts';
 import { discoveryParams, matchesDiscovery, noDiscoveryFilters, parseDiscoveryFilters, type DiscoveryFilters } from '../../sdk/discovery.ts';
 
 /** Creator route shared values, independent of lazily loaded page modules. */
-export const justDeleted: { current: { id: string; title: string } | null } = { current: null };
 export const TEMPLATE_ART: Record<string, string> = { [OPEN_WORLD_TEMPLATE]: '/art/open-field-preview.png' }; // new worlds share one actual terrain preview
 
 export type ProjectStatus = 'draft' | 'changes' | 'unlisted' | 'published';
@@ -19,6 +18,56 @@ function session(): StorageLike | undefined { try { return globalThis.sessionSto
 function load(storage: StorageLike | undefined, k: string): unknown { try { return JSON.parse(storage?.getItem(k) ?? 'null'); } catch { return null; } }
 function save(storage: StorageLike | undefined, k: string, value: unknown) { try { storage?.setItem(k, JSON.stringify(value)); } catch { /* private or full storage */ } }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+
+export type DeletedNote = { id: string; title: string; by?: string }; // by: the account it is shown to
+const deletedKey = 'buidl.creator.v1.deleted';
+function deletedFrom(v: unknown): DeletedNote | null {
+  const { id, title, by } = object(v);
+  if (typeof id !== 'string' || !/^[a-z0-9]{10}$/.test(id) || typeof title !== 'string' || !title || title.length > 100) return null;
+  return typeof by === 'string' && by.length <= 100 ? { id, title, by } : { id, title };
+}
+/** The last game deleted in this tab, so the front page can offer the undo, also after a reload.
+ * It is kept in memory too, for when storage is blocked or full. */
+export function deletedNote(storage: () => StorageLike | undefined = session) {
+  let memory: DeletedNote | null = null;
+  let unsaved = false; // the last write was refused, so what is stored is older than memory
+  let fresh = false;
+  const write = (v: DeletedNote | null) => {
+    memory = v;
+    try {
+      if (v) storage()?.setItem(deletedKey, JSON.stringify(v));
+      else storage()?.removeItem(deletedKey);
+      unsaved = false;
+    } catch { unsaved = true; }
+  };
+  return {
+    get current(): DeletedNote | null {
+      let raw: string | null;
+      try {
+        const s = storage();
+        if (!s || unsaved) return memory;
+        raw = s.getItem(deletedKey);
+      } catch { return memory; }
+      try { return deletedFrom(JSON.parse(raw ?? 'null')); } catch { return null; }
+    },
+    set current(v: DeletedNote | null) {
+      fresh = !!v;
+      write(v);
+    },
+    /** Whether this account may see the note. The first to be shown it keeps it, so that another
+     * account signing in on the same tab does not read the name of a game that is not theirs. */
+    claim(note: DeletedNote, user: string): boolean {
+      if (!note.by) {
+        note.by = user;
+        if (this.current?.id === note.id) write(note);
+      }
+      return note.by === user;
+    },
+    /** True once after a delete on this page, and never after a reload: the time to move focus to Undo. */
+    takeFresh() { const was = fresh; fresh = false; return was; },
+  };
+}
+export const justDeleted = deletedNote();
 export function readView(user: string, storage = local()): ViewPreferences {
   const x = object(load(storage, key(user, 'projects')));
   return { q: typeof x.q === 'string' ? x.q.slice(0, 100) : '', sort: ['newest','name','plays','recent'].includes(String(x.sort)) ? x.sort as ViewPreferences['sort'] : 'recent', show: ['all','draft','changes','unlisted','published'].includes(String(x.show)) ? x.show as ViewPreferences['show'] : 'all', scope: ['all','owned','shared'].includes(String(x.scope)) ? x.scope as ViewPreferences['scope'] : 'all', list: x.list === true };
@@ -42,10 +91,10 @@ export function filterProjects(games: Game[], user: string, view: ViewPreference
   });
 }
 
-export type DiscoverFilter = DiscoveryFilters & { q: string; sort: 'new'|'top' };
+export type DiscoverFilter = DiscoveryFilters & { q: string; sort: 'new'|'top'|'playing' };
 export function discoverFrom(search: string): DiscoverFilter {
   const p = new URLSearchParams(search);
-  return { q: (p.get('q') ?? '').slice(0, 100), sort: p.get('sort') === 'top' ? 'top' : 'new', ...parseDiscoveryFilters(p) };
+  return { q: (p.get('q') ?? '').slice(0, 100), sort: p.get('sort') === 'top' ? 'top' : p.get('sort') === 'playing' ? 'playing' : 'new', ...parseDiscoveryFilters(p) };
 }
 export function discoverPath(v: DiscoverFilter) {
   const p = new URLSearchParams(discoveryParams(v)); p.delete('q');p.delete('sort');if(v.q)p.set('q',v.q);if(v.sort!=='new')p.set('sort',v.sort);

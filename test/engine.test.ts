@@ -606,6 +606,28 @@ test('the genie stands on his own ground, and never under it', async () => {
   assert.ok(pos.y >= 3 - 1e-6, `genie at ${pos.y}`);
 });
 
+test('the genie does not follow the player during a wish, nor after one that failed', async () => {
+  // @ts-ignore plain JavaScript
+  const { createGenie } = await import('../engine/genie.js');
+  const world: World = createWorld({ THREE, headless: true });
+  world.ground(0);
+  const bubble: { hidden?: boolean } = {};
+  const genie = createGenie(world, bubble), pos = genie.figure.position;
+  const run = (seconds: number, vx: number) => { for (let i = 0; i < seconds / DT; i++) { world.me.pos.x += vx * DT; step(world, {}, DT); genie.update(DT); } };
+  const gap = () => Math.hypot(pos.x - world.me.pos.x, pos.z - world.me.pos.z);
+  run(1, 0);
+  genie.say('Working on it', 'work');
+  const began = pos.clone();
+  run(20, 5);
+  assert.ok(pos.distanceTo(began) < 6.5, `went ${pos.distanceTo(began)} m`);
+  assert.ok(gap() > 80 && !bubble.hidden, 'left alone, and still telling how it goes');
+  genie.say('That did not work', 'sad');
+  run(3, 0);
+  assert.ok(pos.distanceTo(began) < 7);
+  run(20, 0);
+  assert.ok(bubble.hidden && gap() < 25, 'back to her usual rounds');
+});
+
 test('far friends and balls out of view get a marker at the screen edge', () => {
   const net = room();
   const game = { setup(world: World) { world.thing('ball', { make: () => world.kit.ball({ at: [0, -3] }), carry: true }); } };

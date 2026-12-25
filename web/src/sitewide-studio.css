@@ -157,3 +157,6 @@ main.studio.sitewide-studio :is(.creator-run-item,.creator-candidate) pre { back
 }
 
 /* Collapsed top bar: only the row with the game's name stays. Updates that are loading or failed still show. */
+
+/* The discovery form is one of the bordered cards above, so its words need room inside the border. */
+main.studio.sitewide-studio .creator-panel-body .creator-metadata { padding: 12px; }

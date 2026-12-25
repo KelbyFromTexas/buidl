@@ -1,5 +1,9 @@
-import { useState } from 'react';
-import { Link } from './router.tsx';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { playPath, type Game } from './api.ts';
+import { auth } from './auth.ts';
+import { readLaunch, writeLaunch } from './creator-state.ts';
+import { exampleMayReplace, ideaLimit, startDraft, startExamples } from './landing-start.ts';
+import { Link, navigate } from './router.tsx';
 import { startTour } from './tour-state.ts';
 import './landing-hero.css';
 
@@ -16,7 +20,7 @@ function CapabilityIcon({ type }: { type: typeof capabilities[number]['icon'] })
 }
 
 /** Contract address of the platform's own coin. */
-const COIN = '9GkAnhVPSVuW67G7if6yCftTGHvoRmdu2fmiR2wwpump';
+export const COIN = '9GkAnhVPSVuW67G7if6yCftTGHvoRmdu2fmiR2wwpump';
 
 function CoinAddress() {
   const [said, setSaid] = useState('Copy');
@@ -28,8 +32,71 @@ function CoinAddress() {
   return <div className="landing-hero-coin"><span>CA</span><code>{COIN}</code><button type="button" onClick={() => void copy()} aria-label="Copy contract address"><span aria-live="polite">{said}</span></button></div>;
 }
 
-/** Public product hero; no network calls, generation, selected-world state or fabricated metrics. */
-export function LandingHero() {
+const ideaKey = () => auth.get().user?.id ?? 'signed-out';
+
+/** The idea box. It only keeps the words in this tab and opens Create: nothing is made or sent here. */
+function IdeaStart({ play }: { play?: Game }) {
+  const { user, restoring } = auth.use();
+  const [text, setText] = useState(() => auth.get().restoring ? '' : readLaunch(ideaKey()).text);
+  const [waiting, setWaiting] = useState(false);
+  const typed = useRef(false);
+  const edit = (value: string) => { typed.current = true; setText(value); };
+  // Once we know who is here, show the idea they kept, unless the box was already used.
+  useEffect(() => {
+    if (!restoring && !typed.current) setText(readLaunch(ideaKey()).text);
+  }, [user?.id, restoring]);
+  const go = () => {
+    // The account is read now, after any sign-in being restored, so the idea goes to the right one.
+    const key = ideaKey();
+    if (text.trim()) writeLaunch(key, startDraft(readLaunch(key), text));
+    navigate('/create');
+  };
+  useEffect(() => { if (waiting && !restoring) go(); }, [waiting, restoring]);
+  const submit = (e: FormEvent | KeyboardEvent) => {
+    e.preventDefault();
+    if (waiting) return;
+    if (auth.get().restoring) setWaiting(true);
+    else go();
+  };
+  const replaceable = exampleMayReplace(text);
+  // Cut by characters, so an emoji is never split in half.
+  const letters = Array.from(play?.title ?? '');
+  const title = letters.length > 36 ? `${letters.slice(0, 35).join('')}…` : play?.title;
+  return (
+    <form className="landing-hero-start" onSubmit={submit}>
+      <label htmlFor="landing-idea">What game do you want to make?</label>
+      <textarea
+        id="landing-idea"
+        rows={2}
+        maxLength={ideaLimit}
+        placeholder="A race on floating islands where you collect stars…"
+        value={text}
+        readOnly={waiting}
+        onChange={(e) => edit(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter that finishes composing a character (keyCode 229 in Safari) is left to the input method.
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) submit(e);
+        }}
+      />
+      <p className="landing-hero-hint">Your game starts in a wide open field. Nothing is published until you say so.</p>
+      <div className="landing-hero-actions">
+        <button type="submit" className="button primary landing-hero-primary" disabled={waiting}>{waiting ? 'One moment…' : <>Make my game <span aria-hidden="true">↗</span></>}</button>
+        {play ? <Link className="button landing-hero-secondary" href={playPath(play)} aria-describedby="landing-play-note">Play now <span aria-hidden="true">▶</span></Link>
+          : <a className="button landing-hero-secondary" href="#worlds">Explore worlds <span aria-hidden="true">↓</span></a>}
+        {/* Always there, so the sentence has its place before the worlds have loaded. */}
+        <p id="landing-play-note" className="landing-hero-play-note">{play && `Play “${title}” in your browser. No account needed.`}</p>
+      </div>
+      <div className="landing-hero-examples" role="group" aria-label="Example ideas">
+        <span>Or try:</span>
+        {startExamples.map((idea) => <button type="button" key={idea.title} disabled={!replaceable || waiting} aria-pressed={text === idea.text} onClick={() => edit(idea.text)}>{idea.title}</button>)}
+      </div>
+    </form>
+  );
+}
+
+/** Public product hero with the idea box. It makes no network calls or fabricated metrics; the game
+ * to play is chosen by the page from the worlds it has already loaded. */
+export function LandingHero({ play }: { play?: Game }) {
   return (
     <section className="landing-hero" aria-labelledby="landing-title">
       <div className="landing-hero-inner">
@@ -37,11 +104,8 @@ export function LandingHero() {
           <div className="landing-hero-copy">
             <p className="landing-hero-kicker"><span aria-hidden="true" />BUIDL <span className="landing-hero-kicker-divider" aria-hidden="true">/</span> Game creation platform</p>
             <h1 id="landing-title">Build the game<br className="landing-hero-desktop-break" /> you <em>wish existed.</em></h1>
-            <p className="landing-hero-description">Turn your ideas into playable 3D worlds. Build with Genie, create your own gameplay, and invite friends to explore what you make.</p>
-            <div className="landing-hero-actions">
-              <Link className="button primary landing-hero-primary" href="/create">Start building <span aria-hidden="true">↗</span></Link>
-              <a className="button landing-hero-secondary" href="#worlds">Explore worlds <span aria-hidden="true">↓</span></a>
-            </div>
+            <p className="landing-hero-description">Turn your ideas into playable 3D worlds.<span className="landing-hero-description-more"> Build with Genie, create your own gameplay, and invite friends to explore what you make.</span></p>
+            <IdeaStart play={play} />
             <p className="landing-hero-note"><Link className="landing-hero-starter" href="/create?mode=manual">Start in the open field ↗</Link><span aria-hidden="true"> · </span>No AI request required. <button type="button" className="landing-hero-tour" onClick={startTour}>New here? Show me how</button></p>
             <CoinAddress />
           </div>

@@ -1,7 +1,9 @@
 // Opt-in local lighting. Uses Three's native sun CSM and authored baked SH volumes;
 // no frame-by-frame cubemap captures, GPU baking, gameplay mutations or scene traversal.
 import { SunLight } from 'three/addons/lights/SunLight.js';
-import { LightProbeGridWebGL } from 'three/addons/lighting/LightProbeGridWebGL.js';
+import * as ThreeBackend from 'three';
+// The WebGL grid addon imports WebGL-only exports absent from the WebGPU build.
+const LightProbeGridWebGL=ThreeBackend.WebGPURenderer?null:(await import(/* @preload:webgl */ 'three/addons/lighting/LightProbeGridWebGL.js')).LightProbeGridWebGL;
 import { bakeStaticIrradiance } from './static-irradiance.js';
 
 const PRESETS = Object.freeze({
@@ -118,6 +120,7 @@ export function createLightingRig(world) {
     if(!vector(options.at)||!vector(options.size,5000)||!options.size.every(v=>v>0))throw new RangeError('Baked irradiance requires positive size and finite center');
     const resolution=options.resolution??[1,1,1];
     const texture=packIrradiance(T,resolution,options.coefficients);
+    if(!LightProbeGridWebGL)throw new Error('Static irradiance grid requires the legacy WebGL renderer');
     const grid=new LightProbeGridWebGL(...options.size,...resolution);
     grid.name='lighting: baked diffuse volume';grid.position.fromArray(options.at);grid.updateBoundingBox();
     grid.texture=texture;grid.intensity=clamp(options.intensity,0,3,1);grid.priority=clamp(options.priority,-10,10,0);

@@ -26,6 +26,28 @@
 .tour-confetti i { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 3px; background: var(--brand-gold); animation: tour-fall 2.8s ease-in both; }
 .tour-confetti i:nth-child(3n) { background: var(--brand-primary); }
 .tour-confetti i:nth-child(3n+1) { background: var(--information); }
+/* The first card is small and keeps to a corner, so a newcomer can type and press without answering it. */
+.tour-welcome { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); width: min(290px, calc(100vw - 20px)); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 10px; padding: 10px 12px; font-size: .9rem; line-height: 1.35; animation: tour-in .35s ease-out; }
+.tour-welcome h2 { margin-bottom: 1px; font-size: 1.05rem; }
+.tour-welcome .tour-buttons { grid-column: 1 / -1; justify-content: center; margin-top: 8px; }
+.tour-welcome .tour-buttons button { min-height: 40px; }
+.tour-welcome h2 { padding-right: 30px; }
+.tour-welcome .tour-close { position: absolute; top: 2px; right: 2px; min-width: 32px; min-height: 32px; padding: 0; font-size: 1.3rem; line-height: 1; }
+@media (pointer: coarse) { .tour-welcome .tour-close { min-width: 44px; min-height: 44px; } }
+/* Where the card would be in the way it waits as a round button, and the page ends with room for it. */
+.tour-genie { position: fixed; z-index: 40; right: max(12px, env(safe-area-inset-right)); bottom: calc(max(16px, env(safe-area-inset-bottom)) + var(--lift, 0px)); box-sizing: border-box; width: 48px; height: 48px; min-height: 48px; display: grid; place-items: center; padding: 0; border: 3px solid var(--brand-gold); border-radius: 50%; background: var(--background-elevated); box-shadow: 0 10px 28px var(--surface-shadow); animation: tour-in .35s ease-out; }
+/* no free place for it just now; the page keeps its room, so nothing jumps */
+.tour-genie[data-away] { visibility: hidden; }
+body:has(.tour-genie) { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+/* on a phone it is a slim bar, and the page gets that much longer so nothing stays under it */
+@media (max-width: 540px) {
+  .tour-welcome { left: 0; right: 0; bottom: 0; width: 100%; grid-template-columns: auto minmax(0, 1fr) auto auto; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); border-width: 2px 0 0; border-radius: 0; font-size: .8rem; line-height: 1.25; }
+  .tour-welcome h2 { font-size: .92rem; padding: 0; }
+  .tour-welcome .tour-close { position: static; }
+  .tour-welcome .tour-buttons { grid-column: auto; flex-direction: column; gap: 2px; margin: 0; }
+  .tour-welcome .tour-buttons button { min-height: 32px; padding: 3px 10px; font-size: .8rem; }
+  body:has(.tour-welcome) { padding-bottom: 90px; }
+}
 @keyframes tour-bounce { from { transform: translateY(0); } to { transform: translateY(9px); } }
 @keyframes tour-in { from { opacity: 0; transform: translateY(24px); } }
 @keyframes tour-fall { to { transform: translateY(110vh) rotate(720deg); } }
@@ -34,6 +56,6 @@
   .tour-card { padding: 12px; font-size: .96rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tour-arrow svg, .tour-hello, .tour-lost { animation: none; }
+  .tour-arrow svg, .tour-hello, .tour-lost, .tour-welcome, .tour-genie { animation: none; }
   .tour-confetti { display: none; }
 }

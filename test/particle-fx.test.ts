@@ -63,14 +63,17 @@ test('repeated impacts share a bounded mesh, expire, and become quiet stationary
   assert.deepEqual(g.attributes.position.array.slice(0,p.length),p);
   e.stop(); e.stop(); assert.equal(f.scene.children.length,0);
 });
-test('water has normalized wave normals, fewer low-tier vertices and no repeated uploads when motion is reduced',()=>{
-  const f=fixture('low',true), water=f.fx.water();
-  const normal=water.geometry.attributes.normal, version=normal.version;
-  assert.equal(normal.count,25*25); assert.ok(Math.abs(normal.getX(32))>.001);
-  const n=new THREE.Vector3().fromBufferAttribute(normal,32);assert.ok(Math.abs(n.length()-1)<1e-5);
-  f.tick(4);assert.equal(normal.version,version);
-  f.w.graphics.reducedMotion=false;f.tick();assert.ok(normal.version>version);
-  water.stop();water.stop();assert.equal(f.timers.size,0);
+test('water waves run on the graphics card: no timer, no uploads, fewer low-tier vertices, still under reduced motion',()=>{
+  const f=fixture('low',true), water=f.fx.water({wave:.3});
+  const {position,normal}=water.geometry.attributes, versions=[position.version,normal.version];
+  assert.equal(normal.count,25*25); assert.equal(f.timers.size,0);
+  const shader:any={uniforms:{},vertexShader:'#include <beginnormal_vertex> #include <begin_vertex>',fragmentShader:'#include <normal_fragment_begin> #include <emissivemap_fragment>'};
+  water.material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader,/objectNormal = normalize/); assert.equal(shader.uniforms.waterWave.value,.3);
+  f.tick(4);assert.equal(shader.uniforms.waterTime.value,0,'reduced motion holds the water still');
+  f.w.graphics.reducedMotion=false;f.tick();assert.equal(shader.uniforms.waterTime.value,f.w.time);assert.ok(f.w.time>0);
+  assert.deepEqual([position.version,normal.version],versions);
+  water.stop();water.stop();assert.equal(water.parent,null);
 });
 test('trails taper into fixed buffers, fall quiet at rest and disappear under reduced motion',()=>{
   const f=fixture(), e=f.fx.trail({duration:.3});

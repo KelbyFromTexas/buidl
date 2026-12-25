@@ -2,12 +2,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { learn } from '../genie/library.ts';
-import { listAssets } from './assets.ts';
+import { listAssets, withFacts } from './assets.ts';
 import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { POOL } from './ledger.ts';
 import type { Ledger, Purse, Spender } from './ledger.ts';
-import { takeGenieRun } from './limits.ts';
+import { guestWish, takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
 import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory, MAX_CODE_BYTES, getGame } from './store.ts';
 import type { Game } from './store.ts';
@@ -21,28 +21,32 @@ import { cleanTweaks } from '../engine/tweaks.js';
 import { checkSyntax } from './syntax.ts';
 import type { FeedbackBlocked } from './board.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
+import { lostChecks, observedQA } from '../genie/release-rules.ts';
 import { RESTING } from './tester-words.ts';
 import type { GameplayReport } from '../genie/gameplay-playtest.ts';
+import { readQA, type AutonomousQAReport } from '../genie/autonomous-qa.ts';
 import type { ForgeInput, ForgeTask } from '../genie/forge.ts';
+import type { Mode } from '../genie/make.ts';
 
 export type GenieEvent = RunEvent;
 
-export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number }; gameplay?: GameplayReport };
+export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number }; gameplay?: GameplayReport; autonomousQA?:AutonomousQAReport; sync?:{status:'passed'|'failed'|'unverified';detail:string;samples:number} };
 
 export type GenieModule = {
-  genieMode(): 'api' | 'claude-cli' | 'off';
-  plan?(goal: string, signal?: AbortSignal, purse?: Purse): Promise<string[]>;
-  drawPicture?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
-  makeEffect?(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
+  genieMode(user?: string): Mode | 'off';
+  plan?(goal: string, signal?: AbortSignal, purse?: Purse, user?: string): Promise<string[]>;
+  drawPicture?(mode: Mode, prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
+  makeEffect?(mode: Mode, prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer>;
   photograph?(assetId: string): Promise<Buffer | undefined>;
-  forge?(mode: 'api' | 'claude-cli', task: ForgeTask, o: ForgeInput, signal: AbortSignal, purse?: Purse): Promise<Record<string, unknown>>;
-  condense?(mode: 'api' | 'claude-cli', prompt: string, max: number, signal: AbortSignal, purse?: Purse): Promise<string>;
+  forge?(mode: Mode, task: ForgeTask, o: ForgeInput, signal: AbortSignal, purse?: Purse): Promise<Record<string, unknown>>;
+  condense?(mode: Mode, prompt: string, max: number, signal: AbortSignal, purse?: Purse): Promise<string>;
   cover?(code: string): Promise<Buffer | undefined>;
   playtest?(code: string, signal?: AbortSignal, spec?: TestSpec): Promise<Playtest & { screenshot?: Buffer; players?: number; messages?: Record<string,number> }>;
   grantWish(o: {
+    starterCode?: string;
     gameId: string; code: string; wish: string; researchWish?: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
     requiredGameplay?: boolean; studioContext?: string; studioStage?: StudioStageContext;
-    assets?: { id: string; name: string; kind: string; clips?: string[] }[];
+    assets?: { id: string; name: string; kind: string; clips?: string[]; metres?: number[]; triangles?: number; skeleton?: string; turn?: number; lies?: true; notes?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true; researchOnly?: true }>;
 };
@@ -70,6 +74,7 @@ async function tokenNote(gameId: string): Promise<string | undefined> {
 export type WishOptions = {
   perUser: number; perIp: number; overall: number; concurrency: number; ipConcurrency: number; timeoutMs: number;
   unlimited?: Set<string>; // accounts with no daily limit
+  guestLimit?: (userId: string) => Promise<number | null>; // how many wishes somebody without a login gets; null for everybody else
   feedbackBlocked?: FeedbackBlocked; // trusted social visibility policy for references
 };
 
@@ -134,9 +139,9 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     };
   }
 
-  async function genie(): Promise<GenieModule | null> {
+  async function genie(user?: string): Promise<GenieModule | null> {
     const m = await load();
-    return m && m.genieMode() !== 'off' ? m : null;
+    return m && m.genieMode(user) !== 'off' ? m : null;
   }
 
   async function executeRun(ip: string, user: User, game: Game, text: string,
@@ -176,8 +181,9 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
     let unwatch: (() => void) | undefined;
     try {
       if (!tracked) unwatch = transport?.watchDisconnect(disconnected);
-      const module = await interruptible(abort.signal, genie);
+      const module = await interruptible(abort.signal, () => genie(user.id));
       if (!module) throw new HttpError(503, 'The genie is not available on this server');
+      if (module.genieMode(user.id) === 'subscription' && (by || game.ownerId !== user.id)) throw new HttpError(403, 'Personal subscription wishes require the owner directly');
       if (detached) {
         const current = await interruptible(abort.signal, () => getGame(game.id));
         if (!current || current.ownerId !== user.id) throw new HttpError(404, 'No such game');
@@ -202,8 +208,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         // earlier view() precheck that can race the owner switching Budget off.
         purse = ledger.hold(game.id, 'wish', text, undefined, by, true) ?? undefined;
         if (!purse) throw new HttpError(402, 'An enabled funded project budget is required for this roadmap');
-      } else purse = hold(game, 'wish', text, by);
+      } else if (module.genieMode(user.id) !== 'subscription') purse = hold(game, 'wish', text, by); // their own plan costs no budget
       await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall, !detached && o.unlimited?.has(user.id)));
+      const guest = await o.guestLimit?.(user.id) ?? null;
+      if (guest !== null) await interruptible(abort.signal, () => guestWish(user.id, ip, guest, true));
       abort.signal.throwIfAborted();
       transport?.open();
       const transmit = (e: GenieEvent) => transport?.transmit(safeRunEvent(e));
@@ -233,8 +241,10 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           return module.grantWish({
             gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), researchWish: text, history, memory, tokenSettings,
             ...(tracked?.intent === 'new-game' || studioStage?.firstPlayable === true ? {requiredGameplay:true} : {}),
+            // only an untouched starter may be thrown away: never a remix, never a game with changes
+            ...(tracked?.intent === 'new-game' && game.draft === 1 && game.remixOf === undefined ? {starterCode:code} : {}),
             ...(studioContext ? {studioContext} : {}), ...(studioStage ? {studioStage} : {}),
-            assets: [...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60).map(({ id, name, kind, clips }) => ({ id, name, kind, clips })),
+            assets: (await withFacts([...assets].sort((a,b) => Number(ctx?.assetIds.has(b.id) ?? false) - Number(ctx?.assetIds.has(a.id) ?? false)).slice(0, 60))).map(({ id, name, kind, clips, metres, triangles, skeleton, turn, lies, notes }) => ({ triangles, id, name, kind, clips, metres, skeleton, turn, lies, notes })),
             signal: abort.signal,
             // 'done' and 'error' are the server's to send.
             onEvent: (e) => { if (acceptingEvents && !abort.signal.aborted && e.type !== 'done' && e.type !== 'error' && e.type !== 'review') emit(e); },
@@ -315,7 +325,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
   }
 
   return {
-    async mode() { return (await genie())?.genieMode() ?? 'off'; },
+    async mode(user?: string) { return (await genie(user))?.genieMode(user) ?? 'off'; },
     isRunning: (gameId: string) => running.has(gameId) || applyingGames.has(gameId),
     abortAll(): void {
       for (const r of running.values()) {
@@ -403,7 +413,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       testing.add(user.id);
       try {
         const r = await module.playtest(await readCode(gameId, 'draft'), AbortSignal.timeout(90_000));
-        return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, screenshot: r.screenshot?.toString('base64') };
+        return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, autonomousQA:r.autonomousQA, sync:r.sync, screenshot: r.screenshot?.toString('base64') };
       } catch (err) {
         console.error('playtest:', err);
         throw new HttpError(502, (err as Error).message === RESTING ? RESTING : 'The bot could not play this game');
@@ -425,16 +435,41 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
         try {
           const module = await load();
           if (module?.playtest) result = await module.playtest(code, AbortSignal.any([signal, AbortSignal.timeout(90_000)]), spec);
+          if (result?.ok) {
+            const live = (await getGame(gameId))?.live ?? null;
+            const lost = lostChecks(code, live === null || live === spec.version ? null : await readCode(gameId, live));
+            if (lost.length) result = { ...result, ok: false, errors: lost };
+          }
         } catch (error) {
           if (signal.aborted) throw error;
           if ((error as Error).message === RESTING) throw new HttpError(503, RESTING);
           // A broken/missing runner is not a game failure, nor a passing test.
         }
         signal.throwIfAborted();
-        const receipt: Receipt = { ...spec, digest, status: result ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started,
-          ...(result?.gameplay ? { gameplayContract: result.gameplay.contract } : {}) };
-        return { ...receipt, ok: !!result?.ok, errors: result?.errors ?? ['The isolated browser could not run this test. No result was recorded as passing.'],
-          stats: result?.stats, gameplay: result?.gameplay, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
+        // A declared probe that could not be observed, or a non-converged
+        // simulated network with no proven mismatch, is not a release pass.
+        // Distinguish missing evidence from an actual mechanic failure.
+        const unverifiedQA=result?.autonomousQA?.contract&&result.autonomousQA.checks.some(c=>c.status==='unverified')
+          &&!result.autonomousQA.checks.some(c=>c.status==='failed')
+          &&result.errors.every(e=>/^Autonomous QA probe .* did not pass \(unverified\)\.$/.test(e));
+        const unverifiedSync=result?.ok&&spec.mode==='duo'&&result.sync?.status==='unverified';
+        // Mobile and duo tests do not execute desktop geometry probes. A runner
+        // may also be unavailable or return a generic gameplay pass. Never
+        // mark those as declared QA evidence.
+        let declaredQA: ReturnType<typeof readQA>;
+        let malformedQA = false;
+        try { declaredQA = readQA(code); }
+        catch (err) {
+          malformedQA = true;
+          if (result) result = { ...result, ok: false, errors: [...result.errors, (err as Error).message.slice(0,600)] };
+        }
+        const qaVerified = !!(declaredQA && spec.mode==='solo' && result?.ok && observedQA(declaredQA, result.autonomousQA));
+        const missingQA = !!(declaredQA && spec.mode==='solo' && result?.ok && !qaVerified);
+        if (missingQA && result) result = { ...result, ok:false, errors:['Declared autonomous QA probes were not all observed in this solo test.'] };
+        const receipt: Receipt = { ...spec, digest, status: malformedQA ? 'failed' : result&&!missingQA&&!unverifiedQA&&!unverifiedSync ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started,
+          ...(result?.gameplay ? { gameplayContract: result.gameplay.contract } : {}), ...(qaVerified ? {qaVerified:true as const} : {}) };
+        return { ...receipt, ok: receipt.status==='passed', errors: result?.errors ?? ['The isolated browser could not run this test. No result was recorded as passing.'],
+          stats: result?.stats, gameplay: result?.gameplay, autonomousQA:result?.autonomousQA, sync:result?.sync, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
       } finally { testing.delete(user.id); }
     },
 
@@ -444,12 +479,14 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       const timer = setTimeout(() => abort.abort(new Error('The genie took too long')), 60_000);
       let purse: Purse | undefined;
       try {
-        const module = await interruptible(abort.signal, genie);
+        const module = await interruptible(abort.signal, () => genie(user.id));
         if (!module?.plan) throw new HttpError(503, 'The genie is not available on this server');
         abort.signal.throwIfAborted();
-        purse = hold(game, 'plan', text, by);
+        if (module.genieMode(user.id) === 'subscription') {
+          if (by || game.ownerId !== user.id) throw new HttpError(403, 'Personal subscription plans require the owner directly');
+        } else purse = hold(game, 'plan', text, by);
         await interruptible(abort.signal, () => takeGenieRun(user.id, ip, o.perUser, o.perIp, o.overall, o.unlimited?.has(user.id)));
-        return await interruptible(abort.signal, () => module.plan!(text, abort.signal, purse));
+        return await interruptible(abort.signal, () => module.plan!(text, abort.signal, purse, user.id));
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(502, redactDiagnostic(cleanText((err as Error)?.message, 700)) || 'The genie could not plan that');

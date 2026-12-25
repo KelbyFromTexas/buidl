@@ -92,3 +92,31 @@ test('music and 3D sound run in a real browser', { timeout: 90000 }, async () =>
   } };`);
   assert.deepEqual(result.errors, []);
 });
+
+test('asking for the same tune again does not start it over', () => {
+  const world = make();
+  const same = (tune: unknown, again: unknown = tune) => {
+    world.audio.music(tune);
+    const playing = world.music;
+    world.audio.music(again);
+    return world.music === playing;
+  };
+  assert.ok(same('happy'));
+  assert.ok(same('0'.repeat(32) + '.mp3'), 'a file from the library');
+  assert.ok(same('track-that-is-not-there', null));
+  const lead = [60, null, 64], bass = [40];
+  assert.ok(same({ bpm: 100, lead, bass }, { bpm: 100, lead: [60, null, 64], bass: [40] }), 'equal by value');
+  for (const other of [{ bpm: 101, lead, bass }, { bpm: 100, lead: [60, null, 65], bass }, { bpm: 100, lead, bass: [] }, 'calm']) {
+    assert.ok(!same({ bpm: 100, lead, bass }, other), JSON.stringify(other));
+  }
+  world.audio.music({ bpm: 100, lead, bass });
+  const before = world.music;
+  lead[0] = 72; // changed in place, then asked for again
+  world.audio.music({ bpm: 100, lead, bass });
+  assert.notEqual(world.music, before);
+  world.audio.music('happy');
+  const happy = world.music;
+  world.audio.music(null);
+  world.audio.music('happy');
+  assert.notEqual(world.music, happy, 'stopped and asked for again, it starts anew');
+});

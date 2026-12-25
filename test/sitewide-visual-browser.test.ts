@@ -111,6 +111,40 @@ test('sitewide brand: real application routes, account/invite/keys, docs and ref
         if(route.name==='not-found')assert.equal(await page.getByRole('link',{name:'Back home',exact:true}).getAttribute('href'),'/');
       }
     }
+    // Small laptops and tablets: one row, no higher than on the desktop, with a search button that works.
+    const long=await call('guest','POST',{name:'Bartholomew Longname'});
+    const header=page.locator('header.shell.landing-shell');
+    for(const session of [null,{mode:'guest',token:long.token,user:long.user}]){
+      const who=session?'signed in':'signed out';
+      await page.setViewportSize({width:1280,height:800});
+      await page.evaluate(v=>v?localStorage.setItem('genie.session',JSON.stringify(v)):localStorage.removeItem('genie.session'),session);
+      await ready(page,'/docs?view=reference','How BUIDL works');
+      const desktop=(await header.boundingBox())!.height;
+      for(const width of [768,820,900,1024,1100,1240]){
+        await page.setViewportSize({width,height:800});
+        for(const [href,heading] of [['/docs?view=reference','How BUIDL works'],['/packs','Packs']] as const){
+          await ready(page,href,heading);
+          const label=`${who} ${href} at ${width}`;
+          await fits(page,label,width);
+          const row=await header.evaluate(el=>({height:el.getBoundingClientRect().height,middles:[...el.querySelectorAll(':scope > :not(.spacer), nav a')].map(c=>{const r=c.getBoundingClientRect();return r.y+r.height/2;})}));
+          assert.ok(Math.max(...row.middles)-Math.min(...row.middles)<=4,`${label}: more than one row ${JSON.stringify(row)}`);
+          assert.ok(row.height<=desktop,`${label}: header ${row.height}px, desktop ${desktop}px`);
+          assert.ok(await page.locator('header nav a[aria-current]').evaluate(a=>{const l=a.getBoundingClientRect(),n=a.parentElement!.getBoundingClientRect();return l.left>=n.left-1&&l.right<=n.right+1;}),`${label}: the current link is out of view`);
+        }
+        const finder=header.getByRole('button',{name:'Find anything'});
+        const box=(await finder.boundingBox())!;
+        assert.ok(box.width>=40&&box.height>=40&&box.width<=48,`${who} at ${width}: not a square button ${JSON.stringify(box)}`);
+        assert.ok(await finder.locator('svg').isVisible(),`${who} at ${width}: no magnifier`);
+        await finder.click();await page.getByRole('dialog',{name:'Command palette'}).waitFor();
+        await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'detached'});
+        await page.keyboard.press('Control+k');await page.getByRole('dialog',{name:'Command palette'}).waitFor();
+        await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'detached'});
+      }
+      // a phone keeps its two rows and the word
+      await page.setViewportSize({width:390,height:844});
+      assert.equal(await header.locator('.finder-icon').isVisible(),false);
+    }
+    await page.evaluate(session=>localStorage.setItem('genie.session',JSON.stringify(session)),{mode:'guest',token:guest.token,user:guest.user});
     await note({at:Date.now(),route:'fixture',ok:true,total:1250,classify:100,context:100,model:850,test:200,usage:{input:100,output:20,cacheRead:0},cost:0});
     await page.setViewportSize({width:390,height:844});
     await ready(page,'/dev','Genie numbers');
