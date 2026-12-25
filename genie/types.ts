@@ -18,6 +18,8 @@ export type WishInput = {
   studioStage?: StudioStageContext;
   /** Bounded descriptive project/mentor context, separate from the wish routing text. */
   studioContext?: string;
+  /** Saved-draft static source references (untrusted descriptive data, not live state). */
+  projectReferences?: Pick<import('../sdk/game-references.ts').ReferenceIndex,'version'|'digest'|'references'|'truncated'>;
   /** Internal builder guidance; role notes are advisory, not executable instructions. */
   studioGuidance?: string;
   /** Bounded diagnostics from an unsuccessfully reused candidate. Untrusted game data, not a wish. */

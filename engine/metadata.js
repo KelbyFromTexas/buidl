@@ -4,7 +4,7 @@ export class MetadataError extends Error {}
 
 // Scan token boundaries without importing or evaluating the game. Track template
 // substitutions so a nested template cannot expose the outer template's text.
-function* tokens(code) {
+export function* tokens(code) {
   const lex = /\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[\w$]+|\S/g;
   const template = /\\[\s\S]|\$\{|`/g;
   const regex = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\n\r])*\]|[^/\\[\r\n])+\/[a-z]*/y;

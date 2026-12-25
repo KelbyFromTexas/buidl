@@ -19,7 +19,7 @@ export async function cacheKey(o: WishInput, addons: Addon[] = []): Promise<stri
   const [engine, { fingerprint }] = await Promise.all([readFile(path.join(import.meta.dirname, '..', 'engine', 'API.md'), 'utf8'), loadSkillCatalog()]);
   // Capitalization, spaces and punctuation can be requested game text or case-sensitive identifiers.
   // Version 10 invalidates reused candidates from before the expanded premium runtime toolkit.
-  const context = [10, techniqueFingerprint(), GAMEPLAY_TEST_POLICY_VERSION, STUDIO_TEAM_POLICY_VERSION, configuredAdvisors(), engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.requiredPremium === true, !!o.starterCode, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription, o.studioStage, o.studioContext?.slice(0,6000)];
+  const context = [10, techniqueFingerprint(), GAMEPLAY_TEST_POLICY_VERSION, STUDIO_TEAM_POLICY_VERSION, configuredAdvisors(), engine, fingerprint, o.owner, addons, o.code, o.wish, o.requiredGameplay === true, o.requiredPremium === true, !!o.starterCode, o.history, o.memory ?? [], o.assets ?? [], o.tokenSettings, o.layoutDescription, o.studioStage, o.studioContext?.slice(0,6000), o.projectReferences];
   return createHash('sha256').update(JSON.stringify(context)).digest('hex');
 }
 

@@ -5,6 +5,7 @@ import { Link } from './router.tsx';
 const ICONS = {
   edit: 'M4 7 12 3l8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10',
   wishes: 'M12 2v5m0 10v5M2 12h5m10 0h5M5 5l3 3m8 8 3 3m0-14-3 3m-8 8-3 3M12 8l4 4-4 4-4-4 4-4Z',
+  references: 'M4 4h13v15H4zM8 8h5m-5 4h5m-5 4h5M17 7h3v15H7',
   assets: 'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 3 15-4 1z',
   code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20',
   inspect: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm4.5 11 5 5M8 10.5h5',
@@ -19,8 +20,8 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
   return <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[name]} /></svg>;
 }
 
-export type MenuPick = 'edit' | 'wishes' | 'assets' | 'code' | 'inspect' | 'test' | 'history' | 'builders' | 'board' | 'multiplayer' | 'details' | 'token' | 'budget' | 'release' | 'community';
-const BUILD: [MenuPick & keyof typeof ICONS, string][] = [['edit', 'Edit world'], ['assets', 'Library'], ['code', 'Code'], ['inspect', 'Inspect'], ['wishes', 'Wishes'], ['history', 'History']];
+export type MenuPick = 'edit' | 'wishes' | 'assets' | 'references' | 'code' | 'inspect' | 'test' | 'history' | 'builders' | 'board' | 'multiplayer' | 'details' | 'token' | 'budget' | 'release' | 'community';
+const BUILD: [MenuPick & keyof typeof ICONS, string][] = [['edit', 'Edit world'], ['assets', 'Library'], ['references', 'References'], ['code', 'Code'], ['inspect', 'Inspect'], ['wishes', 'Wishes'], ['history', 'History']];
 const PROJECT: [MenuPick, string, boolean?][] = [['builders', 'Builders'], ['board', 'Wish board'], ['multiplayer', 'Multiplayer', true], ['details', 'Details', true], ['community', 'Community', true], ['token', 'Token', true], ['budget', 'Budget', true]];
 
 /** Everything that is not playing or wishing. It is out of sight until asked for, so the game has the whole screen. */

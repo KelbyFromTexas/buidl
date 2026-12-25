@@ -776,6 +776,15 @@ export function createApi(o: ApiOptions) {
         await store.setHosting(game.id, cleanHosting(await readBody(req)));
         return sendJson(res, 200, manifest((await store.getGame(game.id))!));
       }
+      if (is('GET', 'games/:/references')) {
+        if (byKey.has(req)) throw new HttpError(403, 'Keys cannot read project references');
+        const { game } = await building(req, gid);
+        const index = await store.gameReferences(game.id, game.draft);
+        // Recheck after the asynchronous read; a removed builder must not receive the snapshot.
+        const current = await building(req, gid);
+        if (current.game.draft !== index.version) throw new HttpError(409, 'The draft changed. Refresh its references.');
+        return sendJson(res, 200, index);
+      }
       if (is('GET', 'games/:/code')) {
         const { game } = await building(req, gid);
         return sendJson(res, 200, { version: game.draft, code: await store.readCode(game.id, game.draft) });

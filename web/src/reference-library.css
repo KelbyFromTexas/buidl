@@ -1,0 +1,11 @@
+.reference-library {display:grid;gap:.7rem;min-width:0;overflow-wrap:anywhere}
+.reference-library p {margin:0}
+.reference-revision {font-size:.85rem}
+.reference-filters {display:grid;gap:.65rem;min-width:0}
+.reference-filters label {display:grid;gap:.25rem;min-width:0;font-size:.85rem}
+.reference-filters input,.reference-filters select {width:100%;min-width:0;min-height:2.75rem;box-sizing:border-box}
+.reference-list {list-style:none;padding:0;margin:0;display:grid;gap:.5rem}
+.reference-list li {border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:.5rem;padding:.65rem .75rem;background:color-mix(in srgb,currentColor 3%,transparent);overflow-wrap:anywhere}
+.reference-list small {opacity:.85}
+.reference-tags {display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.4rem}
+.reference-tags small {font-size:.7rem;padding:.14rem .35rem;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:.25rem}

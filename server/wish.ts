@@ -9,13 +9,15 @@ import { POOL } from './ledger.ts';
 import type { Ledger, Purse, Spender } from './ledger.ts';
 import { guestWish, takeGenieRun } from './limits.ts';
 import { settings } from './tokens.ts';
-import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory, MAX_CODE_BYTES, getGame } from './store.ts';
+import { cleanText, projectMemory, readCode, saveVersion, setCover, wishHistory, MAX_CODE_BYTES, getGame, gameReferences } from './store.ts';
 import type { Game } from './store.ts';
 import type { RunEvent, RunReceipt, WishRequest } from '../genie/run-contract.ts';
 import type { StudioStageContext } from '../genie/studio-team.ts';
 import type { StudioBrief } from '../genie/studio-contract.ts';
 import { WishRunLog, safeRunEvent } from './wish-run-log.ts';
 import { redactDiagnostic, resolveWishContext, wishRequest } from './wish-context.ts';
+import { buildReferenceIndex, relevantReferences } from './reference-index.ts';
+import type { WishInput } from '../genie/types.ts';
 import { studioBriefContext } from './studio-brief.ts';
 import { cleanTweaks } from '../engine/tweaks.js';
 import { checkSyntax } from './syntax.ts';
@@ -45,7 +47,7 @@ export type GenieModule = {
   grantWish(o: {
     starterCode?: string;
     gameId: string; code: string; wish: string; researchWish?: string; history: { wish: string; summary: string }[]; memory?: string[]; tokenSettings?: string; owner?: string; purse?: Purse;
-    requiredGameplay?: boolean; studioContext?: string; studioStage?: StudioStageContext;
+    requiredGameplay?: boolean; studioContext?: string; projectReferences?: WishInput['projectReferences']; studioStage?: StudioStageContext;
     assets?: { id: string; name: string; kind: string; clips?: string[]; metres?: number[]; triangles?: number; skeleton?: string; turn?: number; lies?: true; notes?: string[] }[];
     onEvent: (e: GenieEvent) => void; signal?: AbortSignal;
   }): Promise<{ code: string; summary: string; tweaks?: Record<string, unknown>; remember?: string[]; partial?: true; researchOnly?: true }>;
@@ -237,9 +239,16 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
             tokenNote(game.id), listAssets(user.id),
           ]);
           abort.signal.throwIfAborted();
+          // Use exactly the code already pinned for this run; no access to another game,
+          // private briefing, player saves or a newer revision. The reference index is advisory.
+          const version = tracked?.base ?? game.draft;
+          const index = !by || by.builder || by.pool
+            ? await gameReferences(game.id, version).catch(() => buildReferenceIndex(game.id, version, code)) : undefined;
+          abort.signal.throwIfAborted();
+          const projectReferences = index ? {version, digest:index.digest, truncated:index.truncated, references:relevantReferences(index,text)} : undefined;
           acceptingEvents = true;
           return module.grantWish({
-            gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), researchWish: text, history, memory, tokenSettings,
+            gameId: game.id, owner: user.id, purse, code, wish: text + (ctx?.suffix ?? ''), researchWish: text, history, memory, tokenSettings, projectReferences,
             ...(tracked?.intent === 'new-game' || studioStage?.firstPlayable === true ? {requiredGameplay:true} : {}),
             // only an untouched starter may be thrown away: never a remix, never a game with changes
             ...(tracked?.intent === 'new-game' && game.draft === 1 && game.remixOf === undefined ? {starterCode:code} : {}),
