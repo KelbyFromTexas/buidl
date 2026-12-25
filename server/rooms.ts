@@ -11,6 +11,8 @@ import { clientIp } from './limits.ts';
 import { hostingOf } from './hosting.ts';
 import { cleanAvatar, loadWorld, storeWorld } from './players.ts';
 import { cleanText, getGame, resolveVersion } from './store.ts';
+import { createTypedRelay } from '../engine/typed-fields.js';
+import { OBSERVE_EVERY_MS, roomObservation } from '../engine/room-observation.js';
 
 export const MAX_MESSAGE = 8 * 1024;
 export const RATE = 40; // messages per second per socket
@@ -31,7 +33,7 @@ const AWAY_WAIT_MS = 3_000; // how long a newcomer waits for an away host to han
 /** `away`: their page is hidden. `wait`: runs while they are too new to take over from an away host. */
 type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown; away: boolean; wait?: ReturnType<typeof setTimeout> };
 /** `host`: the player who runs the shared world, or '' in a room without players. */
-type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; host: string; reserved: Set<string>; shared: unknown; kept: unknown };
+type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; host: string; reserved: Set<string>; shared: unknown; kept: unknown; typed: ReturnType<typeof createTypedRelay> };
 /** Where a room's kept world lives, and what was there when this player arrived. */
 type World = { game: string; key: string; revision: number | 'draft'; kept: unknown };
 type Session = { base: string; key: string; id: string; expires: number; state: unknown; timer?: ReturnType<typeof setTimeout> };
@@ -123,6 +125,7 @@ export function createRooms(o: {
     const id = next?.id ?? '';
     if (id === room.host) return;
     room.host = id;
+    room.typed.reset(); // revisions belong to one current host epoch
     players.forEach(endWait);
     broadcast(room, { t: 'host', hostId: id });
   }
@@ -157,7 +160,7 @@ export function createRooms(o: {
     const key = place(base, isPublic, want, back);
     occupied(key); // retire expired reservations before acquiring the room
     let room = rooms.get(key);
-    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), host: '', reserved: new Set(), shared: {}, kept: world?.kept ?? null }));
+    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), host: '', reserved: new Set(), shared: {}, kept: world?.kept ?? null, typed: createTypedRelay() }));
     const seats = want.watch ? room.watchers : room.sockets;
     const reclaim = !!back && (room.players.has(back.id) || room.reserved.has(want.resume!));
     if (want.watch ? seats.size >= WATCH_CAP : occupied(key) - Number(reclaim) >= want.cap) {
@@ -176,6 +179,8 @@ export function createRooms(o: {
     let dropped = 0;
     let rejected = false;
     let lastResync = -Infinity;
+    let lastObservation = -Infinity;
+    let joinedAt = 0;
     const helloTimer = setTimeout(() => ws.close(4001, 'No hello'), o.helloTimeoutMs ?? 10_000);
     // Pings are answered by the browser itself; only messages count as being there.
     const idleTimer = setTimeout(() => ws.close(4002, 'Idle'), o.idleTimeoutMs ?? IDLE_MS);
@@ -227,9 +232,10 @@ export function createRooms(o: {
         if (back && (back.expires <= Date.now() || sessions.get(want.resume!) !== back)) return ws.close(4004, 'Resume expired');
         const old = back ? r.players.get(back.id) : undefined;
         const id = back?.id ?? randomBytes(6).toString('hex');
+        joinedAt = performance.now();
         me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: old?.state ?? back?.state ?? null, away: false };
         r.players.set(me.id, me); // replacing an active id retains host order
-        if (!r.players.has(r.host)) r.host = me.id;
+        if (!r.players.has(r.host)) { r.host = me.id; r.typed.reset(); }
         else if (!back && r.players.get(r.host)!.away) {
           const joined = me;
           joined.wait = setTimeout(() => { endWait(joined); elect(r); }, AWAY_WAIT_MS);
@@ -254,7 +260,14 @@ export function createRooms(o: {
         if (!old && r.players.size === 1 && r.watchers.size) broadcast(r, { t: 'host', hostId: me.id }, me.id);
         elect(r); // a resumed player is looking again, and may be the only one who is
       } else if (r.players.get(me.id) !== me) return;
-      else if (m.t === 'resync') {
+      else if (m.t === 'room-observe') {
+        // Only an admitted player can request their own connection facts. No
+        // game-provided time, player id, score, achievement or payout input.
+        const now=performance.now();
+        if (Object.keys(m).length!==1 || now-lastObservation<OBSERVE_EVERY_MS) return;
+        lastObservation=now;
+        return send(ws,JSON.stringify(roomObservation({id:me.id,joinedAt,now,players:r.players.size})));
+      } else if (m.t === 'resync') {
         // A handoff rehydrates the next iframe while the owning parent retains
         // this joined draft socket. Treat the nonce as a correlation ID, not
         // a credential. Never issue a new resume credential or notify peers.
@@ -293,8 +306,17 @@ export function createRooms(o: {
               await storeWorld(world.game, world.key, m.s);
           }).catch((err) => console.error(err));
         }
-      } else if (m.t === 'event' && typeof m.name === 'string' && m.name.length <= 64) {
-        const out = { t: 'event', name: m.name, data: m.data, from: me.id };
+      } else if (m.t === 'event' && typeof m.name === 'string' && m.name.length <= 64 && m.name !== 'room-observation') {
+        // Shared entity updates are reserved for the elected host. The server
+        // also validates opt-in field schemas and revision chains; it never
+        // grants a client extra authority because of a declaration.
+        let data = m.data;
+        if (m.name === '#things') {
+          if (r.host !== me.id) return;
+          data = r.typed.filter(data, { targeted: m.to !== undefined && m.to !== null });
+          if (!data.length) return;
+        }
+        const out = { t: 'event', name: m.name, data, from: me.id };
         if (m.to === undefined || m.to === null) broadcast(r, out, me.id);
         else {
           const target = typeof m.to === 'string' ? r.players.get(m.to) : undefined;
