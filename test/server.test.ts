@@ -1106,4 +1106,24 @@ test('private project references track saved source, Genie, undo, builders and t
   assert.equal((await get(owner.token)).status,404);
   assert.equal((await api(`${url}/restore`,{token:owner.token,body:{}})).status,200);
   assert.equal((await get(owner.token)).json.references.find((r:any)=>r.label==='relay-door').id,door.id);
+  let limited=false;
+  for(let i=0;i<31;i++){const r=await get(owner.token);if(r.status===429){limited=true;break;}assert.equal(r.status,200);}
+  assert.ok(limited,'dedicated reference reads are rate-limited');
+  assert.equal((await api(`${url}/code`,{token:owner.token})).status,200,'reference throttling does not affect normal Studio reads');
+  assert.equal((await api(`/api/games/${other.id}/references`,{token:stranger.token})).status,200,'other account on the same network still has its own allowance');
+});
+
+
+test('private project references refresh when only saved editor metadata changes',async()=>{
+  const owner=await guest('Layout reference owner'),game=await newGame(owner.token),url=`/api/games/${game.id}`;
+  const get=async()=>{const r=await api(`${url}/references`,{token:owner.token});assert.equal(r.status,200);return r.json;};
+  const original=await get();assert.equal(original.references.length,0);
+  const layout={added:[{id:'tree1',what:'tree',x:2,z:3,r:0,s:1}]};
+  const update=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout,base:1}});assert.equal(update.status,200);
+  const placed=await get();assert.equal(placed.version,update.json.version);assert.notEqual(placed.digest,original.digest);
+  const tree=placed.references.find((r:any)=>r.editorId==='tree1');assert.deepEqual(tree.position,[2,3]);
+  const move=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout:{added:[{...layout.added[0],x:9}]},base:placed.version}});assert.equal(move.status,200);
+  const moved=await get();assert.notEqual(moved.digest,placed.digest);assert.deepEqual(moved.references.find((r:any)=>r.id===tree.id).position,[9,3]);
+  const clear=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout:{},base:moved.version}});assert.equal(clear.status,200);
+  assert.ok(!(await get()).references.some((r:any)=>r.id===tree.id));
 });

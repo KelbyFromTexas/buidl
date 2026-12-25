@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReferenceIndex, relevantReferences } from '../server/reference-index.ts';
+import { buildReferenceIndex, createReferenceCache, relevantReferences } from '../server/reference-index.ts';
 import { wishPrompt } from '../genie/prompt.ts';
 import { cacheKey } from '../genie/cache.ts';
 const id='abcdefghij',asset='a'.repeat(32)+'.glb';
@@ -40,4 +40,20 @@ test('reference count, source size and Genie context are bounded and provenance 
  const a=buildReferenceIndex(id,2,source), o={gameId:id,code:source,wish:'relay door',history:[],onEvent(){},projectReferences:{version:a.version,digest:a.digest,truncated:a.truncated,references:relevantReferences(a,'relay door')}};
  const prompt=wishPrompt(o);assert.match(prompt,/<project_references>\nStatic saved-source hints/);assert.ok(prompt.includes('relay-door'));
  assert.notEqual(await cacheKey(o),await cacheKey({...o,projectReferences:{...o.projectReferences,version:3}}));
+});
+
+
+test('bounded derived LRU avoids reparsing unchanged large source and invalidates version, digest, root and deletion',()=>{
+ let builds=0;const cache=createReferenceCache(2,(...args)=>{builds++;return buildReferenceIndex(...args);});
+ const code="export default {setup(w){w.thing('relay',{});}};\n"+'// x\n'.repeat(70_000);
+ const first=cache.get('/data/a',id,2,code);assert.equal(first.index.truncated,true);assert.equal(first.index.references[0].label,'relay');
+ first.index.references[0].label='tampered';
+ for(let n=0;n<20;n++)assert.equal(cache.get('/data/a',id,2,code).index.references[0].label,'relay');
+ assert.equal(builds,1);
+ const other=cache.get('/data/a','zzzzzzzzzz',2,code);assert.notEqual(other.index.references[0].id,first.index.references[0].id);assert.equal(builds,2);
+ cache.get('/data/a',id,3,code);assert.equal(builds,3);
+ cache.get('/data/a',id,3,code.replace('relay','bridge'));assert.equal(builds,4);
+ cache.get('/data/b',id,3,code);assert.equal(cache.size,2);assert.equal(builds,5);
+ cache.get('/data/a','zzzzzzzzzz',2,code);assert.equal(builds,6,'least recently used was evicted');
+ cache.discard('/data/b',id);assert.equal(cache.size,1);cache.get('/data/b',id,3,code);assert.equal(builds,7);
 });

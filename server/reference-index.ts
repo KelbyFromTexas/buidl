@@ -8,7 +8,8 @@ import { findSecret } from './secrets.ts';
 import type { GameReference, ReferenceIndex, ReferenceKind } from '../sdk/game-references.ts';
 
 const MAX_REFERENCES = 160;
-const MAX_TOKENS = 150_000;
+const MAX_TOKENS = 40_000;
+const MAX_SOURCE_CHARS = 128 * 1024;
 const MAX_CODE = 512 * 1024;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const safeLabel = (value: unknown): string | undefined => {
@@ -50,7 +51,7 @@ function property(ts: string[], start: number, key: string): string | undefined 
 
 export function buildReferenceIndex(gameId:string, version:number, code:string):ReferenceIndex {
   const digest=sha(code), refs=new Map<string,GameReference>();
-  let truncated=false;
+  let truncated=code.length>MAX_SOURCE_CHARS;
   const add=(kind:ReferenceKind,label:string,api:string,tags:string[],line?:number,editor?:{id:string;position:[number,number];related?:string})=>{
     const id=sha(`${gameId}\0${kind}\0${label}\0${editor?.id??''}`).slice(0,24);
     const existing=refs.get(id);
@@ -73,8 +74,8 @@ export function buildReferenceIndex(gameId:string, version:number, code:string):
   const values:string[]=[], lines:number[]=[];
   let line=1, offset=0;
   for(const t of sourceTokens(code)){
+    if(t.start>=MAX_SOURCE_CHARS||values.length>=MAX_TOKENS){truncated=true;break;}
     while(offset<t.start){if(code.charCodeAt(offset++)===10)line++;}
-    if(values.length>=MAX_TOKENS){truncated=true;break;}
     values.push(t.value);lines.push(line);
   }
   const roots=new Set(['world','w']);
@@ -105,4 +106,26 @@ export function relevantReferences(index:ReferenceIndex, wish:string):GameRefere
     const score=words.reduce((n,w)=>n+(label===w?6:terms.includes(w)?2:0),0);
     return {ref,order,score};
   }).sort((a,b)=>b.score-a.score||a.order-b.order).slice(0,12).map(x=>x.ref);
+}
+
+
+/** Bounded process-local cache of derived snapshots. No mutable on-disk index is
+ * trusted: compare the authoritative saved code/version on every read. One
+ * entry per project, with least-recently-used eviction across data roots. */
+export function createReferenceCache(capacity=32, build=buildReferenceIndex) {
+  const most=Number.isSafeInteger(capacity)?Math.min(64,Math.max(1,capacity)):32;
+  const entries=new Map<string,{version:number;digest:string;index:ReferenceIndex;json:string}>();
+  const key=(root:string,game:string)=>JSON.stringify([root,game]);
+  return {
+    get size(){return entries.size;},
+    get(root:string,id:string,version:number,code:string){
+      const k=key(root,id),digest=sha(code),old=entries.get(k);
+      if(old?.version===version&&old.digest===digest){entries.delete(k);entries.set(k,old);return {index:structuredClone(old.index),json:old.json};}
+      const index=build(id,version,code),entry={version,digest,index,json:JSON.stringify(index)};
+      entries.delete(k);entries.set(k,entry);
+      while(entries.size>most)entries.delete(entries.keys().next().value!);
+      return {index:structuredClone(index),json:entry.json};
+    },
+    discard(root:string,id:string){entries.delete(key(root,id));},
+  };
 }

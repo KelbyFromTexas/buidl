@@ -38,7 +38,7 @@ import { HttpError } from './errors.ts';
 import { cleanHosting, hostingOf, manifest } from './hosting.ts';
 import type { createRooms } from './rooms.ts';
 import { isId, ROOT, withLock } from './files.ts';
-import { clientIp, guestWish, rateLimiter } from './limits.ts';
+import { clientIp, guestWish, networkOf, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import * as store from './store.ts';
 import { createQualityReceipts, digestCode, revision, testSpec } from './quality.ts';
@@ -151,6 +151,7 @@ export function createApi(o: ApiOptions) {
   const writes = rateLimiter(o.writesPerMinute, 60_000);
   const guests = rateLimiter(o.guestsPerMinute, 60_000);
   const reads = rateLimiter(o.readsPerMinute, 60_000);
+  const referenceReads=rateLimiter(30,60_000),referenceNetworks=rateLimiter(90,60_000);
   const chainCalls = rateLimiter(120, 60_000); // each one asks a node that has limits of its own
   const plays = rateLimiter(1, 3600_000); // one play an hour per address and game
   // reports of a broken game: by address and game, and all of them together
@@ -778,7 +779,8 @@ export function createApi(o: ApiOptions) {
       }
       if (is('GET', 'games/:/references')) {
         if (byKey.has(req)) throw new HttpError(403, 'Keys cannot read project references');
-        const { game } = await building(req, gid);
+        const { game,user } = await building(req, gid);
+        if(!referenceReads(user.id)||!referenceNetworks(networkOf(ip)))throw new HttpError(429,'Too many reference requests. Try again shortly.');
         const index = await store.gameReferences(game.id, game.draft);
         // Recheck after the asynchronous read; a removed builder must not receive the snapshot.
         const current = await building(req, gid);

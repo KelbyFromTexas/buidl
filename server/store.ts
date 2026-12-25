@@ -1,4 +1,4 @@
-import { buildReferenceIndex } from './reference-index.ts';
+import { createReferenceCache } from './reference-index.ts';
 import type { ReferenceIndex } from '../sdk/game-references.ts';
 import { OPEN_WORLD_TEMPLATE } from '../sdk/starting-world.ts';
 // Games and their versions, as plain files:
@@ -246,8 +246,9 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
 
 // Version files and the game pointer remain the source of truth. An optional
 // index failure must not turn an already durable save into a failed/surprising retry.
+const referenceCache = createReferenceCache();
 async function refreshReferenceFile(id:string, version:number, code:string) {
-  try { await writeAtomic(path.join(gameDir(id),'references.json'),JSON.stringify(buildReferenceIndex(id,version,code))); }
+  try { await writeAtomic(path.join(gameDir(id),'references.json'),referenceCache.get(dataDir(),id,version,code).json); }
   catch { /* repaired from authoritative source on the next access */ }
 }
 
@@ -257,13 +258,12 @@ export function gameReferences(id: string, expected?: number): Promise<Reference
     const game = await mustGet(id);
     if (expected !== undefined && expected !== game.draft) throw new HttpError(409, 'The draft changed. Refresh its references.');
     const code = await readFile(codeFile(id, game.draft), 'utf8');
-    const index = buildReferenceIndex(id, game.draft, code);
+    const {index,json}=referenceCache.get(dataDir(),id,game.draft,code);
     const file = path.join(gameDir(id), 'references.json');
-    // The derivative file is deliberately rebuilt from saved source rather than trusted
-    // as input (including after a corrupt or outdated file). Avoid needless writes.
-    const old = await readJson<ReferenceIndex | null>(file, null).catch(() => null);
-    if (old?.schema !== index.schema || old.version !== index.version || old.digest !== index.digest || JSON.stringify(old) !== JSON.stringify(index))
-      await writeAtomic(file, JSON.stringify(index));
+    // The cache is pinned to actual saved source; the file is advisory and
+    // repairable, never the input to retrieval or Genie context.
+    const old=await readFile(file,'utf8').catch(()=>null);
+    if(old!==json)await writeAtomic(file,json);
     return index;
   });
 }
@@ -685,6 +685,7 @@ export function deleteGame(id: string): Promise<void> {
     await mustGet(id);
     await mkdir(path.dirname(trashDir(id)), { recursive: true });
     await rename(gameDir(id), trashDir(id));
+    referenceCache.discard(dataDir(),id);
     // Only now that the game is safely there: without the time, the folder's own is used.
     try {
       const file = path.join(trashDir(id), 'game.json');
