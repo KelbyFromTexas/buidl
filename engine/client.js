@@ -742,10 +742,13 @@ export async function boot({ appOrigin, gameUrl }) {
       if (!forming.busy || editor?.on) endForming();
       else try { forming.update(dt); } catch (e) { console.warn('forming', e); endForming(); }
     }
+    const beforeDraw=performance.now();
     let drawn = draw();
+    const afterDraw=performance.now();
     try {
       ui.render(handoff.active);
-      inspector.frame(performance.now() - began);
+      const end=performance.now();
+      inspector.frame(end-began,{update:beforeDraw-began,draw:afterDraw-beforeDraw,ui:end-afterDraw});
     } catch (e) { drawn = false; report(e); }
     status.frames++;
     if (drawn && !status.ready && status.status !== 'error') {

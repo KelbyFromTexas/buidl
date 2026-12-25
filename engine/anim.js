@@ -1,5 +1,6 @@
 // world.anim: tweens, clip blending, inverse kinematics and retargeting.
 
+import { spatialRef } from './spatial-evidence.js';
 import { locomotionSettings, solveTwoBone } from './locomotion.js';
 export { TUNES } from './audio-state.js';
 
@@ -59,6 +60,18 @@ export function installAnim(world) {
       return found.get(name);
     }
     const handle = {
+      diagnosticRoot:root,
+      diagnosticActions(limit=8) {
+        const records=[];let scanned=0,partial=false;
+        for(const [clip,action] of actions){
+          if(++scanned>64){partial=true;break;}
+          if(!action.isRunning()&&!(clip===current&&action.enabled))continue;
+          if(records.length>=limit){partial=true;break;}
+          const round=v=>Math.round(v*1000)/1000;
+          records.push({clip,time:round(action.time),duration:round(action.getClip().duration),weight:round(action.getEffectiveWeight())});
+        }
+        return {records,partial};
+      },
       get current() { return current; },
       play(wanted, fade = 0.2, { loop = true } = {}) {
         const name = find(wanted);
@@ -120,6 +133,22 @@ export function installAnim(world) {
 
   let locomotion = locomotionSettings({ enabled: true });
   world.anim = { tween, clip, mixer, ik, retarget,
+    spatialAnimations(){
+      const items=[];let scanned=0,partial=false;
+      for(const m of mixers){
+        if(++scanned>64||items.length>=8){partial=true;break;}
+        const root=m.diagnosticRoot;
+        let o=root,attached=false,privateAvatar=false;
+        for(let i=0;o&&i<64;i++,o=o.parent){
+          if(world.isAvatarRoot?.(o)){privateAvatar=true;break;}
+          if(o===world.scene){attached=true;break;}
+        }
+        if(!attached||privateAvatar)continue;
+        const {records,partial:more}=m.diagnosticActions(8-items.length);partial ||= more;
+        for(const r of records)items.push({...r,ref:spatialRef(root.name,'animated-object-'+scanned),clip:spatialRef(r.clip,'clip')});
+      }
+      return {items,partial};
+    },
     configureLocomotion(options = {}) { locomotion = locomotionSettings({ ...locomotion, ...options }); return locomotion; },
     get locomotion() { return locomotion; },
     twoBoneIK: (upper, lower, end, target, options) => solveTwoBone(THREE, upper, lower, end, target, options),

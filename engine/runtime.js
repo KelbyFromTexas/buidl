@@ -34,6 +34,7 @@ import { createGenreMods } from './genre-mods/runtime.js';
 import { installDestruction } from './destruction.js';
 import { compileFields, typedState, cleanTypedState, typedSnapshot, typedDelta, applyTypedEntry, validTypedId, newTypedEpoch } from './typed-fields.js';
 import { OBSERVE_EVERY_MS, parseRoomObservation } from './room-observation.js';
+import { COMPETITIVE_CHOICES, parseCompetitiveStatus } from './competitive.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -387,8 +388,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     emote: null,
   };
 
+  // Fixed-category counters never retain event names, payloads, player IDs or text.
+  const observedEvents=Object.fromEntries(['welcome','join','leave','emote','room-observation','custom','interaction','jump','error'].map(k=>[k,0]));
+  const recentEvents=[];
+  const observeEvent=kind=>{
+    observedEvents[kind]=Math.min(1e6,observedEvents[kind]+1);
+    if(recentEvents.length>=16)recentEvents.shift();
+    recentEvents.push({kind,frame:world.frame});
+  };
   const world = {
     THREE, scene, camera, renderer, headless, graphics: createGraphics(),
+    spatialEventSummary(){return {sinceFrame:0,counts:{...observedEvents},recent:recentEvents.map(e=>({...e}))};},
     me,
     players: new Map(),
     isHost: isHost ?? !transport,
@@ -414,7 +424,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     send(name, data, to) {
       const event = { t: 'event', name: String(name), data: data ?? null };
-      if (event.name.startsWith('#') || event.name === 'room-observation') return; // the engine's own messages
+      if (event.name.startsWith('#') || (event.name === 'room-observation' || event.name === 'competitive-status')) return; // the engine's own messages
       if (to != null) event.to = String(to);
       if (transport && event.to !== me.id) queueEvent(event);
       if (to == null || event.to === me.id) emit(event.name, copy(event.data), me.id);
@@ -592,6 +602,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   let depth = 0;
   function emit(name, data, from) {
     if (depth > 4) return; // a handler that sends the event it handles
+    observeEvent(['welcome','join','leave','emote','room-observation'].includes(name)?name:'custom');
     depth++;
     for (const fn of handlers.get(name) ?? []) {
       try { fn(data, from); } catch (e) { report(e); }
@@ -599,6 +610,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     depth--;
   }
   function report(e) {
+    observeEvent('error');
     if (onError) onError(e);
     else throw e;
   }
@@ -949,6 +961,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const trail = new Map(); // id -> [[time, x, y, z]], the last second
   let pingAt = 0;
   let observeAt = -Infinity, observation = null;
+  let competitiveAt=-Infinity, competitiveStatus=null;
+  const competitiveSend=(msg)=>{
+    const t=clock();
+    if(!transport||world.spectating||!world.hostId||t-competitiveAt<.15||!roomToSend())return false;
+    competitiveAt=t;return transmit({t:"competitive",...msg});
+  };
   world.spectating = false;
   // a watcher who has just arrived has their camera aimed at a player, unless they already steer it
   let framing = false;
@@ -957,6 +975,14 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     ping: 0, // round trip to the server, in seconds
     /** Server-observed connection facts only; no game score or reward proof. */
     get observation() { return observation; },
+    competitive: {
+      choices: COMPETITIVE_CHOICES,
+      get status() { return copy(competitiveStatus); },
+      join: () => competitiveSend({action:'join'}),
+      leave: () => competitiveSend({action:'leave'}),
+      choose: value => competitiveStatus?.status==='round' && COMPETITIVE_CHOICES.includes(value)
+        ? competitiveSend({action:'choose',match:competitiveStatus.match,round:competitiveStatus.round,choice:value}) : false,
+    },
     observeRoom() {
       const t = clock();
       if (!transport || world.spectating || !world.hostId || t-observeAt < OBSERVE_EVERY_MS/1000 || !roomToSend()) return false;
@@ -988,6 +1014,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       case 'kept':
         world.kept = msg.s ?? null;
         break;
+      case 'competitive-status': {
+        const parsed=!world.spectating&&parseCompetitiveStatus(msg,me.id);
+        if(parsed){competitiveStatus=parsed;emit('competitive-status',copy(parsed),'server');}
+        break;
+      }
       case 'room-observation': {
         const parsed = !world.spectating && parseRoomObservation(msg,me.id);
         if (parsed) { observation = parsed; emit('room-observation', parsed, 'server'); }
@@ -999,6 +1030,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       case 'welcome': {
         world.spectating = msg.watching === true;
         observeAt = -Infinity; observation = null;
+        competitiveAt=-Infinity; competitiveStatus=null;
         if (!world.spectating) steered = false;
         framing = world.spectating && !steered;
         world.kept = msg.kept ?? null;
@@ -1057,7 +1089,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
             echoing = true;
             try { handleAct(d[0], d[1], d[2], msg.from); } finally { echoing = false; }
           }
-        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote', 'room-observation'].includes(msg.name)) {
+        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote', 'room-observation', 'competitive-status'].includes(msg.name)) {
           emit(msg.name, msg.data, msg.from);
         }
         break;
@@ -1334,6 +1366,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     if (world.holding !== null) return world.throw();
     if (!best) return;
     const target = typeof best.target === 'string' ? world.things.get(best.target) : best.target;
+    observeEvent('interaction');
     try { best.onUse?.(world, target); } catch (e) { report(e); }
   }
 
@@ -1617,6 +1650,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     me.vel.y = c.jump;
     me.onGround = false;
     forgetJump(); // a press is used once
+    observeEvent('jump');
     world.sound('jump');
   }
   function move(dt) {
@@ -2029,7 +2063,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.disposeVisualExtensions = () => {
     try { world.decals?.dispose(); } finally {
       try { world.atmospherics.dispose(); } finally {
-        try { world.lighting.dispose(); } finally { world.destruction?.dispose(); }
+        try { world.lighting.dispose(); } finally { try { world.destruction?.dispose(); } finally { world.ai?.disposeNpcSocieties?.(); } }
       }
     }
   };

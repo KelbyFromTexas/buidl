@@ -14,7 +14,8 @@ export function createInspector(post) {
   let on = false;
   let lines = [];
   let dropped = 0;
-  let from = performance.now(), frames = 0, busy = 0;
+  let from = performance.now(), frames = 0, busy = 0, peak=0, update=0, draw=0, ui=0;
+  const reset=()=>{from=performance.now();frames=busy=peak=update=draw=ui=0;};
   for (const level of LEVELS) {
     const real = console[level].bind(console);
     console[level] = (...args) => {
@@ -27,9 +28,13 @@ export function createInspector(post) {
     };
   }
   return {
-    set(value) { on = value; from = performance.now(); frames = busy = 0; },
+    set(value) { on = value; reset(); },
     /** One frame drawn; `ms` is how long the game and the drawing took. */
-    frame(ms) { frames++; busy += ms; },
+    frame(ms,timings) {
+      if(!on)return;
+      frames++;busy+=ms;peak=Math.max(peak,ms);
+      update+=timings?.update??0;draw+=timings?.draw??0;ui+=timings?.ui??0;
+    },
     tick(world, renderer, status) {
       if (!on) return;
       const now = performance.now();
@@ -43,8 +48,11 @@ export function createInspector(post) {
       }
       let objects = 0;
       world?.scene.traverse(() => objects++);
+      const round=v=>Math.round(v*1000)/1000, avg=v=>round(frames?v/frames:0);
+      const measured={frames,windowMs:round(now-from),averageMs:avg(busy),peakMs:round(peak),updateMs:avg(update),drawSubmitMs:avg(draw),uiMs:avg(ui),
+        calls:status.calls??0,triangles:status.triangles??0,textures:info.memory.textures??0,geometries:info.memory.geometries??0};
       let spatial = null;
-      try { spatial = captureSpatial(world); } catch { /* diagnostic failure never interrupts gameplay */ }
+      try { spatial = captureSpatial(world,frames?measured:undefined); } catch { /* diagnostic failure never interrupts gameplay */ }
       post('inspect', {
         spatial,
         lines: lines.splice(0, PER_TICK), dropped, count, things,
@@ -54,7 +62,7 @@ export function createInspector(post) {
           geometries: info.memory.geometries, textures: info.memory.textures,
         },
       });
-      dropped = 0; from = now; frames = busy = 0;
+      dropped = 0; reset();
     },
   };
 }

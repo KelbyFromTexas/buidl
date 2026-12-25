@@ -1,6 +1,8 @@
 // world.ai (pathfinding, behavior trees, walking characters, bosses) and world.gen (dungeons,
 // terrain, weather). Everything runs locally; the host shares what others must see.
 
+import { installNpcSocieties } from './npc-society.js';
+
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export function installWorldAi(world) {
@@ -215,10 +217,21 @@ export function installWorldAi(world) {
     }
   }
 
-  world.ai = { path, bt, agent, boss };
+  const societies = installNpcSocieties(world,path,blocked);
+  // Optional game-authored navigation geometry. This registration is diagnostic,
+  // not a replacement for the grid path finder or proof of valid navigation.
+  let navigationMesh=null;
+  world.ai = { path, bt, agent, boss, society: societies.create, disposeNpcSocieties: societies.dispose,
+    setNavigationMesh(mesh) {
+      if(mesh!==null&&(!mesh?.isMesh||mesh.isSkinnedMesh||mesh.isInstancedMesh||!mesh.geometry?.getAttribute('position')))throw new TypeError('Navigation mesh must be a static Mesh or null.');
+      navigationMesh=mesh;
+    },
+    navigationMesh:()=>navigationMesh,
+  };
   world.gen = { dungeon, weather };
 
   return function stepAi(dt) {
+    societies.step(num(dt,0));
     sky?.emitter?.at.set(world.me.pos.x, world.me.pos.y, world.me.pos.z);
     for (const a of agents) a.update(num(dt, 0));
     for (const a of agents) a.talking?.update();
