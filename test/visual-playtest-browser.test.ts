@@ -18,12 +18,13 @@ const cases: [string, string, string[]][] = [
   ['texts on top of each other', game("const d = document.createElement('div'); d.textContent = 'Second text here'; d.style.cssText = 'position:fixed;left:20px;top:14px;font-size:18px'; w.hud.text('a', 'The first text', 'top-left'); document.getElementById('hud').append(d);"), ['Texts on the screen']],
 ];
 
-test('a bot finds what is wrong in each broken game, and nothing in a good one', { timeout: 150_000 }, async (t) => {
+test('a bot finds what is wrong in each broken game, and nothing in a good one', { timeout: 210_000 }, async (t) => {
   if (!browser) return t.skip('Chrome-compatible browser not available');
-  const rest = [...cases];
-  await Promise.all([0, 1, 2].map(async () => { for (let c; (c = rest.shift());) {
+  // Direct calls bypass the production validator admission guard.
+  // Avoid oversubscribing one renderer; keep each real 25s-bounded tour intact.
+  for (const c of cases) {
     const r = await playAndLook(browser, c[1], html); assert.ok(r, c[0]); assert.equal(r.moments.length, 7, c[0]);
     assert.deepEqual(r.findings.filter((f) => f.status !== 'passed').map((f) => f.name), c[2], c[0] + ': ' + JSON.stringify(r.findings));
     assert.ok(r.sheet!.length > 5000 && r.sheet![0] === 0xff, c[0]);
-  } }));
+  }
 });
