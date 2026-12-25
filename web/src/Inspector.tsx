@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { readTweaks, SCHEMA, SKIES } from '../../engine/tweaks.js';
 import { api } from './api.ts';
-import type { Inspection } from './protocol.ts';
+import type { FrameProfile, Inspection } from './protocol.ts';
 import type { SpatialEvidence } from '../../engine/spatial-evidence.js';
 import type { HandoffState } from './GameFrame.tsx';
 import { writeDiagnostic } from './quality-report.ts';
@@ -36,7 +36,7 @@ export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved
   async function copyReport(){
     // Copy bounded structural evidence, not raw game log messages, IDs, state, credentials or URLs.
     const evidence={draft,playing:playing??null,candidate:handoff?.requested??null,handoff:handoff?.status??'unavailable',
-      stats:s??null,consoleCounts:Object.fromEntries(['error','warn','log','info','debug'].map(k=>[k,lines.filter(l=>l.level===k).length])),events};
+      stats:s??null,profile:data?.profile?profileEvidence(data.profile):null,consoleCounts:Object.fromEntries(['error','warn','log','info','debug'].map(k=>[k,lines.filter(l=>l.level===k).length])),events};
     try{await navigator.clipboard.writeText(JSON.stringify(evidence,null,2));setCopied('Redacted structural report copied.');}
     catch{setCopied('Could not copy report in this browser.');}
   }
@@ -52,6 +52,7 @@ export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved
         <small>{s.objects} objects · {s.geometries} shapes · {s.textures} textures</small>
         <small>{s.fps<40?'Below 40 FPS guideline.':'At or above 40 FPS guideline.'} {s.calls>500||s.triangles>500000?'Heavy scene for phones.':'Within basic draw-call/triangle guideline.'}</small>
       </article>:<p className="muted">Frame measurements unavailable.</p>}
+      {data?.profile&&<Frames p={data.profile}/>}
       <p className="muted">Client/server latency unavailable; no transport timing is inferred from rendering.</p>
       <h4>Handoff timeline</h4>{events.length===0&&<p className="muted">No observed handoff events.</p>}<ol className="lines">{events.map((e,i)=><li key={i}><small>{new Date(e.at).toLocaleTimeString()}</small><span>{e.status} · v{e.revision} → v{e.requested}</span></li>)}</ol></>}
       {tab==='console'&&<><h3>Console <small>client frame</small>{lines.length>0&&<button className="quiet" onClick={onClear}>Clear</button>}</h3>
@@ -94,6 +95,41 @@ function WorldUnderstanding({data}:{data:NonNullable<SpatialEvidence['intelligen
     {events&&<><h4>Gameplay event counts</h4><p>Since frame {events.sinceFrame}; no event contents or player identifiers.</p><ul>{Object.entries(events.counts).map(([name,count])=><li key={name}>{name}: {count}</li>)}</ul><h4>Recent event categories</h4><ol>{events.recent?.map((e,i)=><li key={i}>Frame {e.frame}: {e.kind}</li>)}</ol></>}
     {p&&<><h4>Measured performance phases</h4><p>{p.frames} frames · mean {p.averageMs} ms · peak {p.peakMs} ms</p><p>Update {p.updateMs} ms · draw submission {p.drawSubmitMs} ms · UI {p.uiMs} ms</p><p>{p.calls} draw calls · {p.triangles.toLocaleString()} triangles</p><small>Wall-clock CPU phases; not GPU timing or a guaranteed cause of slowdowns.</small></>}
   </article>;
+}
+
+// Only standard engine phase names survive a copied structural report. Game-authored
+// profile labels, material names and object names can contain private IDs or arbitrary text.
+const FRAME_PHASES = new Set(['movement','animation','characters','game code','physics','things','camera and effects',
+  'drawing','genie','texts and buttons','grass','culling','lamps','far land','other computing','lamp shadows',
+  'shadows','finish','scene','glow','look','waiting']);
+const phaseName = (name:string) => FRAME_PHASES.has(name) ? name : 'other';
+function profileEvidence(p:FrameProfile) {
+  return {frame:{...p.frame}, cpu:p.cpu.map(([name,ms])=>[phaseName(name),ms]),
+    gpu:p.gpu?.map(([name,ms])=>[phaseName(name),ms])??null, gpuTotal:p.gpuTotal,
+    long:p.long.map(({ms,part,partMs,shaders,textures})=>({ms,part:phaseName(part),partMs,shaders,textures})),
+    memory:{exact:p.memory.exact,total:p.memory.total,textures:p.memory.textures,shapes:p.memory.shapes,page:p.memory.page,
+      largest:p.memory.largest.map(({kind,bytes})=>({kind:['texture','shape','copies'].includes(kind)?kind:'other',bytes}))}};
+}
+
+const MB = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+
+/** Where the time of a frame and the memory go. */
+function Frames({ p }: { p: FrameProfile }) {
+  const table = (title: string, rows: [string, number][]) => (
+    <table aria-label={title}><tbody>{rows.map(([name, ms]) => <tr key={name}><th scope="row">{writeDiagnostic(name)}</th><td>{ms.toFixed(2)} ms</td></tr>)}</tbody></table>
+  );
+  const { memory: m } = p;
+  return (<>
+    <p>Usual frame <b>{p.frame.middle} ms</b> · slowest in 20 <b>{p.frame.slow} ms</b> · worst <b>{p.frame.worst} ms</b></p>
+    <h4>Processor</h4>{table('Processor time by part', p.cpu)}
+    <h4>Graphics card{p.gpu && <small> {p.gpuTotal.toFixed(2)} ms together</small>}</h4>
+    {p.gpu ? table('Graphics card time by pass', p.gpu) : <p className="muted">This browser does not time the graphics card.</p>}
+    <h4>Long frames</h4>
+    {p.long.length ? <ul className="lines">{p.long.map((l, i) => <li key={i}>{l.ms} ms: {l.part === 'waiting' ? 'waiting for the browser or the graphics card' : `${writeDiagnostic(l.part)} took ${l.partMs} ms`}{l.shaders > 0 && `, ${l.shaders} new shaders`}{l.textures > 0 && `, ${l.textures} new textures`}</li>)}</ul> : <p className="muted">None since this panel was opened.</p>}
+    <h4>Graphics memory <small>{m.exact ? '' : 'estimated from the scene'}</small></h4>
+    <p>{MB(m.total)} in all · {MB(m.textures)} textures · {MB(m.shapes)} shapes{m.page > 0 && ` · page ${MB(m.page)}`}</p>
+    <ul className="lines">{m.largest.map((l, i) => <li key={i}>{writeDiagnostic(l.name)} <small>{l.kind}, {MB(l.bytes)}</small></li>)}</ul>
+  </>);
 }
 
 /** The same live settings the genie changes: the running game takes them without restarting. */

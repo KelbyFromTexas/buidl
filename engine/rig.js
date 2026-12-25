@@ -428,9 +428,14 @@ export function createRig(THREE, style, body, { material = style.painted, outlin
     mix(c, t, 1, c.upper);
     write();
   }
-  for (let i = 0; i < n; i++) pose[i * 4 + 3] = 1;
+  /** Standing straight with hanging arms, as the bones were made. */
+  function rest() {
+    pose.fill(0); for (let i = 0; i < n; i++) pose[i * 4 + 3] = 1;
+    write();
+  }
+  rest();
   still('idle');
-  return { root, mesh, bones, limbs, update, play, still, has, reachStatus:handPlacement.status, locomotionStatus:()=>({enabled:enhanced,phase:((gait%1)+1)%1,matches,footWeight}), clips: [...new Set([...Object.keys(HUMAN), ...Object.keys(own)])], dispose: () => skeleton.dispose() };
+  return { root, mesh, bones, limbs, update, play, still, rest, has, seconds: (name) => clip(name).seconds, reachStatus:handPlacement.status, locomotionStatus:()=>({enabled:enhanced,phase:((gait%1)+1)%1,matches,footWeight}), clips: [...new Set([...Object.keys(HUMAN), ...Object.keys(own)])], dispose: () => skeleton.dispose() };
 }
 
 /** Which clips suit how a person is moving. */

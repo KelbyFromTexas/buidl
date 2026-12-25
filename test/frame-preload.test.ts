@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { launchChrome } from '../genie/browser.ts';
 import { startServers } from '../server/app.ts';
 import { closeGameData } from '../server/game-data.ts';
-import { preload, preloadUrls, staticImports } from '../server/preload.ts';
+import { preload, preloadUrls, staticImports, startupImports } from '../server/preload.ts';
 import { createGame, publish, saveVersion, setHosting } from '../server/store.ts';
 import { NO_POINTER_LOCK } from './no-pointer-lock.ts';
 
@@ -82,6 +82,40 @@ test('only static imports are read, whatever they look like', () => {
   `), ['./a.js', './b.js', './multi.js', './star.js', './side.js', './all.js', './ns.js', './again.js', './last.js']);
 });
 
+test('only explicitly awaited backend startup imports are hinted', () => {
+  const code = `
+    import 'three/addons/lights/SunLight.js';
+    const grid = gpu ? null : await import(/* @preload:webgl */ 'three/addons/lighting/LightProbeGridWebGL.js');
+    const renderer = gpu ? await import(/* @preload:webgpu */ './webgpu.js') : null;
+    const shared = await import(/* @preload:all */ './shared.js');
+    const later = () => import('./later.js');
+    const notAwaited = import(/* @preload:webgl */ './not-awaited.js');
+    const fake = "await import(/* @preload:webgl */ './fake.js')";
+  `;
+  assert.deepEqual(staticImports(code), ['three/addons/lights/SunLight.js']);
+  assert.deepEqual(startupImports(code), ['three/addons/lights/SunLight.js','three/addons/lighting/LightProbeGridWebGL.js','./shared.js']);
+  assert.deepEqual(startupImports(code,true), ['three/addons/lights/SunLight.js','./webgpu.js','./shared.js']);
+});
+
+test('import map addons and renderer-dependent startup files have a bounded transitive closure', async () => {
+  const rootDir = path.join(tmp, 'backend'), engine = path.join(rootDir,'engine'), three = path.join(rootDir,'three');
+  await files(rootDir, {
+    'engine/boot.js': "import 'three/addons/lights/SunLight.js'; await import(/* @preload:webgl */ 'three/addons/lighting/LightProbeGridWebGL.js'); await import(/* @preload:webgpu */ './webgpu.js'); import('./lazy.js');",
+    'engine/webgpu.js': "import 'three/tsl';",
+    'engine/lazy.js': '',
+    'three/build/three.module.js': '',
+    'three/build/three.webgpu.js': '',
+    'three/build/three.tsl.js': '',
+    'three/examples/jsm/lights/SunLight.js': "import './SunLightShadow.js';",
+    'three/examples/jsm/lights/SunLightShadow.js': '',
+    'three/examples/jsm/lighting/LightProbeGridWebGL.js': "import './LightProbeGridUtils.js';",
+    'three/examples/jsm/lighting/LightProbeGridUtils.js': '',
+  });
+  const gl = await preloadUrls(engine,three), gpu = await preloadUrls(engine,three,true);
+  assert.deepEqual(gl, ['/engine/boot.js','/vendor/three/examples/jsm/lights/SunLight.js','/vendor/three/examples/jsm/lighting/LightProbeGridWebGL.js','/vendor/three/examples/jsm/lights/SunLightShadow.js','/vendor/three/examples/jsm/lighting/LightProbeGridUtils.js','/vendor/three/build/three.module.js']);
+  assert.deepEqual(gpu, ['/engine/boot.js','/vendor/three/examples/jsm/lights/SunLight.js','/engine/webgpu.js','/vendor/three/examples/jsm/lights/SunLightShadow.js','/vendor/three/build/three.tsl.js','/vendor/three/build/three.webgpu.js']);
+});
+
 test('each file once, in a steady order, nothing outside the folders, and edits are picked up', async (t) => {
   const engine = path.join(tmp, 'walk', 'engine'), three = path.join(tmp, 'walk', 'three');
   await files(path.join(tmp, 'walk'), {
@@ -120,13 +154,13 @@ test('each file once, in a steady order, nothing outside the folders, and edits 
   assert.ok(!(await preloadUrls(engine, three)).includes('/engine/new.js'));
 });
 
-test('the list is never longer than 100, and empty without an engine', async () => {
+test('the list is never longer than 160, and empty without an engine', async () => {
   const engine = path.join(tmp, 'many', 'engine');
   await files(engine, {
-    'boot.js': Array.from({ length: 150 }, (_, i) => `import './${i}.js';`).join('\n'),
-    ...Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`${i}.js`, ''])),
+    'boot.js': Array.from({ length: 200 }, (_, i) => `import './${i}.js';`).join('\n'),
+    ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${i}.js`, ''])),
   });
-  assert.equal((await preloadUrls(engine, threeDir)).length, 100);
+  assert.equal((await preloadUrls(engine, threeDir)).length, 160);
   assert.deepEqual(await preloadUrls(path.join(tmp, 'nowhere'), threeDir), []);
 });
 
@@ -203,11 +237,25 @@ test('on the real engine: the hints are what the browser would load, in the righ
   const fileFor = (url: string) => pathToFileURL(url.startsWith('/engine/') ? path.join(engineDir, url.slice(8)) : path.join(threeDir, url.slice('/vendor/three/'.length))).href;
   const { stdout } = await promisify(execFile)(process.execPath, ['--experimental-vm-modules', '--no-warnings', '--input-type=module', '-e', script, JSON.stringify(engineUrls.map((u) => [u, fileFor(u)]))]);
   const requests: Record<string, string[]> = JSON.parse(stdout);
-  const reached = new Set(['/engine/boot.js', '/vendor/three/build/three.module.js']);
+  // The sole awaited WebGL startup import is a separate root, unlike ordinary
+  // dynamic imports. Node's own static module reader supplies its transitive
+  // closure, including the frame's bare addon namespace.
+  const reached = new Set(['/engine/boot.js', '/vendor/three/build/three.module.js',
+    '/vendor/three/examples/jsm/lighting/LightProbeGridWebGL.js']);
   for (const url of reached) {
-    for (const spec of requests[url] ?? []) if (spec.startsWith('.')) reached.add(new URL(spec, `http://x${url}`).pathname);
+    for (const spec of requests[url] ?? []) {
+      if (spec.startsWith('.')) reached.add(new URL(spec, `http://x${url}`).pathname);
+      else if (spec.startsWith('three/addons/')) reached.add('/vendor/three/examples/jsm/' + spec.slice('three/addons/'.length));
+    }
   }
   assert.deepEqual([...reached].sort(), [...engineUrls].sort());
+  // Renderer-specific startup roots must not request a module that cannot link
+  // with the selected build. Deferred editor and genie assets remain lazy.
+  assert.ok(!engineUrls.includes('/engine/webgpu.js'));
+  const gpuUrls = await preloadUrls(engineDir,threeDir,true);
+  assert.ok(gpuUrls.includes('/engine/webgpu.js') && gpuUrls.includes('/vendor/three/build/three.tsl.js'));
+  assert.ok(!gpuUrls.some(u => u.includes('LightProbeGridWebGL') || u.includes('LightProbeGridUtils') || u.endsWith('three.module.js')));
+  for(const urls of [engineUrls,gpuUrls])assert.ok(!urls.includes('/engine/editor.js')&&!urls.includes('/engine/bodies/genie.js'));
 });
 
 /** The longest chain of requests in which each began only after the one before had ended. */

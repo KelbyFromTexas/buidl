@@ -1,21 +1,26 @@
 // What the sandbox page loads before its first frame, so the browser can be told about all of it at once
-// instead of finding it one file at a time. Only static imports count: what is imported on demand
-// (editor, physics, model loaders, post-processing) is not needed for the first frame.
+// instead of finding it one file at a time. Static imports count, including import-map add-ons.
+// Renderer-specific imports marked @preload are awaited on startup; other dynamic imports
+// (editor, physics, model loaders, post-processing) remain on demand.
 import { readFile, stat } from 'node:fs/promises';
 import { safeJoin } from './static.ts';
 
-export const MAX_PRELOADS = 100;
+// PC expanded engine has 110 WebGL / 116 WebGPU startup modules. Keep a hard
+// 160-module limit (including Three dependencies) for request and HTML size.
+export const MAX_PRELOADS = 160;
 const CHECK_MS = 2000;
 const ENTRY = '/engine/boot.js';
 const THREE_ENTRY = '/vendor/three/build/three.module.js'; // what 'three' means in the frame's import map...
 const THREE_GPU_ENTRY = '/vendor/three/build/three.webgpu.js'; // ...and on a page that draws with WebGPU
+const THREE_TSL_ENTRY = '/vendor/three/build/three.tsl.js';
+const ADDON_PREFIX = '/vendor/three/examples/jsm/';
 
 const WORD = /[\p{ID_Continue}$\u200c\u200d]+/uy;
 const BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
-type Token = { kind: 'word' | 'string' | 'mark' | 'other'; text: string };
+type Token = { kind: 'word' | 'string' | 'mark' | 'other' | 'preload'; text: string };
 
 /** Just enough of a JavaScript reader to tell code from comments, strings, templates and regular expressions. */
-function tokens(code: string): Token[] {
+function tokens(code: string, keepPreload = false): Token[] {
   const out: Token[] = [];
   const braces: boolean[] = []; // true: this brace is a ${ inside a template
   let i = 0;
@@ -48,6 +53,10 @@ function tokens(code: string): Token[] {
     }
     if (c === '/' && code[i + 1] === '*') {
       const end = code.indexOf('*/', i + 2);
+      if (keepPreload && end >= 0) {
+        const tagged = /^\s*@preload:(webgl|webgpu|all)\s*$/.exec(code.slice(i + 2, end));
+        if (tagged) out.push({ kind: 'preload', text: tagged[1]! });
+      }
       i = end < 0 ? code.length : end + 2;
       continue;
     }
@@ -75,7 +84,10 @@ function tokens(code: string): Token[] {
 
 /** The addresses named by `import … from`, `import '…'` and `export … from`, in the order written. */
 export function staticImports(code: string): string[] {
-  const list = tokens(code);
+  return importsOf(tokens(code));
+}
+
+function importsOf(list: Token[]): string[] {
   const found: string[] = [];
   for (let i = 0; i < list.length; i++) {
     const { kind, text } = list[i]!;
@@ -101,11 +113,41 @@ export function staticImports(code: string): string[] {
   return found;
 }
 
-/** The file behind an address the frame may preload, or null: scripts from the engine and three's build only. */
+/** Explicit, literal dynamic imports that a trusted engine module awaits on its
+ * selected backend before the first frame. An ordinary dynamic import stays lazy. */
+export function startupImports(code: string, gpu = false): string[] {
+  const list = tokens(code, true);
+  const found = importsOf(list.filter(t => t.kind !== 'preload'));
+  for (let i = 0; i + 4 < list.length; i++) {
+    const start = list[i];
+    if (start?.kind !== 'word' || start.text !== 'import') continue;
+    const open = list[i + 1], tag = list[i + 2], spec = list[i + 3], close = list[i + 4];
+    if (open?.text !== '(' || tag?.kind !== 'preload' || spec?.kind !== 'string' || close?.text !== ')' || list[i - 1]?.text !== 'await') continue;
+    if (tag.text === 'all' || tag.text === (gpu ? 'webgpu' : 'webgl')) found.push(spec.text);
+  }
+  return found;
+}
+
+/** Resolve only the import-map namespaces the frame actually serves. 'three'
+ * itself is the separate renderer root of the walk, not another fetch here. */
+function importAddress(spec: string, from: string, gpu: boolean): string | null {
+  if (spec === 'three/tsl') return gpu ? THREE_TSL_ENTRY : null;
+  if (spec === 'three/webgpu') return gpu ? THREE_GPU_ENTRY : null;
+  if (spec.startsWith('three/addons/')) {
+    const suffix = spec.slice('three/addons/'.length);
+    if (suffix.split('/').some(p => !p || p.startsWith('.') || /[%\\:?#]/.test(p))) return null;
+    return ADDON_PREFIX + suffix;
+  }
+  if (!/^\.\.?\//.test(spec)) return null;
+  const next = new URL(spec, `http://game.invalid${from}`);
+  return next.pathname + next.search;
+}
+
+/** The file behind a frame module address, or null. Same served module roots. */
 function fileOf(url: string, engineDir: string, threeDir: string): string | null {
   if (!/\.m?js$/.test(url)) return null;
   if (url.startsWith('/engine/')) return safeJoin(engineDir, url.slice('/engine/'.length));
-  if (url.startsWith('/vendor/three/build/')) return safeJoin(threeDir, url.slice('/vendor/three/'.length));
+  if (url.startsWith('/vendor/three/build/') || url.startsWith(ADDON_PREFIX)) return safeJoin(threeDir, url.slice('/vendor/three/'.length));
   return null;
 }
 
@@ -137,10 +179,9 @@ async function walk(engineDir: string, threeDir: string, three: string): Promise
       if (!stamp) continue;
       const code = await readFile(file, 'utf8');
       urls.push(url);
-      for (const spec of staticImports(code)) {
-        if (!/^\.\.?\//.test(spec)) continue;
-        const next = new URL(spec, `http://game.invalid${url}`);
-        queue.push(next.pathname + next.search);
+      for (const spec of startupImports(code, three === THREE_GPU_ENTRY)) {
+        const next = importAddress(spec, url, three === THREE_GPU_ENTRY);
+        if (next) queue.push(next);
       }
     }
     // without the engine there is nothing to hint at

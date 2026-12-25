@@ -115,7 +115,22 @@ export function createInteriorLighting(world) {
     if(!r)return false;
     r.enabled=Boolean(on);
     if(r.bulbMesh){const material=shared(r.style);r.bulbMesh.material=r.enabled?material.emit:material.off;}
-    dirty=true;return true;
+    dirty=true;
+    for(const p of world.lightProbes??[])p.bake(); // the light it bounced has to go or come too
+    return true;
+  }
+  /** Every powered fixture as a light of its own, for baking, and the pool that stands in for the nearest ones. */
+  function lamps() {
+    const all=[];
+    for(const [root,r] of records) {
+      if(!r.enabled||r.intensity===0||!root.parent)continue;
+      const spot=r.lamp??=new T.SpotLight(0xffffff,0,10,1.08,0.66,2);
+      root.getWorldPosition(spot.position);root.getWorldQuaternion(rotation);
+      spot.target.position.copy(down).applyQuaternion(rotation).normalize().multiplyScalar(2).add(spot.position);
+      spot.color.setHex(r.color);spot.intensity=r.intensity;spot.distance=r.range;spot.angle=r.angle;
+      spot.updateMatrixWorld();spot.target.updateMatrixWorld();all.push(spot);
+    }
+    return {all,pool:lights};
   }
   function remove(root) {
     if(!records.delete(root))return false;
@@ -206,7 +221,7 @@ export function createInteriorLighting(world) {
     previousCamera.set(Infinity,Infinity,Infinity);
   }
   const api=Object.freeze({
-    configure,fixture,setPower,remove,step,dispose,
+    configure,fixture,setPower,remove,step,dispose,lamps,
     stats:()=>({configured:!!group,fixtures:records.size,active:active.length,limit:lastBudget,
       shadowLights:lights.filter(l=>l.parent&&l.castShadow).length,activeIds:active.map(r=>r.id),
       styles:active.map(r=>r.style)}),

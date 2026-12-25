@@ -40,7 +40,9 @@ export function groupTransform(entries, pivot, change) {
  * holds however the piece is turned. The fence runs off to one side, and the
  * windmill's box grows while its sails turn. */
 export const FOOTPRINTS = {
-  tree: 3, pine: 2.6, blossom: 3, bush: 1.4, rock: 1.45, fence: 4.2, house: 4.2, barn: 6, windmill: 6.2,
+  // Wind-padded canopy AABBs, all three variants at maximum natural scale (1.18):
+  // round <=3.558m, pine <=3.158m, blossom <=3.567m. Round up for editor placement.
+  tree: 3.6, pine: 3.2, blossom: 3.6, bush: 1.4, rock: 1.45, fence: 4.2, house: 4.2, barn: 6, windmill: 6.2,
   sign: 1.8, sheep: 1.2, cow: 1.8, chicken: .65, block: 1.42, ramp: 3.2,
 };
 // a broken model must not push things out of the world

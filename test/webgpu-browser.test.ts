@@ -86,33 +86,88 @@ test('on the site a normal game gets WebGPU, one with its own WebGL shader keeps
   await context.addInitScript(({ origin, session }) => { if (location.origin === origin) localStorage.setItem('genie.session', JSON.stringify(session)); }, { origin: s.appOrigin, session: { mode: 'guest', token, user } });
   const page = await context.newPage();
   await page.goto(s.appOrigin);
-  const api = async (p: string, body?: object, method = body ? 'POST' : 'GET') => {
-    const r = await fetch(`${s.appOrigin}/api/${p}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-    assert.ok(r.ok, `${p} ${r.status}`); return r.json() as any;
-  };
+  // These fixture releases exercise renderer routing, not the independent
+  // publish-quality gate (which now runs two additional real browser sessions).
+  const { createGame, saveVersion, publish: publishVersion } = await import('../server/store.ts');
   const publish = async (extra: string) => {
-    const g = await api('games', { title: 'Renderer' }), { version } = await api(`games/${g.id}/code`);
-    await api(`games/${g.id}/code`, { base: version, code: `import * as THREE from 'three';\nexport default { title: 'Renderer', setup(world) { world.sky(); world.add(new THREE.Mesh(new THREE.BoxGeometry(), ${extra})); } };\n` }, 'PUT');
-    await api(`games/${g.id}/publish`, {}); return g.id as string;
+    const g = await createGame({ ownerId: user.id, title: 'Renderer', template: 'blank' });
+    const version = await saveVersion(g.id, `import * as THREE from 'three';\nexport default { title: 'Renderer', setup(world) { world.sky(); world.add(new THREE.Mesh(new THREE.BoxGeometry(), ${extra})); } };\n`, 'renderer fixture');
+    await publishVersion(g.id, version);
+    return g.id;
   };
   const [plain, shader] = [await publish('new THREE.MeshStandardMaterial()'), await publish('new THREE.ShaderMaterial()')];
   const open = async (id: string, query = '') => {
     const tab = await context.newPage();
-    if (query === 'no-card') await tab.addInitScript(() => { const g = (navigator as any).gpu; if (g) Object.getPrototypeOf(g).requestAdapter = async () => null; });
-    await tab.goto(`${s.appOrigin}/g/${id}${query && query !== 'no-card' ? '?renderer=' + query : ''}`);
+    if (query === 'no-card' || query === 'slow-card') await tab.addInitScript((slow) => {
+      const g = (navigator as any).gpu;
+      if (g) Object.getPrototypeOf(g).requestAdapter = async () => {
+        // A pending query must not be interpreted as a native adapter. When the
+        // deadline expires the game must start in WebGL and remain there.
+        if (slow) {
+          await new Promise((r) => setTimeout(r, 1800));
+          return { info: { isFallbackAdapter: false } };
+        }
+        return null;
+      };
+    }, query === 'slow-card');
+    await tab.goto(`${s.appOrigin}/g/${id}${query && !['no-card', 'slow-card'].includes(query) ? '?renderer=' + query : ''}`);
     for (let i = 0; i < 300; i++) {
       const frame = tab.frames().find((f) => f.url().includes('/frame?'));
       const state = await frame?.evaluate(() => { const g = (window as any).__genie; return g?.ready || g?.errors.length ? { renderer: g.renderer, errors: g.errors } : null; }).catch(() => null);
-      if (state) { await tab.close(); return state; }
+      if (state) {
+        if (query === 'slow-card') {
+          await tab.waitForTimeout(2000); // after the late, apparently native adapter
+          assert.equal(tab.frames().find((f) => f.url().includes('/frame?')), frame, 'late adapter must not replace the running frame');
+          assert.equal(await frame!.evaluate(() => (window as any).__genie.renderer), 'webgl');
+        }
+        await tab.close(); return state;
+      }
       await tab.waitForTimeout(100);
     }
     throw new Error('the game never started');
   };
-  const card = await page.evaluate(async () => !!(await (navigator as any).gpu?.requestAdapter()));
+  const card = await page.evaluate(async () => {
+    const adapter: any = await Promise.race([
+      Promise.resolve().then(() => (navigator as any).gpu?.requestAdapter()).catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1000)),
+    ]);
+    return !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter);
+  });
   t.diagnostic(`graphics adapter: ${card}`);
   assert.deepEqual(await open(plain), { renderer: card ? 'webgpu' : 'webgl', errors: [] });
   assert.deepEqual(await open(shader, 'webgpu'), { renderer: 'webgl', errors: [] });
   assert.deepEqual(await open(plain, 'webgl'), { renderer: 'webgl', errors: [] });
   const none = await open(plain, 'no-card');
-  assert.deepEqual(none.errors, []); assert.notEqual(none.renderer, 'webgpu');
+  assert.deepEqual(none, { renderer: 'webgl', errors: [] });
+  assert.deepEqual(await open(plain, 'slow-card'), { renderer: 'webgl', errors: [] });
+});
+
+test('new things and glow join a running WebGPU game without the game waiting for a shader', { timeout: 90_000 }, async (t) => {
+  let browser: Awaited<ReturnType<typeof launch>>;
+  try { browser = await launch(); } catch (e) { if (process.env.GENIE_CHROME_PATH) throw e; return t.skip('Chrome-compatible browser not available'); }
+  t.after(() => browser.close());
+  const { openGame, frames } = await import('./render-both.ts');
+  const { page, errors } = await openGame(browser, `import * as THREE from 'three'; export default { setup(w) {
+    w.controller.mode = 'none'; w.controller.genie = false; w.graphics.configure({ quality: 'high' }); w.sky(); w.kit.terrain({ size: 40 });
+    globalThis.put = (material, x) => { const o = new THREE.Mesh(new THREE.SphereGeometry(.6), material); o.castShadow = true; o.position.set(x, 2, -3); w.scene.add(o); return o; };
+    globalThis.more = () => { const t = new THREE.DataTexture(new Uint8Array(256).fill(180), 8, 8); t.needsUpdate = true;
+      put(new THREE.MeshPhysicalMaterial({ clearcoat: 1, iridescence: .5 }), -2); put(new THREE.MeshStandardMaterial({ map: t, normalMap: t }), 0);
+      put(w.materials.effect(new THREE.MeshStandardMaterial(), 'rim').material, 2); const cow = w.kit.animal('cow'); cow.position.set(0, 0, -5); w.scene.add(cow); };
+  } };`, 'webgpu');
+  await frames(page, 5);
+  const shaders = () => page.evaluate(() => ({ ...(window as any).__genie.shaders, calls: (window as any).__genie.calls }));
+  const before = await shaders();
+  assert.equal(before.late, 0, 'the first picture was complete');
+  await page.evaluate(() => (globalThis as any).more());
+  await page.waitForFunction((n) => { const g = (window as any).__genie; return g.calls >= n + 5 && g.shaders.waiting === 0; }, before.calls); // they do appear
+  const after = await shaders();
+  assert.ok(after.background >= 4, JSON.stringify(after)); assert.equal(after.late, 0);
+  await page.evaluate(() => (window as any).__genie.world.fx.post({ bloom: 0.5, threshold: 0.7 }));
+  await page.waitForFunction(() => (window as any).__genie.graph?.passes.length > 5);
+  await frames(page, 5);
+  const glowing = await shaders();
+  t.diagnostic(JSON.stringify(glowing));
+  // software WebGL 2 has no such list of targets to prepare for, so only real WebGPU promises this
+  if (await page.evaluate(() => (window as any).__genie.renderer === 'webgpu')) assert.equal(glowing.late, 0);
+  assert.deepEqual([...errors, ...await page.evaluate(() => (window as any).__genie.errors)], []);
 });

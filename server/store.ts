@@ -7,6 +7,8 @@ import path from 'node:path';
 import { HttpError } from './errors.ts';
 import { findSecret } from './secrets.ts';
 import { digestCode } from './quality.ts';
+import { readQA } from '../genie/autonomous-qa.ts';
+import { lostQAChecks } from '../genie/release-rules.ts';
 import { genres, matchesDiscovery, modes, noDiscoveryFilters, readDiscovery, styles, validateDiscovery, type DiscoveryFilters, type DiscoveryMetadata } from '../sdk/discovery.ts';
 import { dataDir, isId, newId, readJson, ROOT, withLock, writeAtomic } from './files.ts';
 
@@ -53,7 +55,7 @@ const codeFile = (id: string, n: number) => path.join(gameDir(id), 'v', `${n}.js
 const packHistoryFile = (dir: string) => path.join(dir, 'pack-history.json');
 export const readPackHistory = (id: string): Promise<Use[] | null> => readJson<Use[] | null>(packHistoryFile(gameDir(id)), null);
 export const writePackHistory = (id: string, uses: Use[]): Promise<void> => writeAtomic(packHistoryFile(gameDir(id)), JSON.stringify(uses));
-type PackRelease = { version: number; uses: Use[]; terms: Use[] };
+type PackRelease = { version: number; uses: Use[]; terms: Use[]; qaRequired?: true };
 // The public aggregate may combine different terms for different items of one
 // pack. Keep its exact private item terms so a subsequent remix can carry them.
 const packReleaseFile = (id: string) => path.join(gameDir(id), 'pack-release.json');
@@ -357,12 +359,36 @@ export function setRemixAllowed(id: string, ownerId: string, allowed: boolean): 
   });
 }
 
+/** QA retention survives unpublishing and pruning the last released source.
+ * Old release records lack this marker: consult their immutable source when
+ * available, but do not block a legacy game's publication for a pruned record. */
+export async function releaseQAFaults(game: Game, code: string, n: number): Promise<string[]> {
+  if (game.live !== null) return lostQAChecks(code,game.live === n ? null : await readCode(game.id,game.live));
+  const last = await readPackRelease(game.id);
+  if (!last || last.version === n) return [];
+  if (last.qaRequired) return lostQAChecks(code,null,true);
+  const previous = await readCode(game.id,last.version).catch((err: NodeJS.ErrnoException) => {
+    if ((err instanceof HttpError && err.status === 404) || err.code === 'ENOENT') return null;
+    throw err;
+  });
+  return lostQAChecks(code,previous);
+}
+
 /** Makes a version the one everybody plays: the draft, or an older one to take a bad release back. */
-export function publish(id: string, version?: number, verified?: { digest: string; base: number }): Promise<void> {
+export function publish(id: string, version?: number, verified?: { digest: string; base: number }, qaVerifiedDigest?: string): Promise<void> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
     const n = version ?? game.draft;
     const code = await readCode(id, n);
+    // Recheck while holding the release lock, including the last release kept
+    // after unpublishing. A concurrent release cannot erase its QA contract.
+    const lostQA = await releaseQAFaults(game,code,n);
+    if (lostQA.length) throw new HttpError(409, 'Not published. ' + lostQA[0]);
+    let requiresQA = false;
+    try { requiresQA = !!readQA(code)?.length; }
+    catch (err) { if(n !== game.live) throw new HttpError(409, 'Not published. ' + (err as Error).message.slice(0,600)); }
+    if(n !== game.live && requiresQA && qaVerifiedDigest !== digestCode(code))
+      throw new HttpError(409, 'Not published. Declared autonomous QA requires a passing solo test for every probe on this exact revision.');
     if (verified && (game.draft !== verified.base || n !== game.draft || digestCode(code) !== verified.digest))
       throw new HttpError(409, 'The tested draft changed; review and test again');
     const secret = findSecret(code);
@@ -373,7 +399,7 @@ export function publish(id: string, version?: number, verified?: { digest: strin
     // Commit attribution and the live revision together. A concurrent remix
     // must never copy a release with another release's terms.
     const { uses, terms } = await (await import('./packs.ts')).releasePackUses(game, code);
-    await writeAtomic(packReleaseFile(id), JSON.stringify({ version: n, uses, terms } satisfies PackRelease));
+    await writeAtomic(packReleaseFile(id), JSON.stringify({ version: n, uses, terms, ...(requiresQA ? { qaRequired: true as const } : {}) } satisfies PackRelease));
     if (uses.length || game.uses !== undefined) game.uses = uses;
     const previousLive = game.live, wasListed = game.live !== null && !game.unlisted;
     game.live = n;

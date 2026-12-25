@@ -42,7 +42,7 @@ function serve(ws: WebSocket): Promise<void> {
     if (kind === 'ask') {
       if (a.model !== undefined && !/^claude-[a-z0-9.-]{1,60}$/.test(a.model)) throw new Error('unknown model');
       let used: unknown;
-      try { return { text: await askCli(String(a.system), String(a.input), signal, { model: a.model, image: a.image, usage: (u) => { used = u; } }), used }; }
+      try { return { text: await askCli(String(a.system), String(a.input), signal, { model: a.model, image: a.image, pictures: a.pictures, usage: (u) => { used = u; } }), used }; }
       catch (e) { throw Object.assign(e as Error, { used }); }
     }
     const turn = line.then(async () => {

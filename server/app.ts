@@ -134,7 +134,11 @@ export function deploymentPolicy(o: ServerOptions = {}, env: NodeJS.ProcessEnv =
     || providerIsExternal(o.maker && Object.hasOwn(o.maker, 'tripoKey') ? o.maker.tripoKey : env.TRIPO_API_KEY, o.maker?.tripoUrl)
     || providerIsExternal(o.maker && Object.hasOwn(o.maker, 'elevenKey') ? o.maker.elevenKey : env.ELEVENLABS_API_KEY, o.maker?.elevenUrl);
   const realNetwork = !o.chain && (env.SOLANA_MAINNET_SENDS === '1' || env.SOLANA_MAINNET_LAUNCHES === '1');
-  const protectedDeployment = publicFacing || paidProvider || realNetwork;
+  const planOwner = env.GENIE_SUBSCRIPTION_USER?.trim();
+  if (planOwner && !/^w_[a-z0-9]+$/.test(planOwner)) throw new Error('GENIE_SUBSCRIPTION_USER must be the id of one wallet account');
+  const ownPlanProvider = !!planOwner && !o.loadGenie;
+  if (ownPlanProvider && !(env.TESTER_KEY && env.TESTER_KEY.length >= 32) && !(env.GENIE_SUBSCRIPTION_LOCAL_CLI === '1' && env.GENIE_LOCAL_CLI === '1')) throw new Error('GENIE_SUBSCRIPTION_USER must have a configured remote tester or explicitly enabled local subscription CLI');
+  const protectedDeployment = publicFacing || paidProvider || realNetwork || ownPlanProvider;
   function flag(name: string, override: boolean | undefined, fallback: boolean): boolean {
     if (override !== undefined) return override;
     const value = env[name];
@@ -147,7 +151,7 @@ export function deploymentPolicy(o: ServerOptions = {}, env: NodeJS.ProcessEnv =
   // A live provider or transaction path must never be funded by fabricated
   // credits, nor permit unverified guest spending. Mock fixtures and offline
   // demos can explicitly select the previous developer behavior.
-  const liveSpending = paidProvider || realNetwork || (publicFacing && !o.loadGenie && env.GENIE_LOCAL_CLI === '1');
+  const liveSpending = ownPlanProvider || paidProvider || realNetwork || (publicFacing && !o.loadGenie && env.GENIE_LOCAL_CLI === '1');
   if (liveSpending && testCredits) throw new Error('TEST_CREDITS must be 0 when real paid or public subscription services are configured');
   if (liveSpending && !requireLoginToWish) throw new Error('GENIE_REQUIRE_LOGIN must be 1 when real paid or public subscription services are configured');
   return {host, appOrigin, gameOrigin, oldOrigins, proxySecret, publicFacing, paidProvider, protectedDeployment, testCredits, requireLoginToWish};
