@@ -3,6 +3,9 @@
 
 import { describe } from './materials.js';
 import { createParticleFx } from './particle-fx.js';
+import { createWaterEffects } from './water-effects.js';
+import { createShallowWater } from './shallow-water.js';
+import { createRoomSmoke } from './room-smoke.js';
 const MAX_INSTANCES = 4000;
 
 export function createFx(world) {
@@ -11,6 +14,9 @@ export function createFx(world) {
   const vec = (at = [0, 0, 0]) => (Array.isArray(at) ? new THREE.Vector3(...at) : at.clone());
 
   const surfaces = new Set();
+  const waterEffects = createWaterEffects(world);
+  const shallowWater = createShallowWater(world);
+  const roomSmoke = createRoomSmoke(world);
 
   const waterTime = { get value() { return world.graphics?.reducedMotion ? 0 : world.time; } };
   /**
@@ -18,7 +24,7 @@ export function createFx(world) {
    * water is seen at a low angle; each can also be set by itself.
    */
   function water({ at = [0, 0, 0], size = 40, color = 0x35b6e8, wave = 0.18, opacity = 0.82, realistic = false,
-    ripples = realistic ? 0.8 : 0, mirror = realistic ? 0.85 : 0, sky } = {}) {
+    ripples = realistic ? 0.8 : 0, mirror = realistic ? 0.85 : 0, sky, surfaceEffects = false } = {}) {
     const edges = world.graphics?.tier === 'low' ? 24 : 48;
     const geometry = new THREE.PlaneGeometry(size, size, edges, edges).rotateX(-Math.PI / 2);
     const material = realistic ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: 0.12, metalness: 0 })
@@ -30,8 +36,10 @@ export function createFx(world) {
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), size * Math.SQRT1_2 + Math.abs(num(wave, 0.18)));
     mesh.position.copy(vec(at)); mesh.receiveShadow = true;
     world.add(mesh);
+    const follow = surfaceEffects && world.me ? waterEffects.track(world.me, { level: () => mesh.position.y, contains: (x,z) => Math.abs(x-mesh.position.x)<=size/2 && Math.abs(z-mesh.position.z)<=size/2 }) : null;
     const stop = () => {
       if (!surfaces.delete(stop)) return;
+      follow?.stop();
       world.remove(mesh); geometry.dispose(); mesh.material.dispose();
     };
     surfaces.add(stop);
@@ -146,8 +154,8 @@ export function createFx(world) {
     return world.add(group);
   }
 
-  return { water, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
-    dispose() { disposeParticles(); for (const stop of surfaces) stop(); },
+  return { water, waterEffects, shallowWater, roomSmoke, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
+    dispose() { waterEffects.dispose(); shallowWater.dispose(); roomSmoke.dispose(); disposeParticles(); for (const stop of surfaces) stop(); },
     /** Screen effects, drawn by the browser only. */
     post({ bloom = 0.35, threshold = 1.1 } = {}) {
       bloom = num(bloom, 0.35);

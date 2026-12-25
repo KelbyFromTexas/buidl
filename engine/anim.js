@@ -1,15 +1,7 @@
-// world.anim: tweens, clip blending, inverse kinematics and retargeting. Also the music and
-// volume settings, which the browser half plays.
+// world.anim: tweens, clip blending, inverse kinematics and retargeting.
 
-import { isAsset } from './assets.js';
 import { locomotionSettings, solveTwoBone } from './locomotion.js';
-
-export const TUNES = {
-  happy: { bpm: 120, lead: [72, null, 76, 79, 76, null, 74, null, 72, 74, 76, null, 79, null, null, null], bass: [48, null, null, null, 53, null, null, null, 55, null, null, null, 48, null, null, null] },
-  calm: { bpm: 72, lead: [69, null, null, 72, null, null, 76, null, 74, null, null, 72, null, null, null, null], bass: [45, null, null, null, null, null, null, null, 41, null, null, null, null, null, null, null] },
-  battle: { bpm: 150, lead: [64, 64, 67, 64, 70, null, 69, 67, 64, 64, 67, 64, 62, null, 63, null], bass: [40, null, 40, 40, null, 40, null, 40, 38, null, 38, 38, null, 39, null, 39] },
-  mystery: { bpm: 88, lead: [69, null, 72, null, 75, null, null, 74, null, null, 68, null, 69, null, null, null], bass: [33, null, null, null, null, null, 39, null, null, null, null, null, 32, null, null, null] },
-};
+export { TUNES } from './audio-state.js';
 
 const EASE = {
   linear: (k) => k,
@@ -23,27 +15,6 @@ export function installAnim(world) {
   const tweens = new Set();
   const mixers = new Set();
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
-
-  world.music = null;
-  let playing = null, asked = ''; // the music object made for the last request, and a copy of that request
-  world.volume = { master: 1, music: 0.5, sfx: 1 };
-  world.audio = {
-    /** A tune name ('happy', 'calm', 'battle', 'mystery'), { bpm, lead, bass } with MIDI notes, or null. */
-    music(tune) {
-      // Asking again for what is playing keeps the same object, so the tune goes on: games may ask every frame.
-      if (isAsset(tune)) { if (world.music?.asset !== tune) world.music = { asset: tune }; return; }
-      const spec = typeof tune === 'string' ? (Object.hasOwn(TUNES, tune) ? TUNES[tune] : null) : tune;
-      if (!spec) { world.music = null; return; }
-      const next = { bpm: Math.max(40, Math.min(240, Number(spec.bpm) || 100)), lead: spec.lead ?? [], bass: spec.bass ?? [] };
-      const copy = JSON.stringify(next); // the game may change its own arrays later
-      if (world.music && world.music === playing && copy === asked) return;
-      world.music = playing = next;
-      asked = copy;
-    },
-    volume(kind, value) {
-      if (Object.hasOwn(world.volume, kind)) world.volume[kind] = clamp01(value);
-    },
-  };
 
   /** Moves numbers on target toward the values in `to`: tween(mesh.position, { y: 3 }, 1, 'out'). */
   function tween(target, to, seconds = 0.5, ease = 'inOut', done) {
@@ -147,7 +118,7 @@ export function installAnim(world) {
     return new THREE.AnimationClip(source.name, source.duration, tracks);
   }
 
-  let locomotion = locomotionSettings();
+  let locomotion = locomotionSettings({ enabled: true });
   world.anim = { tween, clip, mixer, ik, retarget,
     configureLocomotion(options = {}) { locomotion = locomotionSettings({ ...locomotion, ...options }); return locomotion; },
     get locomotion() { return locomotion; },

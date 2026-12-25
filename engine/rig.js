@@ -4,6 +4,7 @@
 // a knee with -x, and `side * z` lifts it outward. A clip is a function of 0..1, baked once into a table of
 // joint rotations: hands and feet may be given as places to reach, and the joints are solved while baking.
 import { locomotionBlend, strideFrequency, matchLocomotionPhase, createFootPlacement } from './locomotion.js';
+import { createHandPlacement } from './avatar-reach.js';
 
 const TAU = Math.PI * 2, RAD = Math.PI / 180;
 const SIDES = [['L', -1], ['R', 1]];
@@ -316,6 +317,7 @@ export function createRig(THREE, style, body, { material = style.painted, outlin
   let gait = Math.random();
   let enhanced = false, locomoting = false, matches = 0, footWeight = 0;
   const footPlacement = createFootPlacement(THREE, root, bones, shape);
+  const handPlacement = createHandPlacement(THREE, root, bones);
   const matchJoints = ['hips','thighL','shinL','footL','thighR','shinR','footR'].map(k=>names.indexOf(k));
   // A game may turn an arm or a leg itself. What it sets in a frame stays for that frame, axis by axis.
   const limbs = SIDES.map(([s, side]) => ({ leg: bones[`thigh${s}`], arm: bones[`arm${s}`], side }));
@@ -404,6 +406,12 @@ export function createRig(THREE, style, body, { material = style.painted, outlin
       footWeight=footPlacement.apply(dt,{sample:o.terrain,phase:gait,weights,settings:config,grounded:o.grounded!==false,allowLeg:side=>!watched.get(bones['thigh'+side])?.own.some(Boolean)});
       for(const l of limbs){const w=watched.get(l.leg);w.touched=false;w.mine.copy(l.leg.rotation);}
     } else {footPlacement.reset();footWeight=0;}
+    // Explicit hand goals are a visual layer on the grounded/on-foot rig. They
+    // never override a game-owned arm or a built-in riding pose.
+    if (!o.ride && o.handIK !== false) {
+      handPlacement.apply(dt,o.handTargets,side=>!watched.get(bones['arm'+side])?.own.some(Boolean));
+      for(const l of limbs){const w=watched.get(l.arm);w.touched=false;w.mine.copy(l.arm.rotation);}
+    } else handPlacement.reset();
   }
   function play(name) {
     if (!has(name) || !clip(name).once) return false;
@@ -413,7 +421,7 @@ export function createRig(THREE, style, body, { material = style.painted, outlin
   /** Freezes one moment of a clip. */
   function still(name, t = 0, seat) {
     layers.clear();
-    locomoting=false;footPlacement.reset();footWeight=0;
+    locomoting=false;footPlacement.reset();footWeight=0;handPlacement.reset();
     shot = over = null;
     if (!seat && clip(name).upper) mix(clip('idle'), 0, 1);
     const c = clip(name, seat);
@@ -422,7 +430,7 @@ export function createRig(THREE, style, body, { material = style.painted, outlin
   }
   for (let i = 0; i < n; i++) pose[i * 4 + 3] = 1;
   still('idle');
-  return { root, mesh, bones, limbs, update, play, still, has, locomotionStatus:()=>({enabled:enhanced,phase:((gait%1)+1)%1,matches,footWeight}), clips: [...new Set([...Object.keys(HUMAN), ...Object.keys(own)])], dispose: () => skeleton.dispose() };
+  return { root, mesh, bones, limbs, update, play, still, has, reachStatus:handPlacement.status, locomotionStatus:()=>({enabled:enhanced,phase:((gait%1)+1)%1,matches,footWeight}), clips: [...new Set([...Object.keys(HUMAN), ...Object.keys(own)])], dispose: () => skeleton.dispose() };
 }
 
 /** Which clips suit how a person is moving. */

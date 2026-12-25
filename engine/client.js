@@ -14,7 +14,7 @@ import { createSite } from './site.js';
 import { createInspector } from './inspect.js';
 import { createStage } from './layout.js';
 import { createModeKeeper, offered } from './watching.js';
-import { assetUrl, isAsset } from './assets.js';
+import { createAudio } from './audio-client.js';
 import { addedSince, createForming } from './forming.js';
 import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
 
@@ -491,6 +491,7 @@ export async function boot({ appOrigin, gameUrl }) {
   window.addEventListener('pagehide', event => {
     if (event.persisted) return; // bfcache restores the same context and listeners
     disposed = true;
+    ui?.disposeAudio();
     motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
     try { qualityDriver.unbind(); } finally {
@@ -810,156 +811,6 @@ function showError(message) {
 }
 
 // ---------------- sound ----------------
-function createAudio(comfort) {
-  let ctx = null;
-  let buses = null; // master <- sfx, music
-  let player = null; // after the game's master: how loud the player wants it
-  let out = null; // where the next sound plays
-  let tune = null;
-  let beat = 0;
-  let nextAt = 0;
-  let noise = null;
-  const unlock = () => {
-    try {
-      ctx ??= new AudioContext();
-      // 'suspended', or 'interrupted' on phones after a call or another app
-      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
-      if (!buses) {
-        const master = ctx.createGain(), sfx = ctx.createGain(), music = ctx.createGain();
-        player = ctx.createGain();
-        player.gain.value = comfort.sound;
-        master.connect(player);
-        player.connect(ctx.destination);
-        sfx.connect(master);
-        music.connect(master);
-        buses = { master, sfx, music };
-        out = sfx;
-      }
-    } catch { /* no audio device */ }
-  };
-  const tone = (type, from, to, dur, gain, at = 0) => {
-    const t = ctx.currentTime + at;
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(from, t);
-    o.frequency.exponentialRampToValueAtTime(to, t + dur);
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + dur);
-  };
-  const hiss = (dur, cutoff, gain) => {
-    if (!noise) {
-      noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const d = noise.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    }
-    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-    s.buffer = noise;
-    f.type = 'lowpass';
-    f.frequency.value = cutoff;
-    g.gain.setValueAtTime(gain, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    s.connect(f).connect(g).connect(out);
-    s.start();
-    s.stop(ctx.currentTime + dur);
-  };
-  const files = new Map(); // library sounds, decoded once
-  const sample = (id) => {
-    if (!files.has(id)) {
-      const entry = { buffer: null, ready: null };
-      files.set(id, entry);
-      entry.ready = fetch(assetUrl(id), { signal: AbortSignal.timeout(15_000) })
-        .then((r) => { if (!r.ok) throw new Error(`no such sound (${r.status})`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b))
-        .then((b) => (entry.buffer = b), (e) => { console.warn(`Could not load ${id}: ${e.message}`); return null; });
-    }
-    return files.get(id);
-  };
-  const playFile = (id, to) => {
-    const entry = sample(id);
-    if (entry.buffer) return begin(entry.buffer, to);
-    // Use monotonic wall time: AudioContext.currentTime can stop indefinitely
-    // while the tab is suspended. Do not create a polling timer for each sound.
-    const asked = performance.now();
-    void entry.ready.then((buffer) => {
-      if (buffer && ctx.state === 'running' && performance.now() - asked <= 1000) begin(buffer, to);
-    });
-  };
-  const begin = (buffer, to, loop = false) => {
-    const s = ctx.createBufferSource();
-    s.buffer = buffer;
-    s.loop = loop;
-    s.connect(to);
-    s.start();
-    return s;
-  };
-  let song = null; // a library file playing as music
-  const sounds = {
-    hit: () => { tone('square', 240, 80, 0.12, 0.08); hiss(0.08, 2400, 0.08); },
-    jump: () => tone('sine', 220, 520, 0.14, 0.07),
-    coin: () => { tone('square', 988, 988, 0.07, 0.05); tone('square', 1319, 1319, 0.18, 0.05, 0.07); },
-    boom: () => { hiss(0.6, 500, 0.35); tone('sine', 110, 35, 0.5, 0.25); },
-    win: () => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.3, 0.12, i * 0.13)),
-    lose: () => [392, 330, 262, 196].forEach((f, i) => tone('triangle', f, f * 0.96, 0.35, 0.12, i * 0.18)),
-  };
-  return {
-    unlock,
-    /** The player's setting has changed: glide to it in 50 ms, so that nothing clicks. */
-    applySound() {
-      if (!player) return; // not started yet: unlock() begins at the new level
-      const g = player.gain, t = ctx.currentTime;
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(comfort.sound, t + 0.05);
-    },
-    /** A sound name, or { name, pan, gain } for one that comes from somewhere. */
-    play(sound) {
-      if (ctx?.state !== 'running' || !buses) return;
-      if (typeof sound === 'string') return void (isAsset(sound) ? playFile(sound, buses.sfx) : sounds[sound]?.());
-      const g = ctx.createGain(), p = ctx.createStereoPanner();
-      g.gain.value = sound.gain;
-      p.pan.value = sound.pan;
-      p.connect(g).connect(buses.sfx);
-      out = p;
-      if (isAsset(sound.name)) { playFile(sound.name, p); return void (out = buses.sfx); }
-      try { sounds[sound.name]?.(); } finally { out = buses.sfx; }
-    },
-    /** Once a frame: volumes, and the next fifth of a second of music. */
-    update(world) {
-      if (ctx?.state !== 'running' || !buses) return;
-      for (const kind of ['master', 'sfx', 'music']) buses[kind].gain.value = world.volume[kind];
-      if (tune !== world.music) {
-        tune = world.music;
-        beat = 0;
-        nextAt = ctx.currentTime;
-        song?.stop();
-        song = null;
-      }
-      if (!tune) return;
-      if (tune.asset) {
-        const buffer = song ? null : sample(tune.asset).buffer;
-        if (buffer) song = begin(buffer, buses.music, true);
-        return;
-      }
-      const step = 30 / tune.bpm; // eighth notes
-      if (nextAt < ctx.currentTime) nextAt = ctx.currentTime;
-      while (nextAt < ctx.currentTime + 0.2) {
-        out = buses.music;
-        for (const [line, type, gain] of [[tune.lead, 'triangle', 0.09], [tune.bass, 'sine', 0.14]]) {
-          const note = line.length ? line[beat % line.length] : null;
-          if (!Number.isFinite(note)) continue;
-          const hz = 440 * 2 ** ((note - 69) / 12);
-          tone(type, hz, hz, step * 1.8, gain, nextAt - ctx.currentTime);
-        }
-        out = buses.sfx;
-        beat++;
-        nextAt += step;
-      }
-    },
-  };
-}
-
 // ---------------- input + HUD ----------------
 function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 1 }) {
   const input = world.input;
@@ -972,14 +823,15 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   const crosshair = document.getElementById('crosshair');
   const watchLine = document.getElementById('watching');
   const toastBox = document.getElementById('toasts');
-  const audio = createAudio(comfort);
+  const audio = createAudio(comfort, world);
+  const unlockAudio = () => { if (inputEnabled()) audio.unlock(); };
   let touch = matchMedia('(pointer: coarse)').matches;
 
   const gameKeys = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
   window.addEventListener('keydown', (e) => {
     if (!inputEnabled()) return;
     if (gameKeys.has(e.code)) e.preventDefault();
-    audio.unlock();
+    unlockAudio();
     if (e.repeat) return;
     input.keyDown(e.code);
   });
@@ -1023,12 +875,12 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   window.addEventListener('blur', releaseInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
   // Some phones only let sound start when a finger lifts, not when it lands.
-  for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, () => audio.unlock(), { capture: true, passive: true });
+  for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, unlockAudio, { capture: true, passive: true });
 
   canvas.addEventListener('pointerdown', (e) => {
     if (!inputEnabled()) return;
     window.focus();
-    audio.unlock();
+    unlockAudio();
     ndc(e);
     if (e.pointerType === 'touch') {
       showTouch();
@@ -1092,7 +944,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
       e.preventDefault();
       if (owner !== null || !inputEnabled()) return;
       owner = e.pointerId;
-      audio.unlock();
+      unlockAudio();
       b.setPointerCapture(e.pointerId);
       b.classList.add('on');
       heldButtons.set(b, end);
@@ -1128,7 +980,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   promptButton.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     if (!inputEnabled()) return;
-    audio.unlock();
+    unlockAudio();
     use();
   });
 
@@ -1142,7 +994,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (!inputEnabled()) return;
-      audio.unlock();
+      unlockAudio();
       world.emote(['wave', 'dance', 'cheer', 'sit'][i]);
       emoteRow.hidden = true;
     });
@@ -1391,6 +1243,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   return {
     releaseInput,
     applySound: audio.applySound,
+    disposeAudio: audio.dispose,
     render(playAudio = true) {
       const c = world.controller;
       const watching = world.spectating === true; // a later welcome can change it
@@ -1442,8 +1295,9 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
         if (!arrowsFailed) console.warn('arrows', e);
         arrowsFailed = true;
       }
+      audio.active(playAudio);
       if (playAudio) {
-        audio.update(world);
+        audio.update();
         for (const sound of world.sounds.splice(0)) audio.play(sound);
       }
     },

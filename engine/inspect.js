@@ -1,3 +1,4 @@
+import { captureSpatial } from './spatial-inspect.js';
 // Feeds the studio's inspector: console lines, speed and the shared things. Silent until the studio asks.
 const LEVELS = ['log', 'info', 'warn', 'error'];
 const LINES = 60; // kept from before the panel opened
@@ -42,7 +43,10 @@ export function createInspector(post) {
       }
       let objects = 0;
       world?.scene.traverse(() => objects++);
+      let spatial = null;
+      try { spatial = captureSpatial(world); } catch { /* diagnostic failure never interrupts gameplay */ }
       post('inspect', {
+        spatial,
         lines: lines.splice(0, PER_TICK), dropped, count, things,
         stats: {
           fps: Math.round(frames * 1000 / Math.max(1, now - from)), ms: frames ? Math.round(busy / frames * 10) / 10 : 0,

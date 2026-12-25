@@ -40,6 +40,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   let ground = null;
   let owed = 0;
   let serial = 0;
+  let fractureContacts = new Set();
 
   const xyz = (v) => (Array.isArray(v) ? { x: v[0], y: v[1], z: v[2] } : { x: v.x, y: v.y, z: v.z });
   const num = Number.isFinite;
@@ -479,6 +480,36 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     for (const [m, entry] of solids) if (!world.solids.has(m)) { sim.removeCollider(entry.collider, false); solids.delete(m); }
   }
 
+  // Only the host's solved rigid-body contacts affect brittle gameplay objects.
+  // A resting body is not a stream of damage: a pair must first separate.
+  function fractureImpacts() {
+    if (!world.isHost || world.spectating || !world.destruction?.hasColliders) { fractureContacts.clear(); return; }
+    const next = new Set(), hits = new Map();
+    let inspected = 0;
+    for (const [mesh, { collider }] of solids) {
+      if (!world.destruction.hasCollider(mesh)) continue;
+      sim.contactPairsWith(collider, other => {
+        const h = byCollider.get(other.handle);
+        if (!h || h.dead || !h.rigid.isDynamic() || other.isSensor()) return;
+        const key = `${collider.handle}/${other.handle}`;
+        let impulse = 0;
+        // Track every live pair, but limit new impact manifold work per tick.
+        if (next.size >= 8192 && !next.has(key)) return;
+        next.add(key);
+        if (fractureContacts.has(key) || inspected++ >= 256) return;
+        sim.contactPair(collider, other, manifold => {
+          for (let i = 0; i < Math.min(16, manifold.numContacts()); i++) impulse += Math.max(0, manifold.contactImpulse(i));
+        });
+        if (Number.isFinite(impulse) && impulse > 0) hits.set(mesh, Math.max(impulse, hits.get(mesh) ?? 0));
+      });
+    }
+    fractureContacts = next;
+    let changed = false;
+    // No collider or rigid body removal while Rapier's contact visitor runs.
+    for (const [mesh, impulse] of hits) if (world.destruction.physicsImpact(mesh, impulse)) changed = true;
+    if (changed) mirrorSolids();
+  }
+
   function mirrorPlayers() {
     const here = [world.me, ...[...world.players.values()].filter((p) => p.seen !== false)].filter((p) => !p.inside); // in a car they are part of it
     for (const p of here) {
@@ -569,8 +600,41 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     }
   }
 
+  // Read the active Rapier shapes, rather than inferring colliders from their render meshes.
+  // Player colliders and generated terrain are deliberately excluded from authored-object evidence.
+  function spatialColliders(limit = 512) {
+    const records = [];
+    let count = 0, truncated = false;
+    const round = v => Math.round(v * 1000) / 1000;
+    function add(collider, kind, object, id) {
+      if (++count > limit) { truncated = true; return false; }
+      const t = collider.translation(), q = collider.rotation(), type = collider.shapeType();
+      const center = new THREE.Vector3(t.x,t.y,t.z);
+      const rotation = new THREE.Quaternion(q.x,q.y,q.z,q.w);
+      let extent;
+      if (type === RAPIER.ShapeType.Ball) extent = new THREE.Vector3().setScalar(collider.radius());
+      else if (type === RAPIER.ShapeType.Capsule) {
+        const v = new THREE.Vector3(0,collider.halfHeight(),0).applyQuaternion(rotation);
+        const radius = collider.radius();
+        extent = new THREE.Vector3(Math.abs(v.x)+radius,Math.abs(v.y)+radius,Math.abs(v.z)+radius);
+      } else if (type === RAPIER.ShapeType.Cuboid) {
+        const h = collider.halfExtents();
+        const box = new THREE.Box3(new THREE.Vector3(-h.x,-h.y,-h.z),new THREE.Vector3(h.x,h.y,h.z));
+        extent = box.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(rotation)).getSize(new THREE.Vector3()).multiplyScalar(.5);
+      } else { truncated = true; return true; }
+      const min = center.clone().sub(extent).toArray().map(round);
+      const max = center.clone().add(extent).toArray().map(round);
+      if ([...min,...max].every(Number.isFinite)) records.push({kind,object,id,min,max,measured:'rapier-shape'});
+      else truncated = true;
+      return true;
+    }
+    for (const h of bodies) if (!add(h.collider,'rigid',h.object,h.id)) break;
+    for (const trigger of triggers) if (!add(trigger.collider,'sensor')) break;
+    return {objects:records,truncated};
+  }
+
   return {
-    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast,
+    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast, spatialColliders,
     refreshGround: buildGround,
     get bodies() { return [...bodies]; },
     step(dt) {
@@ -585,6 +649,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
         for (const car of vehicles) car.step();
         float();
         sim.step();
+        fractureImpacts();
         sense();
       }
       sync();

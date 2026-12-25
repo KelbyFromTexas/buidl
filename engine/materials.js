@@ -57,6 +57,40 @@ export const EFFECTS = {
       shading: v.upright ? ' normal = normalize(vNormal);' : '',
     }),
   },
+  treeWind: {
+    variant: v => v.instanced ? 'instanced' : '',
+    uniforms: { time: 'treeWindTime', amount: 'treeWindAmount' },
+    glsl: () => ({
+      vertexHead: 'uniform float treeWindTime, treeWindAmount;\n',
+      position: `
+        vec3 treeRoot=modelMatrix[3].xyz;
+        #ifdef USE_INSTANCING
+          treeRoot=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
+        #endif
+        // Bend from the trunk root, with different phase per tree.
+        float treeTop=max(0.,position.y-0.25);
+        float gust=sin(treeWindTime*1.1+treeRoot.x*.17+treeRoot.z*.21)+.3*sin(treeWindTime*2.7+treeRoot.z*.31);
+        float bend=gust*treeWindAmount*treeTop*treeTop*.1;
+        transformed.xz+=vec2(bend,bend*.4);`,
+    }),
+  },
+  streamedGrass: { // streamed visual cells; no simulation/collision mutation
+    uniforms: { focusX: 'grassFocusX', focusZ: 'grassFocusZ', range: 'grassRange', time: 'grassTime', amplitude: 'grassAmplitude', speed: 'grassSpeed' },
+    glsl: () => ({
+      vertexHead: 'uniform float grassFocusX, grassFocusZ, grassRange, grassTime, grassAmplitude, grassSpeed;\n',
+      position: `
+        #ifdef USE_INSTANCING
+          vec2 center=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xz;
+          float dist=length(center-vec2(grassFocusX,grassFocusZ));
+          float fade=1.-smoothstep(grassRange*.70,grassRange,dist);
+          float motion=1.-smoothstep(grassRange*.38,grassRange*.75,dist);
+          float w=(sin(grassTime*grassSpeed*1.9+center.x*.45+center.y*.3)+.4*sin(grassTime*grassSpeed*3.7+center.y))
+            *grassAmplitude*position.y*position.y*motion;
+          transformed.xz+=vec2(w,w*.45);
+          transformed*=fade;
+        #endif`,
+    }),
+  },
   ground: {
     uniforms: { grain: 'kitGroundGrain' },
     glsl: () => ({
@@ -234,8 +268,25 @@ export function createMaterials(world) {
       const known = Object.hasOwn(EFFECTS, name) && EFFECTS[name].options;
       if (!known) throw new Error(`Unknown effect "${name}". There are: ${this.effects.join(', ')}`);
       if (!LIT.test(material?.type)) throw new Error(`"${name}" needs a lit material such as MeshStandardMaterial`);
-      const values = {};
-      for (const [key, rule] of Object.entries(known)) values[key] = { value: Array.isArray(rule) ? rule[0] : new THREE.Color(rule) };
+      const values = {}, bindings = new Map();
+      for (const [key, rule] of Object.entries(known)) {
+        if (!Array.isArray(rule)) { values[key] = { value: new THREE.Color(rule) }; continue; }
+        let constant = rule[0], reading = false;
+        const bounded = (v) => Math.min(rule[2], Math.max(rule[1], v));
+        // A render-only read. Both GLSL uniforms and TSL recipes consume this same cell.
+        // A broken source (or accidental recursive binding) retains the configured value.
+        values[key] = {
+          get value() {
+            const source = bindings.get(key);
+            if (!source || reading) return constant;
+            reading = true;
+            try { const value = source(); return Number.isFinite(value) ? bounded(value) : constant; }
+            catch { return constant; }
+            finally { reading = false; }
+          },
+          set value(v) { if (Number.isFinite(v)) constant = bounded(v); },
+        };
+      }
       const set = (next) => {
         for (const [key, v] of Object.entries(next ?? {})) {
           const rule = Object.hasOwn(known, key) && known[key];
@@ -246,7 +297,16 @@ export function createMaterials(world) {
       set(options);
       if (EFFECTS[name].uniforms.time) values.time = time;
       describe(material, name, values);
-      return { material, set, get: (key) => values[key]?.value };
+      const get = (key) => Object.hasOwn(values, key) ? values[key].value : undefined;
+      function bind(key, read) {
+        if (!Object.hasOwn(known, key) || !Array.isArray(known[key])) throw new Error(`Unknown numeric effect option "${key}"`);
+        if (typeof read !== 'function') throw new TypeError('A material binding requires a read function');
+        const source = () => read();
+        bindings.set(key, source);
+        // An old disposer must not clear a replacement binding.
+        return () => { if (bindings.get(key) === source) bindings.delete(key); };
+      }
+      return { material, set, get, bind, unbind: (key) => bindings.delete(key) };
     },
     /** For authors: what would not look the same in both renderers. */
     check: (scene = world.scene) => unportable(scene),

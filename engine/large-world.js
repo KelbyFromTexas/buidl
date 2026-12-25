@@ -5,6 +5,7 @@ import { isScanKind } from './scanned-surfaces.js';
 import { createLargeWorldRegions } from './large-world-regions.js';
 import { createTerrainBlend, terrainBlendWeights } from './terrain-blend.js';
 import { createStreamedVegetation, vegetationSettings } from './streamed-vegetation.js';
+import { createTerrainEdits } from './terrain-edits.js';
 
 export const SQUARE_MILE_M2 = 1609.344 ** 2;
 export const MAX_AREA_SQUARE_MILES = 1000;
@@ -70,7 +71,7 @@ function settings(o){
   return Object.freeze({bounds,area,chunk,detail,relief,baseHeight,appearance,surface,surfaceTint,blend,vegetation,seed,radius,budget});
 }
 
-function terrainSampler({bounds:b,detail,relief,baseHeight,seed}){
+function terrainSampler({bounds:b,detail,relief,baseHeight,seed},sampleEdit=()=>0){
   // Deterministic integer-lattice seed. Low-frequency rolling ridges and
   // valleys produce meter-scale terrain, not untraversable random spikes.
   const raw=(x,z)=>{
@@ -85,7 +86,7 @@ function terrainSampler({bounds:b,detail,relief,baseHeight,seed}){
     // Keep the origin gently walkable for a reusable starter. This is based
     // on coordinates, not on any player's location or global random stream.
     const blend=smooth(clamp((Math.hypot(x,z)-16)/64,0,1));
-    return Math.fround(interpolate(origin,raw(x,z),blend));
+    return Math.fround(interpolate(origin,raw(x,z),blend)+sampleEdit(x,z));
   }
   const contains=(x,z)=>typeof x==='number'&&typeof z==='number'&&Number.isFinite(x)&&Number.isFinite(z)&&
     x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
@@ -111,7 +112,7 @@ function terrainSampler({bounds:b,detail,relief,baseHeight,seed}){
     const m=moisture(x,z),height=lattice(x,z);
     return height>140&&relief>0.5?'rocky':m<.31?'dry':m>.67?'woodland':'grassland';
   };
-  return {lattice,heightAt,contains,moisture,biome};
+  return {lattice,heightAt,contains,moisture,biome,invalidate:()=>collisionSamples.clear()};
 }
 const axes=(lo,hi,s)=>{
   const out=[];for(let x=lo;x<hi;x+=s)out.push(x);
@@ -229,7 +230,9 @@ export function createLargeWorld(world){
     // The legacy rigid-body ground is a fixed local patch; do not silently
     // pretend it covers a 51km world. Character collision is analytic.
     if(world.physics)throw new Error('Large worlds currently use streamed terrain and the character controller; full-map rigid-body physics is not supported. Remove physics:true or use a small terrain.');
-    const config=settings(options),sampler=terrainSampler(config);
+    const config=settings(options);
+    const dirty=new Set();
+    let edits, sampler=terrainSampler(config,(x,z)=>edits?.sample(x,z)??0);
     const regionOptions={...(options.regions??{})};
     // Do not disturb the current active terrain until the replacement spec
     // has been fully validated and the new deterministic sampler exists.
@@ -237,6 +240,16 @@ export function createLargeWorld(world){
     const {bounds:b,radius,budget}=config;
     const loaded=new Map();let desired=new Map(),center=null,generated=0,evicted=0,updates=0,lastBuilt=0,peakChunks=0,peakTriangles=0;
     let disposed=false,regions=null,foliage=null,lastRegionPosition=null;
+    edits=createTerrainEdits(config,rect=>{
+      sampler.invalidate();
+      const m=config.detail*2;
+      for(const [key,entry] of loaded){
+        const v=entry.mesh.userData.largeWorldTerrain;
+        const a=chunkDescriptor(config,sampler,v.x,v.z,false)?.bounds;
+        if(a&&a.maxX+m>=rect.minX&&a.minX-m<=rect.maxX&&a.maxZ+m>=rect.minZ&&a.minZ-m<=rect.maxZ)dirty.add(key);
+      }
+      foliage?.invalidate?.(rect);
+    });
     const root=new T.Group();root.name='large-world terrain';
     const material=world.headless?null:config.blend?createTerrainBlend(world,{...config.blend,color:config.surfaceTint}):config.surface&&world.surfaces?.scan?world.surfaces.scan(config.surface,{meters:64,color:config.surfaceTint,vertexColors:true,fallbackColor:0xffffff}):new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});
     if(material)material.name='large-world terrain'+(config.surface?' · '+config.surface:'');
@@ -247,7 +260,7 @@ export function createLargeWorld(world){
     let handle;
     const removeEntry=(id,entry)=>{
       entry.mesh.removeFromParent();entry.mesh.geometry.dispose();
-      loaded.delete(id);evicted++;
+      loaded.delete(id);dirty.delete(id);evicted++;
     };
     const totalTriangles=()=>[...loaded.values()].reduce((n,e)=>n+e.mesh.geometry.index.count/3,0);
     function relocate(position){
@@ -302,7 +315,7 @@ export function createLargeWorld(world){
       // particular visual chunk becoming available. Run in headless too.
       updateRegions(position);
       if(world.headless)return;
-      const queue=[...desired.values()].filter(q=>loaded.get(q.desc.key)?.lod!==q.lod)
+      const queue=[...desired.values()].filter(q=>loaded.get(q.desc.key)?.lod!==q.lod||dirty.has(q.desc.key))
         .sort((a,b)=>a.d-b.d||a.manhattan-b.manhattan||a.desc.z-b.desc.z||a.desc.x-b.desc.x);
       const started=performance.now();
       for(const q of queue.slice(0,budget)){
@@ -316,7 +329,7 @@ export function createLargeWorld(world){
         const old=loaded.get(q.desc.key);
         if(old)removeEntry(q.desc.key,old);
         root.add(mesh);loaded.set(q.desc.key,{mesh,lod:q.lod});
-        generated++;lastBuilt++;
+        generated++;lastBuilt++;dirty.delete(q.desc.key);
       }
       foliage?.update(position);
       peakChunks=Math.max(peakChunks,loaded.size);peakTriangles=Math.max(peakTriangles,totalTriangles());
@@ -326,7 +339,7 @@ export function createLargeWorld(world){
       const lods=[0,0,0]; let vertices=0;
       for(const e of loaded.values()){lods[e.lod]++;vertices+=e.mesh.geometry.attributes.position.count;}
       return Object.freeze({active:!disposed,center:center?Object.freeze({x:center.x,z:center.z,key:center.key}):null,
-        terrainChunks,chunks:terrainChunks,desired:desired.size,pending:world.headless||disposed?0:[...desired.values()].filter(q=>loaded.get(q.desc.key)?.lod!==q.lod).length,
+        terrainChunks,chunks:terrainChunks,desired:desired.size,pending:world.headless||disposed?0:[...desired.values()].filter(q=>loaded.get(q.desc.key)?.lod!==q.lod||dirty.has(q.desc.key)).length,
         triangles:totalTriangles(),vertices,drawCalls:terrainChunks,lods:Object.freeze(lods),generated,evicted,updates,lastBuilt,
         peakChunks,peakTriangles,maxChunks:(radius*2+1)**2,maxChunksPerUpdate:budget,
         ...(config.blend?{terrainBlend:material?.userData.terrainBlendStatus??'headless'}:{}),
@@ -339,12 +352,16 @@ export function createLargeWorld(world){
       regions?.dispose();regions=null;
       foliage?.dispose();
       for(const [id,entry] of loaded)removeEntry(id,entry);
-      desired.clear();material?.dispose();
+      desired.clear();dirty.clear();material?.dispose();
       if(root.parent)world.remove(root);
       world.ground(typeof previousGround==='function'?previousGround:0);
     }
     handle=Object.freeze({bounds:b,seed:config.seed,chunkMeters:config.chunk,detailStep:config.detail,viewRings:radius,root,
       contains:sampler.contains,heightAt:sampler.heightAt,
+      edits:Object.freeze({sculpt:o=>{if(disposed)throw new Error('Large-world terrain is disposed');return edits.sculpt(o);},
+        dig:o=>{if(disposed)throw new Error('Large-world terrain is disposed');return edits.sculpt({...o,depth:-Math.abs(o?.depth)});},
+        snapshot:edits.snapshot,restore:o=>{if(disposed)throw new Error('Large-world terrain is disposed');return edits.restore(o);},
+        clear:()=>{if(disposed)throw new Error('Large-world terrain is disposed');edits.clear();},stats:edits.stats}),
       chunkAt:(x,z)=>chunkFor(config,sampler,x,z),describeChunk:(cx,cz)=>chunkDescriptor(config,sampler,cx,cz),
       get regions(){
         if(disposed)throw new Error('Large-world terrain is disposed');
@@ -375,10 +392,10 @@ export function createLargeWorld(world){
   function openField(){
     const base={areaSquareMiles:1000,seed:1337,relief:0,baseHeight:0,appearance:'meadow',chunkMeters:256,detailStep:8,viewRings:2,chunksPerUpdate:2};
     const gpu=world.renderer?.isWebGPURenderer===true;
-    const terrain=build(gpu?base:{...base,terrainBlend:{distance:120},surfaceTint:0xc2e0ae,vegetation:{rings:2,density:56,cellsPerUpdate:2}});
+    const foliage={vegetation:{rings:2,density:56,cellsPerUpdate:2}};
+    const terrain=build(gpu?{...base,...foliage}:{...base,terrainBlend:{distance:120},surfaceTint:0xc2e0ae,...foliage});
     if(gpu){
       world.kit.sky({top:0x509bce,bottom:0xd8ead0,sun:0xffe0af,clouds:14});
-      if(!world.headless)world.kit.grass({count:850,area:34});
       world.graphics.configure({preserveArt:true});
     }else{
       world.atmospherics.configure({sunElevation:38,sunAzimuth:38,turbidity:2.1,cloudCover:.3,wind:.016,fogDensity:.0025,fogHeight:37,fogColor:0xbcd0d0});

@@ -1,3 +1,4 @@
+import { describe } from './materials.js';
 // Visual-only deterministic grass clumps. Residency is a bounded cell window,
 // never a map-sized scene or network list. Each cell has one instanced draw.
 const CELL=8;
@@ -11,7 +12,7 @@ export function vegetationSettings(raw){
   if(raw===undefined||raw===false)return null;
   if(raw===true)raw={};
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new TypeError('Invalid vegetation options');
-  if(Object.keys(raw).some(k=>!['rings','density','cellsPerUpdate','exclusions'].includes(k)))throw new TypeError('Unknown vegetation option');
+  if(Object.keys(raw).some(k=>!['rings','density','cellsPerUpdate','exclusions','sway','windSpeed'].includes(k)))throw new TypeError('Unknown vegetation option');
   const input=raw.exclusions===undefined?[]:raw.exclusions;
   if(!Array.isArray(input)||input.length>MAX_EXCLUSIONS)throw new RangeError('Vegetation exclusions must be at most 64 rectangles');
   const exclusions=input.map(e=>{
@@ -22,7 +23,8 @@ export function vegetationSettings(raw){
     return Object.freeze({minX:e.at[0]-e.size[0]*.5-EXCLUSION_PAD,maxX:e.at[0]+e.size[0]*.5+EXCLUSION_PAD,
       minZ:e.at[1]-e.size[1]*.5-EXCLUSION_PAD,maxZ:e.at[1]+e.size[1]*.5+EXCLUSION_PAD});
   });
-  return Object.freeze({rings:valid(raw.rings,1,MAX_RINGS,2,'rings'),density:valid(raw.density,8,MAX_DENSITY,64,'density'),budget:valid(raw.cellsPerUpdate,1,4,2,'cellsPerUpdate'),exclusions:Object.freeze(exclusions)});
+  const scalar=(v,min,max,d,name)=>{if(v===undefined)return d;if(!Number.isFinite(v)||v<min||v>max)throw new RangeError('Invalid vegetation '+name);return v;};
+  return Object.freeze({sway:scalar(raw.sway,0,.85,.52,'sway'),windSpeed:scalar(raw.windSpeed,0,6,1,'windSpeed'),rings:valid(raw.rings,1,MAX_RINGS,2,'rings'),density:valid(raw.density,8,MAX_DENSITY,64,'density'),budget:valid(raw.cellsPerUpdate,1,4,2,'cellsPerUpdate'),exclusions:Object.freeze(exclusions)});
 }
 function hash(x,z,i,seed){
   let h=Math.imul(x,0x9e3779b1)^Math.imul(z,0x85ebca77)^Math.imul(i+1,0xc2b2ae3d)^seed;
@@ -55,23 +57,11 @@ export function createStreamedVegetation(world,terrain,sampler,settings,ready=()
   const headless=world.headless, cells=new Map();let desired=new Map(),lastKey='',disposed=false,built=0,evicted=0,lastBuilt=0,peak=0;
   const geometry=headless?null:points(T);
   const material=headless?null:new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.98,metalness:0});
-  const focus={value:new T.Vector2()},range={value:settings.rings*CELL};
-  if(material){
-    material.onBeforeCompile=shader=>{
-      shader.uniforms.grassFocus=focus;shader.uniforms.grassRange=range;
-      shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
-        uniform vec2 grassFocus; uniform float grassRange;`)
-        .replace('#include <begin_vertex>',`#include <begin_vertex>
-          #ifdef USE_INSTANCING
-            // Grass scale diminishes only in the outer ring, independent of
-            // cell boundary. No transparency/sorting or per-frame rewrites.
-            vec2 grassCenter=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xz;
-            float grassFade=1.-smoothstep(grassRange*.70,grassRange,length(grassCenter-grassFocus));
-            transformed*=grassFade;
-          #endif`);
-    };
-    material.customProgramCacheKey=()=> 'streamed-grass-edge-fade-v1';
-  }
+  // Shared name + bounded uniforms: WebGL GLSL and native WebGPU TSL
+  // recipes use the same vertex transform. No per-instance CPU rewrites.
+  const focusX={value:0},focusZ={value:0},range={value:settings.rings*CELL},time={value:0};
+  const amplitude={value:settings.sway},speed={value:settings.windSpeed};
+  if(material)describe(material,'streamedGrass',{focusX,focusZ,range,time,amplitude,speed});
   const dummy=headless?null:new T.Object3D(),tint=headless?null:new T.Color();
   function remove(id,cell){
     cell.mesh.removeFromParent();cell.mesh.dispose();cells.delete(id);evicted++;
@@ -101,7 +91,11 @@ export function createStreamedVegetation(world,terrain,sampler,settings,ready=()
     }
     mesh.count=count;mesh.visible=count>0;mesh.instanceMatrix.needsUpdate=true;
     if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
-    if(count){mesh.computeBoundingBox();mesh.computeBoundingSphere();}
+    if(count){mesh.computeBoundingBox();mesh.computeBoundingSphere();
+      // Shader displacement is omitted by Three's geometric instance bounds.
+      // 1.4 sine amplitude * .85 * .5m² * 1.84 scale, rounded up safely.
+      mesh.boundingBox.expandByScalar(.8);mesh.boundingSphere.radius+=.8;
+    }
     root.add(mesh);return {mesh,count};
   }
   function update(position=world.me.pos){
@@ -112,7 +106,9 @@ export function createStreamedVegetation(world,terrain,sampler,settings,ready=()
     const cx=Math.floor(Math.max(b.minX,Math.min(b.maxX,x))/CELL),cz=Math.floor(Math.max(b.minZ,Math.min(b.maxZ,z))/CELL);
     const tier=world.graphics?.tier;
     const rings=tier==='low'?Math.min(1,settings.rings):settings.rings;
-    focus.value.set(x,z);range.value=rings*CELL;
+    focusX.value=x;focusZ.value=z;range.value=rings*CELL;
+    amplitude.value=settings.sway*(tier==='low'?.45:tier==='balanced'?.75:1);
+    if(!world.graphics?.reducedMotion && Number.isFinite(world.time))time.value=world.time;
     const key=cx+':'+cz+':'+rings;
     if(key!==lastKey){
       lastKey=key;desired=new Map();
@@ -143,10 +139,17 @@ export function createStreamedVegetation(world,terrain,sampler,settings,ready=()
       desired:desired.size,pending:disposed||headless?0:desired.size-cells.size,lastBuilt,built,evicted,peakCells:peak,
       maxCells:(settings.rings*2+1)**2,maxInstances:(settings.rings*2+1)**2*settings.density,maxCellsPerUpdate:settings.budget});
   }
+  function invalidate(bounds){
+    if(disposed)return;
+    if(bounds!==undefined&&(!bounds||![bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ].every(Number.isFinite)||bounds.minX>bounds.maxX||bounds.minZ>bounds.maxZ))throw new RangeError('Invalid vegetation invalidation bounds');
+    for(const [id,entry] of cells){const x=entry.mesh.position.x,z=entry.mesh.position.z;
+      if(!bounds||x<=bounds.maxX&&x+CELL>=bounds.minX&&z<=bounds.maxZ&&z+CELL>=bounds.minZ)remove(id,entry);
+    }
+  }
   function dispose(){
     if(disposed)return;disposed=true;
     for(const [id,cell] of cells)remove(id,cell);
     desired.clear();root.removeFromParent();geometry?.dispose();material?.dispose();
   }
-  return Object.freeze({root,update,dispose,stats});
+  return Object.freeze({root,update,invalidate,dispose,stats});
 }

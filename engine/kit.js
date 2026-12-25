@@ -524,12 +524,20 @@ export function createKit(world) {
     reseatPlants();
   }
 
+  // One set of shader uniforms per world, with no CPU pose updates and no
+  // coupling to the fixed trunk collider. Geometry bounds include the bend.
+  let stillTreeTime=0;
+  const treeTime={get value(){if(!world.graphics?.reducedMotion)stillTreeTime=Number.isFinite(world.time)?world.time:0;return stillTreeTime;}};
+  const treeAmount={get value(){return world.graphics?.tier==='low'?.025:world.graphics?.tier==='balanced'?.055:.085;}};
+  const treeWindMaterial=instanced=>cached('tree-wind:'+instanced,()=>describe(toon(0xffffff,{vertexColors:true}),'treeWind',{time:treeTime,amount:treeAmount,instanced}));
+  const treeWindLine=()=>cached('tree-wind-line',()=>describe(style.outline(.045),'treeWind',{time:treeTime,amount:treeAmount,instanced:false}));
+
   /** A far ring of trees on the outer hills, instanced so it costs two draw calls. */
   function woods(size, rand) {
     const dummy = new THREE.Object3D();
     for (const kind of ['round', 'pine']) {
       const count = 90;
-      const trees = new THREE.InstancedMesh(treeGeometry(kind, 0), style.painted, count);
+      const trees = new THREE.InstancedMesh(treeGeometry(kind, 0), treeWindMaterial(true), count);
       for (let i = 0; i < count; i++) {
         const a = ((i + rand()) / count) * TAU, d = size * (0.47 + rand() * 0.3);
         const x = Math.cos(a) * d, z = Math.sin(a) * d;
@@ -757,7 +765,11 @@ export function createKit(world) {
           }
         }
       }
-      return shadeNature(b.build());
+      const geo=shadeNature(b.build());
+      // Maximum wind bend < 0.25m on the tallest kit canopy. Keep GPU/CPU
+      // culling conservative at screen edges; collisions use the trunk box.
+      geo.boundingBox.expandByScalar(.35);geo.boundingSphere.radius+=.35;
+      return geo;
     });
   }
   function tree(o = {}) {
@@ -766,7 +778,7 @@ export function createKit(world) {
     const kind = o.kind ?? kinds[Math.floor(rand() * kinds.length)];
     const variant = Math.floor(rand() * 3);
     const g = new THREE.Group();
-    const m = mesh(treeGeometry(kind, variant), { outline: 0.045 });
+    const m = mesh(treeGeometry(kind, variant), o.wind===false ? {outline:.045} : {outline:.045,material:treeWindMaterial(false),line:treeWindLine()});
     g.add(m);
     const size = 0.88 + rand() * 0.3;
     m.scale.setScalar(size);

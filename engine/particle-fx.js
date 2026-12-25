@@ -64,6 +64,7 @@ export function createParticleFx(world, vec) {
     if (!Object.hasOwn(PRESETS, kind)) kind = 'sparkle';
     const [c, r, l, s, sp, g, sz, gl] = PRESETS[kind];
     const at = vec(options.at);
+    const collider=typeof options.collider?.blocksSegment==='function'?options.collider:null;
     const rate = number(options.rate,r,1,400), life = number(options.life,l,.05,30);
     const speed = number(options.speed,s,-100,100), spread = number(options.spread,sp,0,200);
     const gravity = number(options.gravity,g,-100,100), size = number(options.size,sz,.005,40);
@@ -125,10 +126,16 @@ export function createParticleFx(world, vec) {
           }
           continue;
         }
+        const previous=collider?[pos[j],pos[j+1],pos[j+2]]:null;
         const sway = !reduced && (smoke || kind==='snow' || kind==='embers') ? Math.sin(world.time*1.8 + i*2.39)*.35 : 0;
         velocity[j+1] -= gravity*dt*(reduced ? .18:1);
         pos[j] += (velocity[j]+sway+(kind==='rain' ? .5:0))*dt;
         pos[j+1] += velocity[j+1]*dt; pos[j+2] += velocity[j+2]*dt;
+        if(collider&&collider.blocksSegment(previous,[pos[j],pos[j+1],pos[j+2]])){
+          --used;
+          if(i<used){pos.copyWithin(j,used*3,used*3+3);velocity.copyWithin(j,used*3,used*3+3);age[i]=age[used];i--;}
+          continue;
+        }
         const heat = fire ? (1-t)*(1-t)*.74 : 0;
         // Relative intensities preserve the original, live-editable material.color.
         // A warm core cools to the requested tint without requiring a second draw.

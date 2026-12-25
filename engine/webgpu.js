@@ -74,6 +74,29 @@ export const RECIPES = {
     });
     if (values.upright) m.normalNode = normalViewGeometry; // blades seen from behind stay lit like the ground
   },
+  treeWind(m, of, values) {
+    m.before.push(() => {
+      const root = values.instanced ? TSL.modelWorldMatrix.mul(TSL.referenceAttribute('instanceMatrix', 'mat4').element(3)) : TSL.modelWorldMatrix.element(3);
+      const t = of('time'), top = max(0, positionGeometry.y.sub(.25));
+      const gust = sin(t.mul(1.1).add(root.x.mul(.17)).add(root.z.mul(.21))).add(sin(t.mul(2.7).add(root.z.mul(.31))).mul(.3));
+      const bend = gust.mul(of('amount')).mul(top).mul(top).mul(.1);
+      positionLocal.addAssign(vec3(bend,0,bend.mul(.4)));
+    });
+  },
+  streamedGrass(m, of) {
+    m.before.push(() => {
+      const root = TSL.referenceAttribute('instanceMatrix', 'mat4').element(3);
+      const center = TSL.modelWorldMatrix.mul(root).xz;
+      const dist = length(center.sub(TSL.vec2(of('focusX'), of('focusZ'))));
+      const range = of('range', 16), t = of('time').mul(of('speed', 1));
+      const fade = float(1).sub(smoothstep(range.mul(.7), range, dist));
+      const motion = float(1).sub(smoothstep(range.mul(.38), range.mul(.75), dist));
+      const w = sin(t.mul(1.9).add(center.x.mul(.45)).add(center.y.mul(.3))).add(sin(t.mul(3.7).add(center.y)).mul(.4))
+        .mul(of('amplitude')).mul(positionGeometry.y.mul(positionGeometry.y)).mul(motion);
+      positionLocal.addAssign(vec3(w, 0, w.mul(.45)));
+      positionLocal.mulAssign(fade);
+    });
+  },
   ground(m, of) {
     const at = positionGeometry.xz.toVarying();
     const fade = float(1).sub(smoothstep(0.2, 0.9, max(fwidth(at.x), fwidth(at.y)).mul(5)));
