@@ -526,6 +526,7 @@ export function createGenie(world, bubble, foot = () => 0, load = typeof documen
     tag.visible = !covering;
   }
 
+  let prepared = null, preparing = false;
   /** Call after the game has rendered. */
   function render(renderer) {
     // whether the words show is settled before she is drawn, so they and her name never show together
@@ -540,10 +541,17 @@ export function createGenie(world, bubble, foot = () => 0, load = typeof documen
       bubble.style.visibility = mood === 'idle' && (behind || Math.abs(point.x) > 1.1) ? 'hidden' : '';
     }
     if (tag) placeTag();
-    const clear = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.render(scene, world.camera);
-    renderer.autoClear = clear;
+    if (renderer.prepareOver && prepared !== (rig ?? figure)) {
+      // her shaders are built beside the game; she appears a moment later
+      prepared = rig ?? figure; preparing = true;
+      renderer.prepareOver(scene).catch(() => {}).finally(() => { preparing = false; });
+    }
+    if (!preparing) {
+      const clear = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.render(scene, world.camera);
+      renderer.autoClear = clear;
+    }
     if (bubble.hidden) return;
     const w = window.innerWidth, h = window.innerHeight;
     const halfW = bubble.offsetWidth / 2;

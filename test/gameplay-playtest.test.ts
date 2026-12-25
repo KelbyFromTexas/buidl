@@ -107,3 +107,11 @@ test('the phone line never fails a game, and page answers are bounded', () => {
   assert.deepEqual(parsePhoneScreen('1,10,20;x,1,1;\x01\x011\x01KeyF,<b>,'), { buttons: [{ id: 1, x: 10, y: 20 }], prompt: null, stick: true, codes: ['KeyF'] });
   assert.deepEqual(parsePhoneScreen({}).buttons, []);
 });
+test('visual UI observations use explicit published fields without invoking UI methods',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(`window=globalThis; let called=0;window.__genie={world:{frame:1,time:1,controller:{mode:'none'},shared:{},ui:{fields:new Map([['ui:objective',{type:'text',text:'Reach the beacon'}],['ui:stat:0',{type:'text',text:'Beacons: 1/3'}]]),read(){called++;throw Error('not invoked')}}}}`,c);
+ vm.runInContext(GAMEPLAY_PROBE,c);
+ const result=parseGameplaySnapshot(vm.runInContext(`__gameplayProbe({shared:[],hud:['ui:objective','ui:stat:0']})`,c))!;
+ assert.deepEqual(result.hud,[['ui:objective','Reach the beacon'],['ui:stat:0','Beacons: 1/3']]);
+ assert.equal(vm.runInContext('called',c),0);
+});

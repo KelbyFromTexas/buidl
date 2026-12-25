@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { squeezeText } from './compress.ts';
 import { assetFile, isAssetId, thumbFile } from './assets.ts';
+import { packedFile, type Part } from './packed.ts';
 import { curatedAssetFile, readCuratedAsset } from './curated-assets.ts';
 import { frameCsp } from './csp.ts';
 import { isId } from './files.ts';
@@ -117,6 +118,18 @@ export async function handleGameOrigin(req: IncomingMessage, res: ServerResponse
       res.writeHead(200, { ...CORS, 'Content-Type': contentType(asset[1]!), 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
       res.end(req.method === 'HEAD' ? undefined : bytes);
       return;
+    }
+    // games ask for less than the whole file: a smaller copy, or first a rough one of a few kilobytes
+    const as = url.searchParams.get('as') ?? '', part = !asset[2] && ['small', 'rough', 'light'].includes(as) ? as as Part : null;
+    if (part && isAssetId(asset[1])) {
+      let made = await packedFile(asset[1], part), later = made === 'later';
+      // no light one, or not yet: the ordinary one
+      if (part === 'light' && (!made || made === 'later')) { made = await packedFile(asset[1], 'small'); later ||= made === 'later'; }
+      const soon = { ...CORS, 'Cache-Control': later ? 'public, max-age=30' : cache };
+      if (made && made !== 'later' && await sendFile(res, made.file, soon)) return;
+      if (part === 'rough') { res.writeHead(204, soon); res.end(); return; }
+      if (await sendFile(res, assetFile(asset[1]), soon)) return;
+      return notFound(res);
     }
     if (isAssetId(asset[1]) && await sendFile(res, asset[2] ? thumbFile(asset[1]) : assetFile(asset[1]), { ...CORS, 'Cache-Control': cache })) return;
     return notFound(res);

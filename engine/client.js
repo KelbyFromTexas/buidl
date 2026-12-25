@@ -1,21 +1,31 @@
 // Browser half of the engine: renderer, keyboard/mouse/touch, HUD, sound and the
 // postMessage bridge to the app. The simulation lives in runtime.js.
 import * as THREE from 'three';
-import { deviceTier, graphicsDriver, rendererDevice, syncKitShadows, validQuality } from './graphics.js';
+import { deviceProfile, graphicsDriver, rendererProfile, syncKitShadows, validQuality } from './graphics.js';
 import { contactOcclusionPass, attachContactDepth } from './contact-occlusion.js';
 import { spatialUpscalePass,directSpatialUpscaler } from './spatial-upscale.js';
 import { withAddons } from './addons.js';
 import { applyTweaks } from './tweaks.js';
+import { gradeFilter } from './art.js';
+import { createGrade } from './grade.js';
+import { flocksOnWebgl } from './flock-webgl.js';
+import { costReport } from './cost.js';
+import { witness } from './witness.js';
 import { createWorld, step } from './runtime.js';
 import { LOOKING } from './controls.js';
 import { createTouchInput } from './touch-input.js';
 import { createGenie } from './genie.js';
 import { createSite } from './site.js';
+
+import { createGameUIView } from './game-ui.js';
 import { createInspector } from './inspect.js';
+import { createProfiler } from './profile.js';
+import { createTidy } from './tidy.js';
 import { createStage } from './layout.js';
 import { createModeKeeper, offered } from './watching.js';
-import { assetUrl, isAsset } from './assets.js';
+import { createAudio } from './audio-client.js';
 import { addedSince, createForming } from './forming.js';
+import { limitLights } from './lights.js';
 import { captureHandoff, restoreHandoff, markHandoffBaseline } from './handoff.js';
 
 import { createDataClient } from './public-data.js';
@@ -213,6 +223,7 @@ export async function boot({ appOrigin, gameUrl }) {
   for (const early of status.early.splice(0)) report(early);
 
   const inspector = createInspector(post);
+  let profiler = null;
 
   // ---- app messages ----
   let world = null, qualityDriver = null, playerQuality = 'auto';
@@ -357,7 +368,7 @@ export async function boot({ appOrigin, gameUrl }) {
       asks.get(m.id)?.(m.answer);
       asks.delete(m.id);
     } else if (m.type === 'inspect') {
-      inspector.set(m.on === true);
+      inspector.set(m.on === true); profiler?.set(m.on === true);
     } else if (m.type === 'release-input') {
       releaseInput();
     } else if (m.type === 'pause') {
@@ -380,7 +391,8 @@ export async function boot({ appOrigin, gameUrl }) {
 
   // The page's import map decides which build of Three this is. Its device opens here, before any message needs a world.
   const canvas = document.getElementById('view');
-  const gpu = THREE.WebGPURenderer ? await (await import('./webgpu.js')).createGpu({ THREE, canvas }) : null;
+  const openGpu = async () => (await import(/* @preload:webgpu */ './webgpu.js')).createGpu({ THREE, canvas, scene: () => world?.scene, camera: () => world?.camera });
+  let gpu = THREE.WebGPURenderer ? await openGpu() : null;
   status.renderer = gpu ? (gpu.native ? 'webgpu' : 'webgpu-on-webgl2') : 'webgl';
 
   if (framed) {
@@ -403,7 +415,7 @@ export async function boot({ appOrigin, gameUrl }) {
     for (const pass of composer.passes ?? []) pass.dispose?.();
     composer.dispose(); composer=bloomPass=aaPass=aoPass=upscalePass=null;composerKey='';
     qualityDriver?.occlusionRendered(false);qualityDriver?.upscaleRendered(false);
-    if(displayRatio!==currentRatio){renderer.setDrawingBufferSize(bufferW,bufferH,currentRatio);displayRatio=currentRatio;}
+    if(displayRatio!==currentRatio&&!contextLost()){renderer.setDrawingBufferSize(bufferW,bufferH,currentRatio);displayRatio=currentRatio;}
   };
   if (!gpu) try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -429,7 +441,14 @@ export async function boot({ appOrigin, gameUrl }) {
     onPublicData: framed ? publicData.request : undefined,
     makeLabel: nameTag,
   });
+  profiler = createProfiler({ THREE, world, renderer: () => renderer });
+  if (inspector.on) profiler.set(true);
   if (test) status.world = world;
+  if (test) status.cost = () => costReport(THREE, world.scene);
+  if (test) status.witness = witness({ THREE, renderer, world: () => world, webgl: !gpu });
+  if (test) status.profiler = profiler;
+  const tidy = createTidy({ THREE, scene: world.scene });
+  if (test) status.tidy = tidy.stats;
   const curatedStatus = world.curated?.status; // immutable engine-owned reader, not a game-supplied report
   const curatedCounts = () => {
     if (!curatedStatus) return undefined;
@@ -459,18 +478,40 @@ export async function boot({ appOrigin, gameUrl }) {
     if(inputChanged)composer?.setPixelRatio?.(ratio);
     if(inputChanged||wChanged)composer?.setSize?.(w,h);
   };
+  // The look's finishing, on the picture only: the words and bars over it keep their colours
+  let graded = null, frameOf = null, finishing = null, finisher = null, filtered = 'none';
+  /** On the card. The browser's own filter does the same, slowly outside Chrome, so it only helps out until the shader is there. */
+  const finishLook = () => {
+    const wanted = graded ? gradeFilter(graded) : 'none';
+    if (wanted !== 'none') {
+      if (finisher !== renderer) { finishing?.dispose(); finishing = createGrade({ THREE, renderer }); finisher = renderer; } // a card that came back has a new one
+      finishing.draw(graded);
+    }
+    const filter = wanted === 'none' || finishing.drawn ? 'none' : wanted;
+    if (filter !== filtered) canvas.style.filter = filtered = filter;
+  };
+  const showGrade = () => {
+    const grade = world.art.grade;
+    if (grade === graded) return;
+    graded = grade;
+    if (grade.vignette && !frameOf) { frameOf = document.createElement('div'); frameOf.id = 'vignette'; Object.assign(frameOf.style, { position: 'fixed', inset: '0', pointerEvents: 'none' }); canvas.after(frameOf); }
+    if (frameOf) frameOf.style.background = grade.vignette ? `radial-gradient(ellipse farthest-corner, transparent 45%, rgba(0,0,0,${grade.vignette}))` : 'none';
+  };
   // Size the canvas before binding to avoid briefly allocating a full native-DPR buffer at 4K+.
   qualityDriver.viewport(window.innerWidth || 1, window.innerHeight || 1, window.devicePixelRatio, stagedDisplay);
   const coarse = matchMedia('(pointer: coarse)').matches;
-  const tier = gpu ? deviceTier({ coarse, memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency, textureLimit: gpu.textureLimit, software: gpu.software })
-    : rendererDevice(renderer, navigator, coarse);
-  qualityDriver.bind(tier, (settings, size) => {
+  const asked = test && new URLSearchParams(location.search).get('profile'); // to see a phone's picture on a desk
+  const found = gpu ? deviceProfile({ coarse, memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency, textureLimit: gpu.textureLimit, software: gpu.software, card: gpu.card })
+    : rendererProfile(renderer, navigator, coarse);
+  const profile = asked ? deviceProfile(new Map([['mobile', { coarse: true }], ['integrated', { card: 'Intel' }], ['software', { software: true }]]).get(asked)) : found;
+  let lastGraphics = null;
+  const setGraphics = (settings, size) => {
+    lastGraphics = [settings, size];
     status.graphics = world.graphics.get(); graphicsChanged = true;
     allowBloom=settings.bloom;allowOcclusion=!gpu&&settings.ambientOcclusion&&settings.occlusionStrength>0;allowUpscale=!gpu&&settings.spatialUpscale;
-    if(!allowBloom&&!allowOcclusion&&!allowUpscale)dropComposer();
+    if(!gpu&&!allowBloom&&!allowOcclusion&&!allowUpscale)dropComposer();
     if(aaPass)aaPass.enabled=settings.tier==='high'||!!aoPass||!!upscalePass;
     aoPass?.configure(settings);upscalePass?.configure(settings);
-    if(gpu&&composer)composer.smooth=settings.tier==="high";
     world.updateTextureStreams?.(settings.tier);
     if (settings.exposure !== exposure) renderer.toneMappingExposure = exposure = settings.exposure;
     if (size !== shadowSize) {
@@ -478,7 +519,8 @@ export async function boot({ appOrigin, gameUrl }) {
       syncKitShadows(world.scene, size, !!gpu);
     }
     sizeBuffer(window.innerWidth||1,window.innerHeight||1,settings.pixelRatio,upscalePass&&allowUpscale?settings.displayPixelRatio:settings.pixelRatio);
-  }, !!gpu || renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+  };
+  qualityDriver.bind(profile, setGraphics, !!gpu || renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'), !!gpu);
   const resize = () => {
     const w = window.innerWidth || 1, h = window.innerHeight || 1;
     qualityDriver.viewport(w, h, window.devicePixelRatio, stagedDisplay);
@@ -491,13 +533,16 @@ export async function boot({ appOrigin, gameUrl }) {
   window.addEventListener('pagehide', event => {
     if (event.persisted) return; // bfcache restores the same context and listeners
     disposed = true;
+    ui?.disposeAudio();
     motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
+    try { ui?.dispose(); } catch (error) { console.warn('Game interface cleanup', error); }
     try { qualityDriver.unbind(); } finally {
     try { world.disposeVisualExtensions?.(); } finally { try { world.disposeTextureStreams?.(); } finally {
     try { world.fx?.dispose?.(); } finally {
+      tidy.dispose(); finishing?.dispose();
       try { world.largeWorld?.dispose?.(); } finally {
-        try { world.facility?.dispose?.(); } finally {
+        try { world.facility?.dispose?.(); world.building?.dispose?.(); world.nature?.dispose?.(); } finally {
           try { world.interiorLighting?.dispose?.(); } finally {
             try { world.curated?.dispose?.(); } finally {
               try { world.surfaces?.dispose?.(); } finally { try { dropComposer(); } finally { renderer.dispose(); } }
@@ -517,18 +562,18 @@ export async function boot({ appOrigin, gameUrl }) {
   const building = framed && new URLSearchParams(location.search).has('k');
   document.body.classList.toggle('building', building);
   window.addEventListener('keydown', e => {
-    if (!handoff.active || e.code !== 'Tab' || !(e.shiftKey || building) || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!handoff.active || e.code !== 'Tab' || !(e.shiftKey || (building && !world.ui?.open)) || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault(); e.stopImmediatePropagation(); releaseInput(); document.exitPointerLock?.();
     if (!e.repeat) post('summon');
   }, true);
   // Enter calls the genie: the app moves typing to its wish line, outside the game.
   window.addEventListener('keydown', (e) => {
-    if (!handoff.active || e.code !== 'Enter' || e.repeat) return;
+    if (!handoff.active || world.ui?.open || e.code !== 'Enter' || e.repeat) return;
     document.exitPointerLock?.();
     post('summon');
   });
 
-  if (framed) setInterval(() => inspector.tick(world, renderer, status), 500);
+  if (framed) setInterval(() => inspector.tick(world, renderer, status, profiler), 500);
 
   // ---- game ----
   try {
@@ -571,11 +616,116 @@ export async function boot({ appOrigin, gameUrl }) {
     return;
   }
   ensureLights(world.scene);
+  if (!gpu) status.lights = limitLights({ THREE, renderer, world: world.scene });
   // Authored lights can be added by setup after the graphics driver was bound.
-  syncKitShadows(world.scene, shadowSize);
+  syncKitShadows(world.scene, shadowSize, !!gpu);
   document.title = String(game.title ?? 'Genie game').slice(0, 80);
   // WebGPU builds its shaders in script: do it while the page is still loading, not in the first frames of play.
-  if (gpu && !(world.postEffects?.bloom > 0)) await gpu.warm(world.scene, world.camera);
+  /** What the screen effects should be now; another `key` means other passes. */
+  const gpuWants = () => {
+    const { bloom = 0, threshold = 1.1, occlusion = 0, bounce = 0, reflect = 0, haze = 0, hazeTop = 60 } = (allowBloom && world.postEffects) || {}, fine = world.graphics.tier === 'high';
+    const glow = bloom > 0, deep = world.camera.isPerspectiveCamera === true;
+    const on = { ambient: deep && (occlusion > 0 || bounce > 0), mirror: deep && reflect > 0, air: deep && haze > 0 };
+    // Frames are added up where effects have grain, and where the display cannot keep up at its full size.
+    const small = lastGraphics[0].resolutionScale, scale = deep && (small < 1 || on.ambient || on.mirror || on.air) ? small : 0;
+    return { bloom, threshold, occlusion, bounce, reflect, haze, hazeTop, fine, smooth: fine, glow, on, scale, key: [glow, on.ambient, on.mirror, on.air, fine, scale > 0].join() };
+  };
+  const gpuEffects = () => gpu.effects(world.scene, world.camera, gpuWants());
+  // Native graph and legacy compositor are deliberately separate.
+  const wantsGpuEffects = () => !disposed && ((!!gpu && lastGraphics[0].resolutionScale < 1 && world.camera.isPerspectiveCamera === true) || allowBloom && (world.postEffects?.bloom > 0 || (!!gpu && ['occlusion', 'bounce', 'reflect', 'haze'].some((k) => world.postEffects?.[k] > 0))));
+  // The optional compositor preserves the direct renderer for legacy games.
+  // AO reads the same scene's depth (no scene overrides or world mutation).
+  let composing = false, askedProbes = false, askedLand = false;
+  const failures = new Set();
+  const effectKey = () => {
+    if (disposed) return '';
+    if(gpu){if(!wantsGpuEffects())return '';const key='gpu:'+gpuWants().key;return failures.has(key)?'':key;}
+    const key=(allowOcclusion?'a':'')+(allowBloom&&world.postEffects?.bloom>0?'b':'')+(allowUpscale?'u':'');
+    // Prefer retaining authored glow and contact shadows if an optional
+    // combined pipeline failed; never retry a failed variant every frame.
+    for(const candidate of [key,key.replace('u',''),key.includes('b')?'b':''])if(candidate&&!failures.has(candidate))return candidate;
+    return '';
+  };
+  const compose = async (key=effectKey()) => {
+    if(!key)return;
+    if(gpu){
+      const maker=gpu,next=await gpuEffects();
+      if(key===effectKey()&&!disposed&&maker===gpu&&!maker.lost){dropComposer();composer=next;composerKey=key;}
+      else next.dispose();
+      return;
+    }
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { FXAAPass }, { ShaderPass }] = await Promise.all(
+      ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'FXAAPass', 'ShaderPass'].map(n => import(`three/addons/postprocessing/${n}.js`)));
+    if(key!==effectKey()||disposed)return;
+    dropComposer();
+    if(key==='u'){
+      // Spatial-only path keeps direct renderer colors, rather than applying
+      // output tone mapping a second time to authored unlit/background hues.
+      composer=directSpatialUpscaler(THREE,ShaderPass,renderer,world.scene,world.camera,
+        ()=>({width:bufferW,height:bufferH,input:currentRatio,display:displayRatio}));
+      composerKey=key;upscalePass=composer.pass;upscalePass.configure(world.graphics.get());
+      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
+      graphicsChanged=true;return;
+    }
+    const next=composer=new EffectComposer(renderer);
+    composerKey = key;
+    next.setPixelRatio(currentRatio);next.setSize(bufferW,bufferH);
+    next.addPass(new RenderPass(world.scene,world.camera));
+    if (key.includes('a')) {
+      attachContactDepth(THREE,next);
+      aoPass = contactOcclusionPass(THREE,ShaderPass,world.camera);
+      aoPass.configure(world.graphics.get());
+      next.addPass(aoPass);
+    }
+    if (key.includes('b')) {
+      const fx = world.postEffects;
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold);
+      next.addPass(bloomPass);
+    }
+    next.addPass(new OutputPass());
+    aaPass = new FXAAPass();
+    aaPass.enabled=world.graphics.tier==='high'||!!aoPass||key.includes('u');
+    next.addPass(aaPass);
+    if(key.includes('u')){
+      upscalePass=spatialUpscalePass(THREE,ShaderPass);upscalePass.configure(world.graphics.get());
+      next.addPass(upscalePass);
+      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
+    }
+    graphicsChanged=true;
+  };
+  const failComposer = (key,e) => {
+    failures.add(key); if(!contextLost())dropComposer();graphicsChanged=true;
+    console.warn('Optional visual effects unavailable; using direct rendering.', e);
+  };
+  /**
+   * Without this the first picture stops the page until the driver has built every shader. With it the driver builds them
+   * side by side while the page goes on. Only a head start, so it never holds a game up for long.
+   */
+  const ahead = async (object, scene, target, most) => {
+    if (contextLost()) return;
+    const was = renderer.getRenderTarget();
+    let work;
+    // the same kind of target as later, or these would be other shaders
+    renderer.setRenderTarget(target);
+    try { work = renderer.compileAsync(object, world.camera, scene); } finally { renderer.setRenderTarget(was); }
+    await Promise.race([work, new Promise((done) => { setTimeout(done, most); })]);
+  };
+  const prepareWebgl = async () => {
+    if (!renderer.extensions.has('KHR_parallel_shader_compile')) return; // it could only wait in one go
+    // for what comes later: a model of the game, and what is drawn over the game
+    renderer.prepare = (object) => ahead(object, world.scene, composer?.readBuffer ?? null, 1500);
+    renderer.prepareOver = (scene) => ahead(scene, null, null, 1500);
+    if (effectKey()) await compose();
+    await ahead(world.scene, null, composer?.readBuffer ?? null, 4000);
+  };
+  if (!gpu) status.flocks = flocksOnWebgl({ THREE, renderer, world: () => world.scene, eye: () => world.camera });
+  if (gpu) {
+    await gpu.land(world).catch((e) => console.warn('No meadow or horizon', e));
+    await gpu.probes(world).catch((e) => console.warn('No light probes', e));
+    if (effectKey()) await compose().catch((e)=>console.warn("Initial effects deferred",e)); // tried again below
+    else await gpu.warm(world.scene, world.camera);
+    status.shaders = gpu.shaders;
+  } else await prepareWebgl().catch((e) => console.warn('Shaders were not prepared ahead', e));
 
   genie = createGenie(world, document.getElementById('genie'), () => foot);
   if (words) genie.say(...words);
@@ -613,107 +763,94 @@ export async function boot({ appOrigin, gameUrl }) {
   const advance = (dt) => {
     keepMode();
     // needs the frame's allow="gamepad"; where it is missing there is simply no gamepad
-    try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
+    try {
+      const pad = Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null;
+      world.input.gamepad(ui?.readMenuPad(pad) ? null : pad);
+    } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
   };
-  // The optional compositor preserves the direct renderer for legacy games.
-  // AO reads the same scene's depth (no scene overrides or world mutation).
-  let composing = false;
-  const failures = new Set();
-  const effectKey = () => {
-    if (disposed) return '';
-    const key=(allowOcclusion?'a':'')+(allowBloom&&world.postEffects?.bloom>0?'b':'')+(allowUpscale?'u':'');
-    // Prefer retaining authored glow and contact shadows if an optional
-    // combined pipeline failed; never retry a failed variant every frame.
-    for(const candidate of [key,key.replace('u',''),key.includes('b')?'b':''])if(candidate&&!failures.has(candidate))return candidate;
-    return '';
-  };
-  const compose = async (key) => {
-    if(gpu){
-      const fx=world.postEffects;
-      const next=await gpu.glow(world.scene,world.camera,{strength:fx.bloom,threshold:fx.threshold,smooth:world.graphics.tier==="high"});
-      if(key===effectKey()&&!disposed){composer=next;composerKey=key;}else next.dispose();
-      return;
+  // The graphics card can go away under a running game: a driver update, sleep, another program crashing it. The world
+  // is not on the card, so it goes on; only what draws it is made again.
+  const losses = [];
+  let regaining = null;
+  const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+  const regain = () => regaining ??= (async () => {
+    const now = performance.now();
+    losses.push(now); status.lost = losses.length;
+    console.warn('The graphics card stopped; starting it again');
+    // One that keeps going is likely brought down by this renderer. The page then opens the game again with WebGL.
+    const often = losses.filter((t) => now - t < 60_000).length > 2;
+    dropComposer(); failures.clear(); askedLand=askedProbes=false;
+    // the browser gives a WebGL context back by itself
+    for (let i = 0; !gpu && !often && i < 100; i++) { await wait(100); if (disposed || !contextLost()) return void (status.regained = losses.length); }
+    for (const ms of gpu && !often ? [0, 500, 1500, 3000] : []) {
+      await wait(ms);
+      if (disposed) return;
+      try {
+        const next = await openGpu(), old = renderer;
+        if (disposed || next.lost || !next.native) { next.renderer.dispose(); continue; }
+        gpu = next; world.renderer = renderer = next.renderer;
+        qualityDriver.textureCapabilities(renderer);
+        try { old.dispose(); } catch { /* its device is gone */ }
+        bufferW = bufferH = currentRatio = displayRatio = 0; exposure = null; shadowSize = -1;
+        setGraphics(...lastGraphics);
+        await gpu.land(world).catch((e) => console.warn('No meadow or horizon', e));
+        await gpu.probes(world).catch((e) => console.warn('No light probes', e));
+        if (effectKey()) await compose(); else await gpu.warm(world.scene, world.camera);
+        status.shaders = gpu.shaders; gpu.live = status.ready; status.regained = losses.length;
+        return;
+      } catch (e) { console.warn('The graphics card did not start', e); }
     }
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { FXAAPass }, { ShaderPass }] = await Promise.all(
-      ['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'FXAAPass', 'ShaderPass'].map(n => import(`three/addons/postprocessing/${n}.js`)));
-    if(key!==effectKey()||disposed)return;
-    if(key==='u'){
-      // Spatial-only path keeps direct renderer colors, rather than applying
-      // output tone mapping a second time to authored unlit/background hues.
-      composer=directSpatialUpscaler(THREE,ShaderPass,renderer,world.scene,world.camera,
-        ()=>({width:bufferW,height:bufferH,input:currentRatio,display:displayRatio}));
-      composerKey=key;upscalePass=composer.pass;upscalePass.configure(world.graphics.get());
-      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
-      graphicsChanged=true;return;
-    }
-    const next=composer=new EffectComposer(renderer);
-    composerKey = key;
-    next.setPixelRatio(currentRatio);next.setSize(bufferW,bufferH);
-    next.addPass(new RenderPass(world.scene,world.camera));
-    if (key.includes('a')) {
-      attachContactDepth(THREE,next);
-      aoPass = contactOcclusionPass(THREE,ShaderPass,world.camera);
-      aoPass.configure(world.graphics.get());
-      next.addPass(aoPass);
-    }
-    if (key.includes('b')) {
-      const fx = world.postEffects;
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), fx.bloom, 0.4, fx.threshold);
-      next.addPass(bloomPass);
-    }
-    next.addPass(new OutputPass());
-    aaPass = new FXAAPass();
-    aaPass.enabled=world.graphics.tier==='high'||!!aoPass||key.includes('u');
-    next.addPass(aaPass);
-    if(key.includes('u')){
-      upscalePass=spatialUpscalePass(THREE,ShaderPass);upscalePass.configure(world.graphics.get());
-      next.addPass(upscalePass);
-      sizeBuffer(bufferW,bufferH,currentRatio,world.graphics.get().displayPixelRatio);
-    }
-    graphicsChanged=true;
-  };
-  const failComposer = (key,e) => {
-    failures.add(key); dropComposer(); graphicsChanged = true;
-    console.warn('Optional visual effects unavailable; using direct rendering.', e);
-  };
+    regaining = new Promise(() => {}); // no more tries here
+    if (framed && handoff.active) post('graphics-lost');
+    else report(new Error('The graphics card stopped and did not come back. Reload the page.'));
+    return regaining;
+  })().finally(() => { regaining = null; });
   const draw = () => {
+    // before anything is made, or it would be made for the renderer that is gone
+    if (regaining || contextLost()) { void regain(); return false; }
     try {
-      const key = effectKey();
-      if (composer && composerKey !== key) dropComposer();
-      if (key && !composer && !composing && !failures.has(key)) {
+      const key=effectKey();
+      if(composer && (!key || (!gpu&&composerKey!==key)))dropComposer();
+      if(key&&(!composer||composerKey!==key)&&!composing&&!failures.has(key)){
         composing = true;
         compose(key).catch(e => failComposer(key,e)).finally(() => { composing = false; });
       }
-      if (contextLost()) throw new Error('WebGL context lost');
       // count every pass of the game, and not the genie drawn after it
       renderer.info.autoReset = false;
       renderer.info.reset();
+      profiler.lap('drawing');
       if (editor?.on) {
-        editor.render(renderer);
-        if (contextLost()) throw new Error('WebGL context lost');
-        return !composing;
+        editor.render(renderer); finishLook();
+        return !composing && !contextLost();
       }
       world.kit.updateGraphics?.(world.camera);
+      world.building.update(world.camera); world.nature.update(world.camera); showGrade();
       qualityDriver.updateLOD(world.camera);
-      if (composer && composerKey === key) {
-        try {
-          if (bloomPass) {
-            bloomPass.strength = world.postEffects.bloom;
-            bloomPass.threshold = world.postEffects.threshold;
-          }
-          if(gpu){composer.render(world.postEffects.bloom,world.postEffects.threshold);if(test)status.graph=composer.stats();}else composer.render();
+      if (gpu?.wantsLand(world) && !askedLand) { askedLand = true; void gpu.land(world).then(() => { askedLand = false; }).catch((e) => console.warn('No meadow or horizon', e)); }
+      profiler.draw(composer);
+      renderer.passName = 'light probes';
+      if (gpu?.hasProbes && world.graphics.tier !== 'low') gpu.bakeProbes(world);
+      else if (gpu && world.lightProbes.length && !askedProbes) { askedProbes = true; void gpu.probes(world).catch((e) => console.warn('No light probes', e)); }
+      renderer.passName = '';
+      if(composer&&(gpu||composerKey===key)){
+        try{
+          if(bloomPass){bloomPass.strength=world.postEffects.bloom;bloomPass.threshold=world.postEffects.threshold;}
+          if(gpu){composer.render(gpuWants());if(test)status.graph=composer.stats();}
+          else {composer.render();renderer.clearDepth();}
           qualityDriver.occlusionRendered(!!aoPass);qualityDriver.upscaleRendered(!!upscalePass);
-        } catch(e) {
+        }catch(e){
+          if(contextLost())throw e;
           failComposer(key,e);
-          renderer.setRenderTarget(null); renderer.render(world.scene,world.camera);
+          renderer.setRenderTarget(null);renderer.render(world.scene,world.camera);
         }
-      } else {
+      }else{
         qualityDriver.occlusionRendered(false);qualityDriver.upscaleRendered(false);
-        renderer.render(world.scene, world.camera);
+        renderer.render(world.scene,world.camera);
       }
       status.calls = gpu ? renderer.info.render.drawCalls : renderer.info.render.calls;
       status.triangles = renderer.info.render.triangles;
+      profiler.lap('genie'); profiler.pass('genie'); renderer.passName = 'genie';
       onSite((s) => s.render(renderer));
       qualityDriver.observe({ calls: status.calls, triangles: status.triangles, textures: renderer.info.memory.textures,
         geometries: renderer.info.memory.geometries });
@@ -721,19 +858,28 @@ export async function boot({ appOrigin, gameUrl }) {
       // Only review sessions need per-draw asset readiness evidence.
       if (test && curatedStatus) status.curated = curatedCounts();
       if (world.controller.genie !== false) genie.render(renderer);
-      if (contextLost()) throw new Error('WebGL context lost');
-      return !composing;
-    } catch (e) { report(e); return false; }
+      profiler.pass('look'); finishLook();
+      profiler.drawn(); renderer.passName = '';
+      tidy.update();
+      return !composing && !contextLost();
+    } catch (e) {
+      if (contextLost()) { void regain(); return false; } // whatever failed, failed because of that
+      report(e); return false;
+    }
   };
+  let playedMs = 0; // the game's own work in the last frame
   const frame = (t) => {
     if (disposed) return;
     requestAnimationFrame(frame);
-    if (!document.hidden && handoff.simulating && !editor?.on) qualityDriver.sample(t - last);
+    if (!document.hidden && handoff.simulating && !editor?.on) qualityDriver.sample(t - last, playedMs);
     const dt = Math.min(MAX_DT, Math.max(0, (t - last) / 1000));
+    profiler.begin(t - last);
     last = Math.max(last, t);
     const began = performance.now();
     if (handoff.simulating && !editor?.on) {
       advance(dt);
+      profiler.lap('genie');
+      playedMs = performance.now() - began;
       try { genie.update(dt); } catch (e) { report(e); }
       onSite((s) => s.update(dt));
     }
@@ -741,14 +887,19 @@ export async function boot({ appOrigin, gameUrl }) {
       if (!forming.busy || editor?.on) endForming();
       else try { forming.update(dt); } catch (e) { console.warn('forming', e); endForming(); }
     }
+    const beforeDraw=performance.now();
     let drawn = draw();
+    const afterDraw=performance.now();
     try {
+      profiler.lap('texts and buttons');
       ui.render(handoff.active);
-      inspector.frame(performance.now() - began);
+      const end=performance.now();
+      inspector.frame(end-began,{update:beforeDraw-began,draw:afterDraw-beforeDraw,ui:end-afterDraw});profiler.end(end-began);
     } catch (e) { drawn = false; report(e); }
     status.frames++;
     if (drawn && !status.ready && status.status !== 'error') {
       status.ready = true;
+      if (gpu) gpu.live = true;
       if (status.status === 'loading') status.status = 'running';
     }
     handoff.drawn(drawn);
@@ -810,158 +961,9 @@ function showError(message) {
 }
 
 // ---------------- sound ----------------
-function createAudio(comfort) {
-  let ctx = null;
-  let buses = null; // master <- sfx, music
-  let player = null; // after the game's master: how loud the player wants it
-  let out = null; // where the next sound plays
-  let tune = null;
-  let beat = 0;
-  let nextAt = 0;
-  let noise = null;
-  const unlock = () => {
-    try {
-      ctx ??= new AudioContext();
-      // 'suspended', or 'interrupted' on phones after a call or another app
-      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
-      if (!buses) {
-        const master = ctx.createGain(), sfx = ctx.createGain(), music = ctx.createGain();
-        player = ctx.createGain();
-        player.gain.value = comfort.sound;
-        master.connect(player);
-        player.connect(ctx.destination);
-        sfx.connect(master);
-        music.connect(master);
-        buses = { master, sfx, music };
-        out = sfx;
-      }
-    } catch { /* no audio device */ }
-  };
-  const tone = (type, from, to, dur, gain, at = 0) => {
-    const t = ctx.currentTime + at;
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(from, t);
-    o.frequency.exponentialRampToValueAtTime(to, t + dur);
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + dur);
-  };
-  const hiss = (dur, cutoff, gain) => {
-    if (!noise) {
-      noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const d = noise.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    }
-    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-    s.buffer = noise;
-    f.type = 'lowpass';
-    f.frequency.value = cutoff;
-    g.gain.setValueAtTime(gain, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    s.connect(f).connect(g).connect(out);
-    s.start();
-    s.stop(ctx.currentTime + dur);
-  };
-  const files = new Map(); // library sounds, decoded once
-  const sample = (id) => {
-    if (!files.has(id)) {
-      const entry = { buffer: null, ready: null };
-      files.set(id, entry);
-      entry.ready = fetch(assetUrl(id), { signal: AbortSignal.timeout(15_000) })
-        .then((r) => { if (!r.ok) throw new Error(`no such sound (${r.status})`); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b))
-        .then((b) => (entry.buffer = b), (e) => { console.warn(`Could not load ${id}: ${e.message}`); return null; });
-    }
-    return files.get(id);
-  };
-  const playFile = (id, to) => {
-    const entry = sample(id);
-    if (entry.buffer) return begin(entry.buffer, to);
-    // Use monotonic wall time: AudioContext.currentTime can stop indefinitely
-    // while the tab is suspended. Do not create a polling timer for each sound.
-    const asked = performance.now();
-    void entry.ready.then((buffer) => {
-      if (buffer && ctx.state === 'running' && performance.now() - asked <= 1000) begin(buffer, to);
-    });
-  };
-  const begin = (buffer, to, loop = false) => {
-    const s = ctx.createBufferSource();
-    s.buffer = buffer;
-    s.loop = loop;
-    s.connect(to);
-    s.start();
-    return s;
-  };
-  let song = null; // a library file playing as music
-  const sounds = {
-    hit: () => { tone('square', 240, 80, 0.12, 0.08); hiss(0.08, 2400, 0.08); },
-    jump: () => tone('sine', 220, 520, 0.14, 0.07),
-    coin: () => { tone('square', 988, 988, 0.07, 0.05); tone('square', 1319, 1319, 0.18, 0.05, 0.07); },
-    boom: () => { hiss(0.6, 500, 0.35); tone('sine', 110, 35, 0.5, 0.25); },
-    win: () => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.3, 0.12, i * 0.13)),
-    lose: () => [392, 330, 262, 196].forEach((f, i) => tone('triangle', f, f * 0.96, 0.35, 0.12, i * 0.18)),
-  };
-  return {
-    unlock,
-    /** The player's setting has changed: glide to it in 50 ms, so that nothing clicks. */
-    applySound() {
-      if (!player) return; // not started yet: unlock() begins at the new level
-      const g = player.gain, t = ctx.currentTime;
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(comfort.sound, t + 0.05);
-    },
-    /** A sound name, or { name, pan, gain } for one that comes from somewhere. */
-    play(sound) {
-      if (ctx?.state !== 'running' || !buses) return;
-      if (typeof sound === 'string') return void (isAsset(sound) ? playFile(sound, buses.sfx) : sounds[sound]?.());
-      const g = ctx.createGain(), p = ctx.createStereoPanner();
-      g.gain.value = sound.gain;
-      p.pan.value = sound.pan;
-      p.connect(g).connect(buses.sfx);
-      out = p;
-      if (isAsset(sound.name)) { playFile(sound.name, p); return void (out = buses.sfx); }
-      try { sounds[sound.name]?.(); } finally { out = buses.sfx; }
-    },
-    /** Once a frame: volumes, and the next fifth of a second of music. */
-    update(world) {
-      if (ctx?.state !== 'running' || !buses) return;
-      for (const kind of ['master', 'sfx', 'music']) buses[kind].gain.value = world.volume[kind];
-      if (tune !== world.music) {
-        tune = world.music;
-        beat = 0;
-        nextAt = ctx.currentTime;
-        song?.stop();
-        song = null;
-      }
-      if (!tune) return;
-      if (tune.asset) {
-        const buffer = song ? null : sample(tune.asset).buffer;
-        if (buffer) song = begin(buffer, buses.music, true);
-        return;
-      }
-      const step = 30 / tune.bpm; // eighth notes
-      if (nextAt < ctx.currentTime) nextAt = ctx.currentTime;
-      while (nextAt < ctx.currentTime + 0.2) {
-        out = buses.music;
-        for (const [line, type, gain] of [[tune.lead, 'triangle', 0.09], [tune.bass, 'sine', 0.14]]) {
-          const note = line.length ? line[beat % line.length] : null;
-          if (!Number.isFinite(note)) continue;
-          const hz = 440 * 2 ** ((note - 69) / 12);
-          tone(type, hz, hz, step * 1.8, gain, nextAt - ctx.currentTime);
-        }
-        out = buses.sfx;
-        beat++;
-        nextAt += step;
-      }
-    },
-  };
-}
-
 // ---------------- input + HUD ----------------
-function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 1 }) {
+function createUi(world, frameActive = () => true, comfort = { sound: 1, look: 1 }) {
+  const inputEnabled = () => frameActive() && !world.ui?.open;
   const input = world.input;
   const canvas = document.getElementById('view');
   const layer = document.getElementById('hud');
@@ -972,14 +974,15 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   const crosshair = document.getElementById('crosshair');
   const watchLine = document.getElementById('watching');
   const toastBox = document.getElementById('toasts');
-  const audio = createAudio(comfort);
+  const audio = createAudio(comfort, world);
+  const unlockAudio = () => { if (inputEnabled()) audio.unlock(); };
   let touch = matchMedia('(pointer: coarse)').matches;
 
   const gameKeys = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
   window.addEventListener('keydown', (e) => {
     if (!inputEnabled()) return;
     if (gameKeys.has(e.code)) e.preventDefault();
-    audio.unlock();
+    unlockAudio();
     if (e.repeat) return;
     input.keyDown(e.code);
   });
@@ -1023,12 +1026,12 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   window.addEventListener('blur', releaseInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
   // Some phones only let sound start when a finger lifts, not when it lands.
-  for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, () => audio.unlock(), { capture: true, passive: true });
+  for (const type of ['pointerup', 'touchend', 'click']) window.addEventListener(type, unlockAudio, { capture: true, passive: true });
 
   canvas.addEventListener('pointerdown', (e) => {
     if (!inputEnabled()) return;
     window.focus();
-    audio.unlock();
+    unlockAudio();
     ndc(e);
     if (e.pointerType === 'touch') {
       showTouch();
@@ -1092,7 +1095,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
       e.preventDefault();
       if (owner !== null || !inputEnabled()) return;
       owner = e.pointerId;
-      audio.unlock();
+      unlockAudio();
       b.setPointerCapture(e.pointerId);
       b.classList.add('on');
       heldButtons.set(b, end);
@@ -1128,7 +1131,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
   promptButton.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     if (!inputEnabled()) return;
-    audio.unlock();
+    unlockAudio();
     use();
   });
 
@@ -1142,7 +1145,7 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (!inputEnabled()) return;
-      audio.unlock();
+      unlockAudio();
       world.emote(['wave', 'dance', 'cheer', 'sit'][i]);
       emoteRow.hidden = true;
     });
@@ -1371,6 +1374,8 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     }
   }
 
+  const gameUI = world.ui && createGameUIView(world.ui, { enabled: frameActive, report: (e) => window.__genie?.report(e),
+    release: () => { releaseInput(); try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* optional permission */ } } });
   let toastSig = '';
   let watched = false;
   let arrowsFailed = false;
@@ -1389,8 +1394,11 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     else node.setAttribute('aria-hidden', 'true');
   };
   return {
+    dispose() { gameUI?.dispose(); },
+    readMenuPad(pad) { return gameUI?.readPad(pad) ?? false; },
     releaseInput,
     applySound: audio.applySound,
+    disposeAudio: audio.dispose,
     render(playAudio = true) {
       const c = world.controller;
       const watching = world.spectating === true; // a later welcome can change it
@@ -1405,6 +1413,8 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
         watchLine.hidden = !offer.line;
         if (offer.line && watchLine.textContent !== offer.line) watchLine.textContent = offer.line;
       }
+
+      gameUI?.render();
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {
@@ -1442,8 +1452,9 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
         if (!arrowsFailed) console.warn('arrows', e);
         arrowsFailed = true;
       }
+      audio.active(playAudio);
       if (playAudio) {
-        audio.update(world);
+        audio.update();
         for (const sound of world.sounds.splice(0)) audio.play(sound);
       }
     },

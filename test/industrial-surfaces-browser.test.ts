@@ -13,7 +13,7 @@ test('industrial materials render real texels in WebGL without shader failures',
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error'||/WebGL.*(?:INVALID|incomplete)/i.test(m.text()))errors.push(m.text());});
   const js:Record<string,string>={
-   '/engine/industrial-surfaces.js':'../engine/industrial-surfaces.js',
+   '/engine/industrial-surfaces.js':'../engine/industrial-surfaces.js','/engine/outdoor-surfaces.js':'../engine/outdoor-surfaces.js','/engine/tiles.js':'../engine/tiles.js','/engine/tiles-wasm.js':'../engine/tiles-wasm.js',
    '/engine/surfaces.js':'../engine/surfaces.js',
    '/engine/scanned-surfaces.js':'../engine/scanned-surfaces.js',
    '/engine/curated-assets-catalog.js':'../engine/curated-assets-catalog.js',
@@ -73,7 +73,7 @@ test('curated concrete uses all four real on-demand scan maps at their measured 
   const page=await browser.newPage({viewport:{width:160,height:120}}), errors:string[]=[], assets:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error'||/WebGL.*(?:INVALID|incomplete)/i.test(m.text()))errors.push(m.text());});
-  const files=['surfaces.js','industrial-surfaces.js','curated-assets.js','curated-assets-catalog.js','assets.js','scanned-surfaces.js','texture-stream.js'];
+  const files=['surfaces.js','industrial-surfaces.js','outdoor-surfaces.js','tiles.js','tiles-wasm.js','curated-assets.js','curated-assets-catalog.js','assets.js','scanned-surfaces.js','texture-stream.js'];
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url());
    if(u.origin!=='http://scans.test')return route.abort();

@@ -7,19 +7,31 @@ import { createLightingRig } from './lighting-rig.js';
 import { createAtmospherics } from './atmospherics.js';
 import { createDecals } from './decals.js';
 import { createMaterials, describe } from './materials.js';
+
+import { createPremiumAssets } from './premium-assets.js';
+import { createLevelcraft } from './levelcraft.js';
+import { installMotion } from './motion-polish.js';
+import { createGameUI } from './game-ui.js';
 import { gaitOf } from './rig.js';
+import { createAvatarReach } from './avatar-reach.js';
+import { avatarStyleName } from './avatar-style.js';
+import { createNpcAvatar } from './avatar-npc.js';
 import { installRides } from './ride.js';
 import { createTrack } from './remote-motion.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { createArt } from './art.js';
 import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
+import { installAudio } from './audio-state.js';
 import { installAssets } from './assets.js';
 import { installForge } from './forge.js';
 import { installCuratedAssets } from './curated-assets.js';
 import { createInteriorLighting } from './interior-lighting.js';
 import { createFacilityKit } from './facility-kit.js';
+import { createBuildingKit } from './building-kit.js';
+import { createNatureKit } from './nature-kit.js';
 import { createLargeWorld } from './large-world.js';
 import { createLargeWorldSpatial } from './large-world-spatial.js';
 import { createLargeWorldInterest } from './large-world-interest.js';
@@ -27,6 +39,10 @@ import { createWallet } from './wallet.js';
 import { createPublicData } from './public-data.js';
 import { installControls, LOOKING } from './controls.js';
 import { createGenreMods } from './genre-mods/runtime.js';
+import { installDestruction } from './destruction.js';
+import { compileFields, typedState, cleanTypedState, typedSnapshot, typedDelta, applyTypedEntry, validTypedId, newTypedEpoch } from './typed-fields.js';
+import { OBSERVE_EVERY_MS, parseRoomObservation } from './room-observation.js';
+import { COMPETITIVE_CHOICES, parseCompetitiveStatus } from './competitive.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -363,6 +379,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     if (!largeSpatial()?.visitMoving(pos,radius,(_mesh,box)=>visit(box))) for(const box of solids.values())visit(box);
   }
   const handlers = new Map();
+  let avatarReach;
   const avatars = new Map(); // id -> {root, body, factory, phase, last}
   const input = createInput();
 
@@ -379,8 +396,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     emote: null,
   };
 
+  // Fixed-category counters never retain event names, payloads, player IDs or text.
+  const observedEvents=Object.fromEntries(['welcome','join','leave','emote','room-observation','custom','interaction','jump','error'].map(k=>[k,0]));
+  const recentEvents=[];
+  const observeEvent=kind=>{
+    observedEvents[kind]=Math.min(1e6,observedEvents[kind]+1);
+    if(recentEvents.length>=16)recentEvents.shift();
+    recentEvents.push({kind,frame:world.frame});
+  };
   const world = {
     THREE, scene, camera, renderer, headless, graphics: createGraphics(),
+    spatialEventSummary(){return {sinceFrame:0,counts:{...observedEvents},recent:recentEvents.map(e=>({...e}))};},
     me,
     players: new Map(),
     isHost: isHost ?? !transport,
@@ -393,6 +419,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     rand: mulberry32(seed),
     sounds: [],
     avatarFactory: null,
+    avatarStyle: 'classic',
+    avatarHands: 'classic',
     skyMesh: null,
     things: new Map(), // id -> { id, object, state }
     solids, // mesh -> Box3, read only
@@ -404,7 +432,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     send(name, data, to) {
       const event = { t: 'event', name: String(name), data: data ?? null };
-      if (event.name.startsWith('#')) return; // the engine's own messages
+      if (event.name.startsWith('#') || (event.name === 'room-observation' || event.name === 'competitive-status')) return; // the engine's own messages
       if (to != null) event.to = String(to);
       if (transport && event.to !== me.id) queueEvent(event);
       if (to == null || event.to === me.id) emit(event.name, copy(event.data), me.id);
@@ -444,9 +472,9 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       return num(y) ? y : -Infinity;
     },
 
-    sound(name, { at } = {}) {
-      if (world.sounds.length >= 16) return;
-      world.sounds.push(at ? { name: String(name), ...spatial(at) } : String(name));
+    sound(name, options) {
+      if (options != null) return world.audio.play(name, options);
+      if (world.sounds.length < 16) world.sounds.push(String(name));
     },
     shake(amount = 0.3) { shake = Math.min(1.5, Math.max(shake, amount)); },
     burst(pos, opts) { particles.burst(pos, opts); },
@@ -455,11 +483,37 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       const c = Math.cos(me.pitch);
       return out.set(-Math.sin(me.yaw) * c, Math.sin(me.pitch), -Math.cos(me.yaw) * c);
     },
+    /** Diagnostic-only membership check; never constructs or exposes player avatars. */
+    isAvatarRoot(object) { for (const a of avatars.values()) if (a.root === object) return true; return false; },
     avatar(id = me.id) {
       const player = id === me.id ? me : world.players.get(id);
       if (!player) return null;
       return ensureAvatar(player).root;
     },
+    /** A visibly labelled game-owned NPC using the same rig, not a joined player. */
+    npcAvatar(options) {return createNpcAvatar(world,makeLabel,options);},
+    /** Art direction for every standard body, without replacing their rig or identity. */
+    setAvatarStyle(name) {
+      const style=avatarStyleName(name);if(!style)return false;
+      world.avatarStyle=style;
+      for(const avatar of avatars.values())avatar.body.userData.setAvatarStyle?.(style);
+      return true;
+    },
+    /** Optional visible finger skeleton on standard avatars; legacy bodies remain the default. */
+    setAvatarHands(mode) {
+      if(mode!=='classic'&&mode!=='articulated')return false;
+      world.avatarHands=mode;
+      for(const avatar of avatars.values())avatar.body.userData.setAvatarHands?.(mode);
+      return true;
+    },
+    /** A visual grip pose, applied only when the standard articulated hands are enabled. */
+    grip(side,pose,options={}) {
+      if(!options||typeof options!=='object'||world.avatarHands!=='articulated')return false;
+      const player=playerById(options.playerId??me.id);
+      return player?ensureAvatar(player).body.userData.setGrip?.(side,pose,options)??false:false;
+    },
+    /** An optional, presentation-only world-space hand goal on a built-in avatar. */
+    handTarget(side,target,options) {return avatarReach.set(side,target,options);},
     /** One move of the arms, seen by everyone: 'swing' | 'punch' | 'shoot' | 'throw' | 'use' | 'hit'. */
     action(name) {
       if (!ACTIONS.has(name)) return;
@@ -480,6 +534,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       if (!thing || !world.things.has(thing.id)) return;
       world.things.delete(thing.id);
       net.pending.delete(thing.id);
+      net.typedPending.delete(thing.id);
       const used = [...uses].filter(([key]) => key === thing.id || key === thing.object);
       for (const [key] of used) uses.delete(key);
       if (thing.object) world.remove(thing.object);
@@ -555,6 +610,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   let depth = 0;
   function emit(name, data, from) {
     if (depth > 4) return; // a handler that sends the event it handles
+    observeEvent(['welcome','join','leave','emote','room-observation'].includes(name)?name:'custom');
     depth++;
     for (const fn of handlers.get(name) ?? []) {
       try { fn(data, from); } catch (e) { report(e); }
@@ -562,6 +618,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     depth--;
   }
   function report(e) {
+    observeEvent('error');
     if (onError) onError(e);
     else throw e;
   }
@@ -574,6 +631,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     thingsAt: -1, refreshAt: 0, cursor: 0, refresh: 0,
     joiners: new Map(), // id -> thing ids still to send to a newcomer
     pending: new Map(), // thing states that arrived before this player registered the thing
+    typedPending: new Map(), // complete typed state/revision received before registration
     warned: new Set(),
   };
 
@@ -630,10 +688,34 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   }
 
   // ---- thing replication (host -> everyone, only what changed, in chunks) ----
-  function entryOf(id, skipUnchanged = false) {
+  function entryOf(id, skipUnchanged = false, targeted = false) {
     const thing = world.things.get(id);
     const state = thing ? thing.state : net.pending.get(id);
     if (!state) return null;
+    if (thing?.fields) {
+      // Snapshot bytes are bounded too, otherwise many small deltas could
+      // build a state that guests can never repair or late-join into.
+      const current = cleanTypedState(thing.fields, state);
+      if (!current) return null;
+      const json = JSON.stringify(current);
+      const before = thing.typedSent;
+      if (!targeted && skipUnchanged && json === thing.sent) return null;
+      const rev = targeted ? before?.rev ?? 0 : (before?.rev ?? 0) + 1;
+      const snap = typedSnapshot(id, thing.fields, targeted && before ? before.state : current, rev, thing.typedEpoch);
+      const fullText = JSON.stringify(snap);
+      if (bytes(fullText) + 1 > MAX_THING) {
+        warn('thing ' + id, `typed thing "${id}" snapshot exceeds ${MAX_THING} bytes; use fewer or smaller fields.`);
+        return null;
+      }
+      // A repair snapshot is periodic even for continuously changing things.
+      // Targeted snapshots use exactly the last broadcast baseline, never a
+      // newer unsent state that could make a subsequent patch ambiguous.
+      const full = targeted || !before || clock() - thing.typedFullAt >= 1 || json === thing.sent;
+      const delta = full ? fullText : JSON.stringify(typedDelta(id, before.state, current, rev, thing.typedEpoch));
+      const isFull = full || bytes(delta) >= bytes(fullText);
+      const text = isFull ? fullText : delta;
+      return { thing, json, text, size: bytes(text) + 1, typed: { state: current, rev, full: isFull } };
+    }
     const json = JSON.stringify(state, round);
     if (skipUnchanged && json === thing?.sent) return null;
     const text = `[${JSON.stringify(id)},${json}]`;
@@ -663,7 +745,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     if (joiner && net.snapshotTurn !== false) {
       const [id, left] = joiner;
       while (left.length) {
-        const e = entryOf(left[left.length - 1]);
+        const e = entryOf(left[left.length - 1], false, true);
         if (e && !add(e)) break;
         left.pop();
       }
@@ -689,6 +771,10 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
           net.cursor = (i + 1) % ids.length; // so every still thing gets its turn
         }
         e.thing.sent = e.json;
+        if (e.typed) {
+          e.thing.typedSent = { state: e.typed.state, rev: e.typed.rev };
+          if (e.typed.full) e.thing.typedFullAt = t;
+        }
       }
     }
     if (!chunk.length) return;
@@ -699,11 +785,29 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   function takeThings(list) {
     if (!Array.isArray(list)) return;
     for (const item of list) {
-      if (!Array.isArray(item) || typeof item[0] !== 'string' || !plain(item[1])) continue;
+      if (!Array.isArray(item) || typeof item[0] !== 'string') continue;
       const [id, state] = item;
+      const thing = world.things.get(id);
+      if (item.length === 3) {
+        // A typed guest checks against its own declarations as well as the
+        // server's codec. Never apply a partial snapshot or a gap.
+        if (thing && !thing.fields || bytes(JSON.stringify(item)) + 1 > MAX_THING) continue;
+        const previous = thing ? thing.typedReceived : net.typedPending.get(id);
+        const next = applyTypedEntry(item, previous, thing?.fields);
+        if (!next || bytes(JSON.stringify(typedSnapshot(id,next.compiled,next.state,next.rev,next.epoch))) + 1 > MAX_THING) continue;
+        if (thing) {
+          thing.typedReceived = next;
+          assign(thing.state, next.state);
+          feedTrack(thing);
+        } else if (net.typedPending.has(id) || net.typedPending.size < MAX_PENDING) {
+          net.pending.delete(id);
+          net.typedPending.set(id, next);
+        }
+        continue;
+      }
+      if (item.length !== 2 || !plain(state) || thing?.fields || net.typedPending.has(id)) continue;
       // the engine does arithmetic on these: a host that sends anything else does not get to break a frame
       for (const k of ['x', 'y', 'z', 'yaw', 'vx', 'vy', 'vz']) if (Object.hasOwn(state, k) && !num(state[k])) delete state[k];
-      const thing = world.things.get(id);
       if (thing) { assign(thing.state, state); feedTrack(thing); }
       else if (net.pending.has(id) || net.pending.size < MAX_PENDING) net.pending.set(id, state);
     }
@@ -811,7 +915,13 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     net.sharedSent = '';
     net.joiners.clear();
     // a new host sends everything it knows, so all copies agree with it
-    for (const thing of world.things.values()) thing.sent = null;
+    for (const thing of world.things.values()) {
+      thing.sent = null;
+      thing.typedSent = thing.typedReceived = null;
+      thing.typedFullAt = -Infinity;
+      if (thing.fields) thing.typedEpoch = newTypedEpoch();
+    }
+    net.typedPending.clear();
   }
 
   world.wallet = createWallet(onWallet, (w) => emit('wallet', w, me.id));
@@ -858,12 +968,35 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   // ---- latency and where players were ----
   const trail = new Map(); // id -> [[time, x, y, z]], the last second
   let pingAt = 0;
+  let observeAt = -Infinity, observation = null;
+  let competitiveAt=-Infinity, competitiveStatus=null;
+  const competitiveSend=(msg)=>{
+    const t=clock();
+    if(!transport||world.spectating||!world.hostId||t-competitiveAt<.15||!roomToSend())return false;
+    competitiveAt=t;return transmit({t:"competitive",...msg});
+  };
   world.spectating = false;
   // a watcher who has just arrived has their camera aimed at a player, unless they already steer it
   let framing = false;
   let steered = false;
   world.net = {
     ping: 0, // round trip to the server, in seconds
+    /** Server-observed connection facts only; no game score or reward proof. */
+    get observation() { return observation; },
+    competitive: {
+      choices: COMPETITIVE_CHOICES,
+      get status() { return copy(competitiveStatus); },
+      join: () => competitiveSend({action:'join'}),
+      leave: () => competitiveSend({action:'leave'}),
+      choose: value => competitiveStatus?.status==='round' && COMPETITIVE_CHOICES.includes(value)
+        ? competitiveSend({action:'choose',match:competitiveStatus.match,round:competitiveStatus.round,choice:value}) : false,
+    },
+    observeRoom() {
+      const t = clock();
+      if (!transport || world.spectating || !world.hostId || t-observeAt < OBSERVE_EVERY_MS/1000 || !roomToSend()) return false;
+      observeAt = t;
+      return transmit({t:'room-observe'});
+    },
     /** Where a player was `ago` seconds back, for judging a shot the way the shooter saw it. */
     positionAt(id, ago = 0) {
       const list = trail.get(id);
@@ -889,16 +1022,29 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       case 'kept':
         world.kept = msg.s ?? null;
         break;
+      case 'competitive-status': {
+        const parsed=!world.spectating&&parseCompetitiveStatus(msg,me.id);
+        if(parsed){competitiveStatus=parsed;emit('competitive-status',copy(parsed),'server');}
+        break;
+      }
+      case 'room-observation': {
+        const parsed = !world.spectating && parseRoomObservation(msg,me.id);
+        if (parsed) { observation = parsed; emit('room-observation', parsed, 'server'); }
+        break;
+      }
       case 'pong':
         if (Number.isFinite(msg.c)) world.net.ping = clamp(clock() - msg.c, 0, 10);
         break;
       case 'welcome': {
         world.spectating = msg.watching === true;
+        observeAt = -Infinity; observation = null;
+        competitiveAt=-Infinity; competitiveStatus=null;
         if (!world.spectating) steered = false;
         framing = world.spectating && !steered;
         world.kept = msg.kept ?? null;
         dropAvatar(me.id);
         trail.clear();
+        avatarReach.rekey(me.id,String(msg.id));
         me.id = String(msg.id);
         for (const id of [...world.players.keys()]) removePlayer(id);
         // one bad player must not stop the host, the shared state and everyone else from arriving
@@ -906,6 +1052,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
           try { addPlayer(info); } catch (e) { report(e); }
         }
         net.pending.clear();
+        net.typedPending.clear();
         setHost(msg.hostId);
         if (!world.isHost) for (const thing of world.things.values()) thing.seen = false;
         if (msg.shared && typeof msg.shared === 'object') replaceShared(msg.shared);
@@ -950,7 +1097,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
             echoing = true;
             try { handleAct(d[0], d[1], d[2], msg.from); } finally { echoing = false; }
           }
-        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote'].includes(msg.name)) {
+        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote', 'room-observation', 'competitive-status'].includes(msg.name)) {
           emit(msg.name, msg.data, msg.from);
         }
         break;
@@ -964,11 +1111,14 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const turned = new THREE.Quaternion();
 
   function addThing(id, spec) {
+    const fields = spec.fields === undefined ? null : compileFields(spec.fields);
+    if (spec.fields !== undefined && (!fields || !validTypedId(id))) throw new TypeError('world.thing: invalid typed field schema or id');
+    const state = fields ? typedState(fields, spec.state ?? {}) : copy(spec.state ?? {});
     let object = null;
     try { object = spec.make?.(world) ?? null; } catch (e) { report(e); }
     if (object && !object.parent) scene.add(object);
-    const state = copy(spec.state ?? {});
-    const thing = { id, object, state, spec, sent: null, seen: false, track: null, fed: null, live: false, lift: 0, radius: 0.5, home: null };
+    const thing = { id, object, state, spec, sent: null, seen: false, track: null, fed: null, live: false, lift: 0, radius: 0.5, home: null,
+      fields, typedSent: null, typedReceived: null, typedFullAt: -Infinity, typedEpoch: fields ? newTypedEpoch() : null };
     if (object) {
       if (spec.carry) {
         object.updateWorldMatrix(true, true);
@@ -1003,7 +1153,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const early = net.pending.get(id);
     if (early) {
       net.pending.delete(id);
-      assign(state, early);
+      if (!fields) assign(state, early);
+    }
+    const typedEarly = net.typedPending.get(id);
+    if (typedEarly) {
+      net.typedPending.delete(id);
+      if (fields && typedEarly.compiled.key === fields.key) {
+        thing.typedReceived = typedEarly;
+        assign(state, typedEarly.state);
+      }
     }
     drawThing(thing, 0);
     return thing;
@@ -1216,6 +1374,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     if (world.holding !== null) return world.throw();
     if (!best) return;
     const target = typeof best.target === 'string' ? world.things.get(best.target) : best.target;
+    observeEvent('interaction');
     try { best.onUse?.(world, target); } catch (e) { report(e); }
   }
 
@@ -1233,7 +1392,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   // ---- avatars ----
   function ensureAvatar(player) {
     let a = avatars.get(player.id);
-    if (a && a.factory === world.avatarFactory) return a;
+    if (a && a.factory === world.avatarFactory) {
+      a.body.userData.setAvatarStyle?.(world.avatarStyle);
+      a.body.userData.setAvatarHands?.(world.avatarHands);
+      return a;
+    }
     if (a) dropAvatar(player.id);
     const root = new THREE.Group();
     let body = null;
@@ -1254,6 +1417,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const { rig = null, limbs, bones } = body.userData;
     Object.assign(root.userData, { limbs, bones });
     root.position.copy(player.pos);
+    root.userData.avatar = true;
     scene.add(root);
     a = { root, pose, body, rig, did: player.action?.[1], air: 0, wait: 0, frame: avatars.size, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
     avatars.set(player.id, a);
@@ -1268,6 +1432,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     world.players.delete(id);
     trail.delete(id);
     dropAvatar(id);
+    avatarReach.drop(id);
   }
   function animateAvatar(player, dt, visible) {
     const a = ensureAvatar(player);
@@ -1416,7 +1581,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const off = player === me ? !me.onGround : Math.abs(vy) > 1.5 && player.pos.y > world.groundAt(player.pos.x, player.pos.z) + 0.25;
     a.air = off ? a.air + dt : 0;
     if ((a.frame = (a.frame + 1) % every) || !a.root.visible) return;
-    const o = { speed: a.speed, grounded: !off, footIK: far <= 1600, over: held ? 'carry' : null };
+    const o = { speed: a.speed, grounded: !off, footIK: far <= 1600, handIK: far <= 1600, over: held ? 'carry' : null };
+    if(o.handIK)o.handTargets=avatarReach.get(player.id);
     let wanted;
     if (a.emote === 'wave') { wanted = gaitOf(0); o.over = 'wave'; }
     else if (a.emote === 'sit') {
@@ -1493,6 +1659,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     me.vel.y = c.jump;
     me.onGround = false;
     forgetJump(); // a press is used once
+    observeEvent('jump');
     world.sound('jump');
   }
   function move(dt) {
@@ -1580,15 +1747,6 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     jumping.ride = me.ride;
     jumping.from = me.from;
     jumping.releases = input.releases;
-  }
-
-  // where a sound comes from, as heard by the camera
-  const heard = new THREE.Vector3();
-  function spatial(at) {
-    camera.updateMatrixWorld();
-    heard.copy(Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at).applyMatrix4(camera.matrixWorldInverse);
-    const d = heard.length();
-    return { pan: clamp(heard.x / Math.max(d, 1), -1, 1), gain: clamp(1 - (d - 4) / 46, 0, 1) };
   }
 
   // ---- edge markers ----
@@ -1718,6 +1876,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
    * on activation. Keep fresh inbound room data and regenerate replication
    * from the candidate's restored state instead. */
   world.resetHandoffReplication = ({ restoreSave = false } = {}) => {
+    motionDriver.clearCamera();
     net.queue.length = 0;
     net.echoes.length = 0;
     net.acts.clear();
@@ -1728,7 +1887,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     net.stateSent = net.sharedSent = '';
     net.stateBeat = net.sharedBeat = 0;
     net.cursor = net.refreshAt = net.refresh = 0;
-    for (const thing of world.things.values()) thing.sent = null;
+    for (const thing of world.things.values()) {
+      thing.sent = null;
+      thing.typedSent = null;
+      thing.typedFullAt = -Infinity;
+      if (thing.fields) thing.typedEpoch = newTypedEpoch();
+    }
     keepNext = null;
     keepAt = pingAt = 0;
     awarded.clear(); // hidden setup awards were never published
@@ -1741,12 +1905,14 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   /** Project state visually without advancing simulation, processing inputs,
    * executing game updates, running physics or emitting any network messages. */
   world.projectHandoffVisuals = ({ preserveCamera = false } = {}) => {
+    motionDriver.clearCamera();
     world.holding = null;
     for (const thing of world.things.values()) {
       thing.seen = false;
       drawThing(thing, 0);
       if (thing.spec.carry && thing.state.by === me.id) world.holding = thing.id;
     }
+    world.destruction?.project();
     shake = 0;
     shakeOffset.set(0, 0, 0);
     world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
@@ -1772,12 +1938,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     camera.updateMatrixWorld();
   };
 
+  Object.defineProperty(world, 'timing', { value: null, writable: true }); // the profiler, while it is on
   world.step = (game, rawDt) => {
-    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT);
+    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT), { timing } = world;
     world.time += dt;
     world.frame++;
+    timing?.lap('movement');
     camera.position.sub(shakeOffset);
     shakeOffset.set(0, 0, 0);
+    motionDriver.beforeStep();
 
     const c = world.controller;
     if (world.spectating) c.mode = 'spectator';
@@ -1818,15 +1987,21 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try {
       stepCore(dt);
       world.mods.step(dt);
+      timing?.lap('animation');
       stepAnim(dt);
+      timing?.lap('characters');
       stepAi(dt);
       stepMenu();
+      timing?.lap('game code');
       game.update?.(world, dt);
+      timing?.lap('physics');
       world.physics?.step(dt);
+      timing?.lap('things');
       updateThings(dt);
       prompts();
     } finally {
       // runs even when update throws, so a broken game still shows and accepts input
+      timing?.lap('camera and effects');
       world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
       world.largeWorld?.update(me.pos);
       // once per welcome, and not in a game that took the camera out of 'spectator'
@@ -1835,6 +2010,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         if (first && controls.frameUp(first.pos, me.yaw)) framing = false;
       }
       placeCamera(dt);
+      motionDriver.afterStep(dt);
       if (shake > 0.001) {
         // asked for less motion on this device: the shake runs its course, but the picture stays still
         const drawnShake = world.graphics?.reducedMotion ? 0 : shake;
@@ -1907,22 +2083,41 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   // All premium visual systems own and release only their local resources.
   world.disposeVisualExtensions = () => {
     try { world.decals?.dispose(); } finally {
-      try { world.atmospherics.dispose(); } finally { world.lighting.dispose(); }
+      try { world.atmospherics.dispose(); } finally {
+        try { world.lighting.dispose(); } finally {
+          try { world.destruction?.dispose(); } finally {
+            try { world.ai?.disposeNpcSocieties?.(); } finally {
+              try { world.motion?.dispose(); } finally { try { world.levelcraft?.dispose(); } finally { world.props?.dispose(); } }
+            }
+          }
+        }
+      }
     }
   };
   world.materials = createMaterials(world);
   world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
+  world.destruction = installDestruction(world, report);
+
+  world.props = createPremiumAssets(world);
+  world.levelcraft = createLevelcraft(world);
+  const motionDriver = installMotion(world);
+  world.ui = createGameUI(world);
   const stepCore = installCore(world, report);
   world.mods = createGenreMods(world, report);
   world.fx = createFx(world);
+  world.art = createArt(world);
   world.play = createPlay(world);
   const stepAi = installWorldAi(world);
+  avatarReach = createAvatarReach(world);
   const stepAnim = installAnim(world);
+  installAudio(world);
   installAssets(world);
   installForge(world);
   installCuratedAssets(world);
   world.facility = createFacilityKit(world);
+  world.building = createBuildingKit(world);
+  world.nature = createNatureKit(world);
   world.largeWorld = createLargeWorld(world);
   world.interest = createLargeWorldInterest(world);
   const rides = installRides(world);

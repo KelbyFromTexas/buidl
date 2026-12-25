@@ -1,6 +1,8 @@
 // The player's body: a rigged model in the colours they picked, moved by rig.js.
 import data from './bodies/player.js';
 import { createRig, readBody } from './rig.js';
+import { avatarStyleName, avatarMaterial } from './avatar-style.js';
+import { createFingerHands } from './avatar-fingers.js';
 
 const HEAD = 0.15; // the middle of the head above its joint
 const hex = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
@@ -28,13 +30,16 @@ export function createPeople(world, style, hatOn) {
   let body = null, sheet = null;
   const materials = new Map(); // colours -> material
   const textures = new Map(); // colours -> its painted texture, on the way
+  const hatMaterials = new Map();
+  const fingerTemplates = new Map(); // at most two shared hand geometries per world
 
-  function material(look) {
+  function material(look, name) {
     const key = ['color', 'skin', 'hair', 'pants'].map((k) => look[k] ?? '').join();
-    let m = materials.get(key);
+    const materialKey = name + ":" + key;
+    let m = materials.get(materialKey);
     if (m) return m;
-    m = style.toon(0xffffff, { side: THREE.DoubleSide });
-    materials.set(key, m);
+    m = avatarMaterial(THREE, style, name);
+    materials.set(materialKey, m);
     if (typeof document === 'undefined') return m;
     lazy(m, key, { ...look });
     return m;
@@ -77,21 +82,51 @@ export function createPeople(world, style, hatOn) {
   /** look: { color, skin, hair, pants, hat } */
   return function person(look = {}) {
     body ??= readBody(THREE, data, style.hull);
-    const rig = createRig(THREE, style, body, { material: material(look), outline: 0.009 });
+    // Palette is copied so a game cannot accidentally mutate the profile via a style change.
+    look = { ...look };
+    let currentStyle = avatarStyleName(world.avatarStyle) ?? "classic";
+    const rig = createRig(THREE, style, body, { material: material(look,currentStyle), outline: 0.009 });
+    const outline=rig.mesh.getObjectByName('outline');
+    if(outline)outline.visible=currentStyle==='classic';
+    let fingers=null;
     const update = rig.update;
     rig.update = (dt, wanted, options = {}) => {
       const locomotion=world.anim?.locomotion;
       update(dt,wanted,locomotion?.enabled?{...options,locomotion,terrain:(x,z)=>world.groundAt(x,z)}:options);
+      fingers?.update(dt,world.time);
     };
     const g = new THREE.Group();
     g.add(rig.root);
     const hat = look.hat && look.hat !== 'none' ? hatOn(look.hat, look.color ?? 0xf2505f) : null;
+    const hatOutline=hat?.getObjectByName('outline'), originalHatMaterial=hat?.material;
+    function styleHat(name){
+      if(!hat)return;
+      if(name==='classic')hat.material=originalHatMaterial;
+      else {if(!hatMaterials.has(name))hatMaterials.set(name,avatarMaterial(THREE,style,name,{vertexColors:true}));hat.material=hatMaterials.get(name);}
+      if(hatOutline)hatOutline.visible=name==='classic';
+    }
     if (hat) {
+      styleHat(currentStyle);
       hat.position.set(0, HEAD, 0.005);
       hat.scale.setScalar(0.42);
       rig.bones.head.add(hat);
     }
-    Object.assign(g.userData, { rig, limbs: rig.limbs, head: rig.bones.head, bones: rig.bones });
+    function setAvatarStyle(name){
+      name=avatarStyleName(name)??'classic';
+      if(name===currentStyle)return;
+      currentStyle=name;rig.mesh.material=material(look,name);if(outline)outline.visible=name==='classic';styleHat(name);fingers?.restyle(rig.mesh.material);
+    }
+    function setAvatarHands(mode){
+      if(mode==='articulated'){fingers??=createFingerHands(THREE,rig,body,fingerTemplates);return !!fingers;}
+      if(mode==='classic'){fingers?.drop();fingers=null;return true;}
+      return false;
+    }
+    const originalDispose=rig.dispose;
+    rig.dispose=()=>{fingers?.drop();fingers=null;originalDispose();};
+    rig.gripStatus=()=>fingers?.status()??null;
+    const setGrip=(side,pose,options)=>fingers?.set(side,pose,options,world.time)??false;
+    if(world.avatarHands==='articulated')setAvatarHands('articulated');
+    Object.assign(g.userData, { rig, limbs: rig.limbs, head: rig.bones.head, bones: rig.bones, setAvatarStyle, setAvatarHands, setGrip });
     return g;
   };
 }

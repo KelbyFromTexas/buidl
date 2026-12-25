@@ -44,6 +44,29 @@ export const EFFECTS = {
       position: ' transformed = kitP;',
     }),
   },
+  crowd: { // bodies whose bones are read from a picture: a row for each moment, three numbers of four for each bone
+    uniforms: { table: 'crowdTable', time: 'crowdTime' },
+    glsl: () => ({
+      vertexHead: `attribute vec4 crowdBone, crowdWeight, crowdState; uniform highp sampler2D crowdTable; uniform float crowdTime;
+vec4 crowdA, crowdB, crowdC; float crowdKnown = 0.0;
+void crowdPose() {
+  if (crowdKnown > 0.5) return; crowdKnown = 1.0;
+  float rows = abs(crowdState.y), at = max(0.0, (crowdTime - crowdState.z) * crowdState.w);
+  at = crowdState.y < 0.0 ? min(at, rows - 1.001) : mod(at, rows);
+  int first = int(crowdState.x), a = int(at), b = (a + 1) % int(rows); float k = at - float(a);
+  crowdA = crowdB = crowdC = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    float w = crowdWeight[i]; if (w <= 0.0) continue; int x = int(crowdBone[i] + 0.5) * 3;
+    crowdA += w * mix(texelFetch(crowdTable, ivec2(x, first + a), 0), texelFetch(crowdTable, ivec2(x, first + b), 0), k);
+    crowdB += w * mix(texelFetch(crowdTable, ivec2(x + 1, first + a), 0), texelFetch(crowdTable, ivec2(x + 1, first + b), 0), k);
+    crowdC += w * mix(texelFetch(crowdTable, ivec2(x + 2, first + a), 0), texelFetch(crowdTable, ivec2(x + 2, first + b), 0), k);
+  }
+}
+`,
+      normal: ' crowdPose(); objectNormal = normalize(vec3(dot(crowdA.xyz, objectNormal), dot(crowdB.xyz, objectNormal), dot(crowdC.xyz, objectNormal)));',
+      position: ' crowdPose(); vec4 crowdP = vec4(transformed, 1.0); transformed = vec3(dot(crowdA, crowdP), dot(crowdB, crowdP), dot(crowdC, crowdP));',
+    }),
+  },
   sway: { // instanced plants
     variant: (v) => (v.upright ? 'upright' : ''),
     uniforms: { time: 'kitTime', amount: 'kitSway' },
@@ -55,6 +78,40 @@ export const EFFECTS = {
         transformed.xz += w * kitSway * position.y;`,
       // blades seen from behind would flip their up normal and go dark
       shading: v.upright ? ' normal = normalize(vNormal);' : '',
+    }),
+  },
+  treeWind: {
+    variant: v => v.instanced ? 'instanced' : '',
+    uniforms: { time: 'treeWindTime', amount: 'treeWindAmount' },
+    glsl: () => ({
+      vertexHead: 'uniform float treeWindTime, treeWindAmount;\n',
+      position: `
+        vec3 treeRoot=modelMatrix[3].xyz;
+        #ifdef USE_INSTANCING
+          treeRoot=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
+        #endif
+        // Bend from the trunk root, with different phase per tree.
+        float treeTop=max(0.,position.y-0.25);
+        float gust=sin(treeWindTime*1.1+treeRoot.x*.17+treeRoot.z*.21)+.3*sin(treeWindTime*2.7+treeRoot.z*.31);
+        float bend=gust*treeWindAmount*treeTop*treeTop*.1;
+        transformed.xz+=vec2(bend,bend*.4);`,
+    }),
+  },
+  streamedGrass: { // streamed visual cells; no simulation/collision mutation
+    uniforms: { focusX: 'grassFocusX', focusZ: 'grassFocusZ', range: 'grassRange', time: 'grassTime', amplitude: 'grassAmplitude', speed: 'grassSpeed' },
+    glsl: () => ({
+      vertexHead: 'uniform float grassFocusX, grassFocusZ, grassRange, grassTime, grassAmplitude, grassSpeed;\n',
+      position: `
+        #ifdef USE_INSTANCING
+          vec2 center=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xz;
+          float dist=length(center-vec2(grassFocusX,grassFocusZ));
+          float fade=1.-smoothstep(grassRange*.70,grassRange,dist);
+          float motion=1.-smoothstep(grassRange*.38,grassRange*.75,dist);
+          float w=(sin(grassTime*grassSpeed*1.9+center.x*.45+center.y*.3)+.4*sin(grassTime*grassSpeed*3.7+center.y))
+            *grassAmplitude*position.y*position.y*motion;
+          transformed.xz+=vec2(w,w*.45);
+          transformed*=fade;
+        #endif`,
     }),
   },
   ground: {
@@ -106,6 +163,9 @@ vec2 pumpRipple(vec2 p, vec2 way, float speed) { return way * cos(dot(p, way) + 
   sky: { whole: true },
   halo: { whole: true },
   points: { whole: true }, // WebGL draws these with PointsMaterial
+  pointsCPU: { whole: true }, // Bounded collision-aware WebGPU billboards use CPU-updated positions
+  hole: { whole: true }, // only on WebGPU, for the far land of large worlds
+  meadow: { whole: true }, // only on WebGPU; WebGL gets kit.grass
 
   // ---- for games: world.materials.effect(material, name, options) ----
   wave: {
@@ -212,7 +272,7 @@ export function unportable(scene) {
   scene.traverse((o) => {
     if (o.isLineLoop) add(o, 'LineLoop has no WebGPU form: use Line and repeat the first point');
     if (o.isPoints && o.geometry.attributes.position?.count) add(o, 'Points are one pixel wide on WebGPU: use world.fx.emitter or an InstancedMesh');
-    if (o.customDepthMaterial || o.customDistanceMaterial) add(o, 'custom shadow materials are WebGL only');
+    if ((o.customDepthMaterial && !o.customDepthMaterial.gpu) || (o.customDistanceMaterial && !o.customDistanceMaterial.gpu)) add(o, 'custom shadow materials are WebGL only');
     for (const m of [o.material].flat()) {
       if (!m || m.gpu) continue;
       if (m.isShaderMaterial) add(o, `${m.type} is GLSL, which WebGPU cannot run: use world.materials.effect`);
@@ -234,8 +294,25 @@ export function createMaterials(world) {
       const known = Object.hasOwn(EFFECTS, name) && EFFECTS[name].options;
       if (!known) throw new Error(`Unknown effect "${name}". There are: ${this.effects.join(', ')}`);
       if (!LIT.test(material?.type)) throw new Error(`"${name}" needs a lit material such as MeshStandardMaterial`);
-      const values = {};
-      for (const [key, rule] of Object.entries(known)) values[key] = { value: Array.isArray(rule) ? rule[0] : new THREE.Color(rule) };
+      const values = {}, bindings = new Map();
+      for (const [key, rule] of Object.entries(known)) {
+        if (!Array.isArray(rule)) { values[key] = { value: new THREE.Color(rule) }; continue; }
+        let constant = rule[0], reading = false;
+        const bounded = (v) => Math.min(rule[2], Math.max(rule[1], v));
+        // A render-only read. Both GLSL uniforms and TSL recipes consume this same cell.
+        // A broken source (or accidental recursive binding) retains the configured value.
+        values[key] = {
+          get value() {
+            const source = bindings.get(key);
+            if (!source || reading) return constant;
+            reading = true;
+            try { const value = source(); return Number.isFinite(value) ? bounded(value) : constant; }
+            catch { return constant; }
+            finally { reading = false; }
+          },
+          set value(v) { if (Number.isFinite(v)) constant = bounded(v); },
+        };
+      }
       const set = (next) => {
         for (const [key, v] of Object.entries(next ?? {})) {
           const rule = Object.hasOwn(known, key) && known[key];
@@ -246,7 +323,16 @@ export function createMaterials(world) {
       set(options);
       if (EFFECTS[name].uniforms.time) values.time = time;
       describe(material, name, values);
-      return { material, set, get: (key) => values[key]?.value };
+      const get = (key) => Object.hasOwn(values, key) ? values[key].value : undefined;
+      function bind(key, read) {
+        if (!Object.hasOwn(known, key) || !Array.isArray(known[key])) throw new Error(`Unknown numeric effect option "${key}"`);
+        if (typeof read !== 'function') throw new TypeError('A material binding requires a read function');
+        const source = () => read();
+        bindings.set(key, source);
+        // An old disposer must not clear a replacement binding.
+        return () => { if (bindings.get(key) === source) bindings.delete(key); };
+      }
+      return { material, set, get, bind, unbind: (key) => bindings.delete(key) };
     },
     /** For authors: what would not look the same in both renderers. */
     check: (scene = world.scene) => unportable(scene),

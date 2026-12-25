@@ -110,6 +110,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
   const [planning, setPlanning] = useState(false);
   const [report, setReport] = useState<Playtest | 'playing' | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const spatialStamp = useRef<{ draft?:number; reload:number; at:number }>({reload:-1,at:0});
   const [lines, setLines] = useState<Line[]>([]);
   const lineKey = useRef(0);
   const [place, setPlace] = useState<Asset | null>(null); // on its way from the library into the world
@@ -355,10 +356,11 @@ export function Studio({ config, id }: { config: Config; id: string }) {
 
   const onInspect = useCallback((d: Inspection) => {
     setInspection(d);
+    spatialStamp.current = {draft:playing?.draft,reload,at:Date.now()};
     const fresh = d.lines.map((l) => ({ ...l, key: ++lineKey.current, at: Date.now() }));
     if (d.dropped) fresh.unshift({ key: ++lineKey.current, level: 'warn', text: `(${d.dropped} lines skipped)`, at: Date.now() });
     if (fresh.length) setLines((old) => [...old, ...fresh].slice(-200));
-  }, []);
+  }, [playing?.draft,reload]);
 
   const focusWish = () => { setMenu(false); window.setTimeout(() => input.current?.focus(), 0); };
   const prepareWebResearch = () => {
@@ -387,7 +389,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
     // Never silently retarget earlier attachments to a different revision.
     setContext((old) => {
       const base = contextBase === game.draft ? old : [];
-      return [...base.filter((x) => JSON.stringify(x) !== JSON.stringify(item)), item].slice(-8);
+      return [...base.filter((x) => !(item.kind==='spatial'&&x.kind==='spatial') && JSON.stringify(x) !== JSON.stringify(item)), item].slice(-8);
     });
     setContextBase(game.draft); focusWish();
   };
@@ -624,7 +626,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
                 <CodeEditor gameId={id} draft={t.news?.draft ?? game.draft} locked={locked} onSaved={saved} onContext={(from,to)=>attach({kind:'code',from,to})} />
               </>
             ) : drawer === 'inspect' ? (
-              <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} playing={playing?.draft} handoff={handoff} onClear={() => setLines([])} onSaved={saved} />
+              <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} playing={playing?.draft} handoff={handoff} onClear={() => setLines([])} onSaved={saved} onAttachSpatial={wishes&&!off ? observation=>{ const stamp=spatialStamp.current; if(stamp.draft!==game.draft||stamp.reload!==reload||Date.now()-stamp.at>2200||playing?.draft!==game.draft||handoff?.status!=='running'){setError('Wait for a fresh observation from the current draft before attaching.');return;} attach({kind:'spatial',observation}); } : undefined} />
             ) : drawer === 'builders' ? (
               <Builders gameId={id} team={team} t={t} revision={game.draft} players={players} onChanged={refreshTeam} />
             ) : drawer === 'token' && owner ? (
@@ -652,8 +654,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
         )}
         {plan && <Steps plan={plan} running={run.running} receipts={run.receipts??[]} draft={game.draft} onBuild={(step,scope)=>wish(step,undefined,scope)} onChange={setPlan} />}
         {wishes && !plan && <button type="button" disabled={!text.trim() || off || locked || planning} onClick={planIt}>{planning ? 'Planning…' : 'Plan steps for the wish you typed'}</button>}
-        <p className="creator-provider" data-provider={off ? 'off' : 'configured'}><b>{off ? 'Genie unavailable' : config.genie === 'api' ? 'Configured model API' : 'Configured local CLI'}</b> · {off?'Manual editing still works.':'Auto routes requests; budgets apply.'} <button type="button" className="quiet" onClick={()=>setDrawer('inspect')}>Manual settings · no AI</button>{owner&&<button type="button" className="quiet" onClick={()=>setDrawer('budget')}>Budget & caps</button>}</p>
-        {wishes&&<><label className="creator-field">Constraints (optional)<textarea rows={2} maxLength={800} value={constraints} onChange={e=>setConstraints(e.target.value)} placeholder="Keep controls, saves and other systems unchanged"/></label><label className="creator-checkbox"><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> Review proposed code before applying</label><details className="creator-context-preview"><summary>What gets sent</summary><p>Goal, constraints and selected context at draft v{game.draft}; the project's authorized code and existing Genie game context. No player saves or credentials are attached by this composer. Explicit web research sends only the public search topic on the first line to the search provider.</p>{context.map((c,i)=><pre key={i}>{JSON.stringify(c,null,2)}</pre>)}<p>Model work may use the configured budget even if you reject a candidate. Plan steps send goal and constraints only.</p></details></>}
+        <p className="creator-provider" data-provider={off ? 'off' : 'configured'}><b>{off ? 'Genie unavailable' : config.genie === 'api' ? 'Configured model API' : config.genie === 'subscription' ? 'Personal subscription' : 'Configured local CLI'}</b> · {off?'Manual editing still works.':config.genie === 'subscription'?'Direct owner wishes use your personal plan.':'Auto routes requests; budgets apply.'} <button type="button" className="quiet" onClick={()=>setDrawer('inspect')}>Manual settings · no AI</button>{owner&&<button type="button" className="quiet" onClick={()=>setDrawer('budget')}>Budget & caps</button>}</p>
+        {wishes&&<><label className="creator-field">Constraints (optional)<textarea rows={2} maxLength={800} value={constraints} onChange={e=>setConstraints(e.target.value)} placeholder="Keep controls, saves and other systems unchanged"/></label><label className="creator-checkbox"><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> Review proposed code before applying</label><details className="creator-context-preview"><summary>What gets sent</summary><p>Goal, constraints and selected context at draft v{game.draft}; the project's authorized code and existing Genie game context. Optional selected spatial observations contain bounded running-draft geometry, collision, camera, authored navigation, animation, constraint, event counts, and performance measurements when available. No player saves or credentials are attached by this composer. Explicit web research sends only the public search topic on the first line to the search provider.</p>{context.map((c,i)=><pre key={i}>{JSON.stringify(c,null,2)}</pre>)}<p>Model work may use the configured budget even if you reject a candidate. Plan steps send goal and constraints only.</p></details></>}
               </div>
               <RunTimeline gameId={id} draft={game.draft} playing={playing?.draft} run={run} onRetry={(r)=>{setText(r.prompt);setConstraints(r.constraints);setContext([]);setContextBase(null);focusWish();}}/></>
             ) : drawer === 'details' ? (
@@ -689,7 +691,7 @@ export function Studio({ config, id }: { config: Config; id: string }) {
           {suggested && !text && <p className="said" aria-live="polite">Added to the wish board. The owner can hand it to the genie.</p>}
           {waiting && drawer !== 'wishes' && <button type="button" className="wish-chip" onClick={() => setRightDrawer('wishes')}>Your wish is ready to look at</button>}
         <div className="wish-attached" ref={measureAttached}>
-          {!!context.length&&<div className="creator-chips" aria-label="Wish context">{context.map((c,i)=><button type="button" key={JSON.stringify(c)} title={c.kind==='error'?c.text:JSON.stringify(c)} aria-label={c.kind==='error'?'Remove the error from this wish':undefined} onClick={()=>setContext(old=>old.filter((_,n)=>n!==i))}>{c.kind==='code'?`Code ${c.from}–${c.to}`:c.kind==='error'?'The error':`${c.kind}: ${c.id}`} ×</button>)}</div>}
+          {!!context.length&&<div className="creator-chips" aria-label="Wish context">{context.map((c,i)=><button type="button" key={JSON.stringify(c)} title={c.kind==='error'?c.text:JSON.stringify(c)} aria-label={c.kind==='error'?'Remove the error from this wish':undefined} onClick={()=>setContext(old=>old.filter((_,n)=>n!==i))}>{c.kind==='code'?`Code ${c.from}–${c.to}`:c.kind==='error'?'The error':c.kind==='spatial'?`Spatial · ${c.observation.objects.length} objects`:`${c.kind}: ${c.id}`} ×</button>)}</div>}
           {/* Always in the page: a screen reader says what appears in a status it already knows. */}
           <p className="wish-fix" role="status">{pressWish && 'Press the arrow to fix it.'}</p>
         </div>

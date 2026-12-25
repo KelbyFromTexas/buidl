@@ -6,12 +6,12 @@ import { webgpuPage } from '../server/webgpu.ts';
 
 export type Pixels = { width: number; height: number; data: Uint8Array };
 
-export async function openGame(browser: Browser, code: string, renderer: 'webgl' | 'webgpu', size = { width: 480, height: 270 }) {
+export async function openGame(browser: Browser, code: string, renderer: 'webgl' | 'webgpu', size = { width: 480, height: 270 }, log?: (text: string) => void) {
   const page = await browser.newPage({ viewport: size });
   await page.addInitScript(() => { let s = 7; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', (m) => { log?.(m.text()); if (m.type() === 'error') errors.push(m.text()); });
   const html = await readFile(new URL('../engine/frame.html', import.meta.url), 'utf8');
   await page.route('**/*', (r) => serve(r, code, renderer === 'webgpu' ? webgpuPage(html) : html, (u) => errors.push(u)));
   await page.goto(GAME + '/frame?g=testgame00&v=draft&test=1');

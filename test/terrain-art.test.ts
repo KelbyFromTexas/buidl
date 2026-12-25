@@ -134,3 +134,17 @@ test('ground/planar decals conform, pool reuse and FIFO eviction bound GPU resou
   d.dispose();d.dispose();assert.equal(freed,96);assert.equal(d.stats().pooled,0);assert.equal(world.scene.children.length,0);
   const h=createDecals(fixture(true).world);h.add({at:[0,0,0]});assert.equal(h.root.children.length,0);assert.equal(h.stats().textures,0);h.dispose();
 });
+
+test('wind uniforms freeze under reduced motion, stay GPU-portable, and invalidation rebuilds only touched cells',()=>{
+  const {world,api}=fixture();const opts={areaSquareMiles:.01,chunkMeters:64,detailStep:4,viewRings:1,seed:77,vegetation:{density:48,rings:2,sway:.65,windSpeed:2}};
+  const m=api.build(opts);settle(m,[0,0]);
+  const root=m.vegetation.root,material=root.children[0].material;
+  const effect=material.gpu.effects.find((e:any)=>e.name==='streamedGrass');assert.ok(effect);
+  const v=effect.values, matrices=signature(m);
+  (world as any).time=2;m.update([0,0]);assert.equal(v.time.value,2);
+  world.graphics.tier='low';(world.graphics as any).reducedMotion=true;(world as any).time=8;m.update([0,0]);assert.equal(v.time.value,2);assert.equal(v.amplitude.value,.65*.45);
+  world.graphics.tier='high';(world.graphics as any).reducedMotion=false;m.update([0,0]);settle(m,[0,0]);assert.equal(v.time.value,8);assert.deepEqual(signature(m),matrices);
+  assert.throws(()=>api.build({...opts,vegetation:{sway:2}}));assert.throws(()=>api.build({...opts,vegetation:{windSpeed:NaN}}));
+  const cells=m.stats().vegetation.cells;m.vegetation.invalidate({minX:.1,maxX:.2,minZ:.1,maxZ:.2});assert.equal(m.stats().vegetation.cells,cells-1);settle(m,[0,0]);assert.deepEqual(signature(m),matrices);
+  api.dispose();
+});

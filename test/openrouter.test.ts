@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { modelClient, useCompute } from '../genie/compute.ts';
+import { price } from '../genie/cost.ts';
 import { genieMode } from '../genie/index.ts';
 import { meter } from '../genie/metrics.ts';
 import { routerModel } from '../genie/openrouter.ts';
@@ -31,12 +32,23 @@ test('with an OpenRouter key answers come from there, streamed, and the wallet i
   process.env.ANTHROPIC_API_KEY = 'another';
   useCompute({ client: () => { throw new Error('the wallet was used'); } } as never);
   assert.equal(genieMode(), 'api');
-  const ask = () => { const run = meter(); return run.time('model', () => modelClient(run).messages.stream({ model: 'claude-sonnet-5-6', max_tokens: 9, messages: [{ role: 'user', content: 'hi' }] }).finalMessage()); };
+  const ask = (model = 'claude-sonnet-5-6') => { const run = meter(); return run.time('model', () => modelClient(run).messages.stream({ model, max_tokens: 9, messages: [{ role: 'user', content: 'hi' }] }).finalMessage()); };
   assert.equal(((await ask()).content[0] as { text: string }).text, 'hello');
   assert.deepEqual([seen[0]!.url, seen[0]!.auth, seen[0]!.key, seen[0]!.body.model, seen[0]!.body.stream], ['/v1/messages', 'Bearer secret-1', undefined, 'anthropic/claude-sonnet-5.6', true]);
+  assert.deepEqual(seen[0]!.body.provider, { order: ['anthropic'] });
+  await ask('deepseek/deepseek-v4.1-flash-1214'); // another maker's model: its own name, and never Anthropic as its host
+  assert.deepEqual([seen[1]!.body.model, seen[1]!.body.provider], ['deepseek/deepseek-v4.1-flash-1214', { data_collection: 'deny' }]);
+  process.env.GENIE_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214'; // one model for everything bought there
+  await ask();
+  assert.equal(seen[2]!.body.model, 'deepseek/deepseek-v4.1-flash-1214');
+  assert.equal(price('claude-opus-5-6', { input: 1e6, output: 0, cacheRead: 0 }), 0.3);
+  delete process.env.GENIE_OPENROUTER_MODEL;
   status = [503, 200]; await ask(); // busy: asked again
   seen.length = 0; status = [402];
   await assert.rejects(ask(), /no money left/);
   assert.equal(seen.length, 1); // asking again would not help
+  status = [400]; seen.length = 0;
+  await assert.rejects(ask(), (err: Error) => /Model service error/.test(err.message) && !/Insufficient credits|secret-1/.test(err.message));
+  assert.equal(seen.length, 1);
   assert.deepEqual(['claude-haiku-5-5', 'claude-opus-5-6', 'x/y'].map(routerModel), ['anthropic/claude-haiku-5.5', 'anthropic/claude-opus-5.6', 'x/y']);
 });

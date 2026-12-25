@@ -194,3 +194,47 @@ test('large-world build explicitly refuses the legacy fixed rigid-body terrain i
   assert.throws(()=>w.largeWorld.build({areaSquareMiles:1000}), /full-map rigid-body physics is not supported/i);
   assert.equal(w.largeWorld.current,null);
 });
+
+test('terrain is ready before a fast traveller gets there, kept for turning back, and never more than allowed',(t)=>{
+  let now=10_000;t.mock.method(performance,'now',()=>now);
+  const {world,api}=fixture();
+  const m=api.build({areaSquareMiles:1000,seed:7});settle(m);
+  const live=new Set<any>();const watch=()=>{for(const o of m.root.children)if(!live.has(o.geometry)){live.add(o.geometry);o.geometry.addEventListener('dispose',()=>live.delete(o.geometry));}};
+  let x=0,holes=0,most=0;
+  const go=(speed:number,frames:number)=>{for(let i=0;i<frames;i++){now+=1000/60;x+=speed/60;world.me.pos.set(x,0,0);m.update();watch();const s=m.stats();if(s.terrainChunks<s.desired)holes++;most=Math.max(most,s.spares);assert.ok(s.terrainChunks<=s.maxChunks&&s.spares<=s.maxSpares);}};
+  go(60,1200);
+  const there=m.stats();assert.equal(holes,0,'no frame with a hole at 60 m/s');assert.ok(there.prepared>30&&there.sparesUsed>30,JSON.stringify(there));
+  // back over the line that was just crossed: what was shown a moment ago is not made again
+  const line=m.bounds.minX+Math.round((x-m.bounds.minX)/m.chunkMeters)*m.chunkMeters;
+  go(60,Math.ceil((line+5-x>0?line+5-x:line+m.chunkMeters+5-x)));go(0,200);const before=m.stats();x-=10;go(0,1);const after=m.stats();
+  assert.notEqual(after.center.key,before.center.key);assert.ok(after.sparesUsed-before.sparesUsed>=9);assert.equal(after.terrainChunks,after.desired);assert.equal(holes,0);
+  // what was made in slices is the same as what is made at once
+  go(0,200);const {x:cx,z:cz}=m.stats().center,again=fixture(),n=again.api.build({areaSquareMiles:1000,seed:7});n.update([x,0]);
+  assert.deepEqual(geomSignature(find(m,cx,cz)),geomSignature(find(n,cx,cz)));
+  // a jump is no journey: nothing is kept or made ahead for it
+  now+=17;x=20_000;world.me.pos.set(x,0,0);m.update();assert.equal(m.stats().spares,0);assert.equal(m.stats().ahead,null);
+  watch();m.dispose();again.api.dispose();assert.equal(live.size,0,'every shown mesh was released in the end');
+});
+
+test('terrain edits discard predictive spares and old meshes before revisiting an edited region', t=>{
+  let now=0;t.mock.method(performance,'now',()=>now);
+  const {world,api}=fixture(),m=api.build({areaSquareMiles:1,seed:23,relief:0,baseHeight:0,chunkMeters:64,detailStep:2,viewRings:1});
+  const initial=m.stats().center;
+  const c=m.describeChunk(initial.x,initial.z),left=m.describeChunk(initial.x-1,initial.z),right=m.describeChunk(initial.x+1,initial.z);
+  const visit=(x:number,z:number)=>{now+=17;world.me.pos.set(x,0,z);m.update();};
+  for(let i=0;i<30;i++)visit(c.center.x,c.center.z);
+  const before=find(m,left.x,left.z);assert.ok(before);
+  for(let i=0;i<30;i++)visit(right.center.x,right.center.z);
+  assert.ok(m.stats().spares>0);assert.ok(!find(m,left.x,left.z));
+  const {x,z}=left.center;assert.equal(world.groundAt(x,z),0);
+  assert.ok(m.edits.dig({at:[x,z],radius:6,depth:2})>0);
+  assert.equal(m.stats().spares,0,'all potentially stale prefetched geometry is evicted');
+  assert.equal(world.groundAt(x,z),-2);
+  for(let i=0;i<30;i++)visit(left.center.x,left.center.z);
+  const replacement=find(m,left.x,left.z);assert.ok(replacement);assert.notEqual(replacement,before);
+  const p=replacement.geometry.attributes.position;let found=false;
+  for(let i=0;i<replacement.userData.largeWorldTerrain.topCount;i++){
+    if(p.getX(i)+replacement.position.x===x&&p.getZ(i)+replacement.position.z===z){assert.equal(p.getY(i),-2);found=true;}
+  }
+  assert.ok(found);m.dispose();assert.equal(m.stats().spares,0);
+});

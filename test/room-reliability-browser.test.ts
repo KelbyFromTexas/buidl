@@ -419,9 +419,8 @@ test('after a new version is published, inviting a friend still brings them into
     await a.setViewportSize({width,height});
     const at=`${width}x${height}`;
     await a.waitForFunction(w=>innerWidth===w&&matchMedia('(pointer: coarse)').matches,width);
-    const notice=(await a.locator('.play-release-notice').boundingBox())!;
-    const stage=(await a.locator('.play-stage').boundingBox())!;
-    const button=(await move.boundingBox())!;
+    // all three at one moment: the page may still be settling into its new size
+    const [notice,stage,button]=await move.evaluate(e=>[document.querySelector('.play-release-notice')!,document.querySelector('.play-stage')!,e].map(x=>{const {x:left,y,width,height}=x.getBoundingClientRect();return {x:left,y,width,height}})) as [DOMRect,DOMRect,DOMRect];
     assert.ok(notice.y+notice.height<=stage.y+0.5,at+': the notice does not cover the game');
     assert.ok(button.height>=44,at+': the button is at least 44 px tall');
     assert.ok(button.x>=0&&button.x+button.width<=width&&button.y+button.height<=notice.y+notice.height+0.5,at+': the button is in the notice');

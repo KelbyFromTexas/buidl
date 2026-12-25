@@ -308,7 +308,8 @@ export function createLargeWorldRegions(world,terrain,options={}) {
       }catch{curated.delete(r.id);failedCurated++;} // fallback remains visible, e.g. when the shared curated instance budget is exhausted
     }
   }
-  function update(where=world.me.pos) {
+  /** `ahead`: where the player is going. It changes only which far chunk is filled first. */
+  function update(where=world.me.pos,ahead=null) {
     assertLive();const center=point(where),at=chunkAt(center.x,center.z);
     if(!at){for(const key of [...loaded.keys()])unload(key);lastCenter=center;lastChunk=null;pendingChunks=0;return stats();}
     const moved=!lastCenter||(center.x-lastCenter.x)**2+(center.z-lastCenter.z)**2>16;
@@ -322,10 +323,10 @@ export function createLargeWorldRegions(world,terrain,options={}) {
     const desired=[];
     for(let dz=-rings;dz<=rings;dz++)for(let dx=-rings;dx<=rings;dx++){
       const d=describe(at.x+dx,at.z+dz);if(!d)continue;
-      const b=d.bounds,ex=Math.max(b.minX-center.x,0,center.x-b.maxX),ez=Math.max(b.minZ-center.z,0,center.z-b.maxZ),distance=ex*ex+ez*ez;
-      desired.push({d,near:Math.max(Math.abs(dx),Math.abs(dz))<=1,urgent:distance<=(radius+MAX_PROP_RADIUS)**2,distance});
+      const b=d.bounds,sooner=ahead?Math.hypot((b.minX+b.maxX)/2-ahead.x,(b.minZ+b.maxZ)/2-ahead.z):0,ex=Math.max(b.minX-center.x,0,center.x-b.maxX),ez=Math.max(b.minZ-center.z,0,center.z-b.maxZ),distance=ex*ex+ez*ez;
+      desired.push({d,near:Math.max(Math.abs(dx),Math.abs(dz))<=1,urgent:distance<=(radius+MAX_PROP_RADIUS)**2,distance,sooner});
     }
-    desired.sort((a,b)=>Number(b.urgent)-Number(a.urgent)||a.distance-b.distance||compare(a.d.key,b.d.key));
+    desired.sort((a,b)=>Number(b.urgent)-Number(a.urgent)||a.sooner-b.sooner||a.distance-b.distance||compare(a.d.key,b.d.key));
     const wanted=new Set(desired.map(({d})=>d.key));let changed=false;
     for(const [key,region] of [...loaded]){
       const next=desired.find(x=>x.d.key===key);

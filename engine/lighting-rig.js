@@ -3,7 +3,7 @@
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import * as ThreeBackend from 'three';
 // The WebGL grid addon imports WebGL-only exports absent from the WebGPU build.
-const LightProbeGridWebGL=ThreeBackend.WebGPURenderer?null:(await import('three/addons/lighting/LightProbeGridWebGL.js')).LightProbeGridWebGL;
+const LightProbeGridWebGL=ThreeBackend.WebGPURenderer?null:(await import(/* @preload:webgl */ 'three/addons/lighting/LightProbeGridWebGL.js')).LightProbeGridWebGL;
 import { bakeStaticIrradiance } from './static-irradiance.js';
 
 const PRESETS = Object.freeze({

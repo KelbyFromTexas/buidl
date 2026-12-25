@@ -58,6 +58,14 @@ test('real WebGL: static decoration batches, projected LOD, streamed images and 
       stream:p.stream.image?.width,streamCounts:w.textureStreamStatus(),compressed:!!p.compressed.isCompressedTexture,
       glError:r.getContext().getError(),probe:w.me.data.probe,errors:s.errors};
   });
+  // Isolate the explicit manual batch path. The default renderer can already
+  // group identical decorations automatically; that path has its own parity test.
+  const startFrame=await page.evaluate(()=>{
+    const s=(window as any).__genie;
+    if(s.renderer!=='webgl'||!s.flocks)throw Error('Expected the native WebGL batching path');
+    s.flocks.off=true;return s.frames;
+  });
+  await page.waitForFunction((n:number)=>(window as any).__genie.frames>=n+3,startFrame);
   const before=await read();
   assert.deepEqual(downloads,[LOW,HIGH],'only low and selected high texture are fetched');
   assert.equal(before.stream,64);assert.equal(before.probe,921);assert.equal(before.glError,0,JSON.stringify({before,errors}));

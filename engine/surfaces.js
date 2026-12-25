@@ -1,6 +1,7 @@
 // Optional, world-local physically based surfaces. No renderer, network, animation loop or game RNG needed.
 import { createScannedSurfaces, scanKinds } from './scanned-surfaces.js';
 import { createIndustrialSurfaces, isIndustrialKind, industrialKinds } from './industrial-surfaces.js';
+import { createOutdoorSurfaces, isOutdoorKind, outdoorKinds } from './outdoor-surfaces.js';
 const PRESETS = {
   stone:        [0x8d8982, 0.87, 0,    'grain', 0.35],
   wood:         [0xb57b4c, 0.67, 0,    'wood',  0.34],
@@ -124,7 +125,7 @@ function makeProbe(T, name) {
 export function createSurfaces(world) {
   const { THREE: T, scene } = world, normals = new Map(), probes = new Map();
   let installed = null, previous = null, woodColor = null;
-  const industrial = createIndustrialSurfaces(T), scanned = createScannedSurfaces(world);
+  const industrial = createIndustrialSurfaces(T), scanned = createScannedSurfaces(world), outdoor = createOutdoorSurfaces(T);
   let epoch = 0;
   function withCuratedScan(kind, options, mat) {
     if (kind !== 'concreteStained' || options.detail === false || options.curated === false ||
@@ -176,11 +177,14 @@ export function createSurfaces(world) {
   return {
     probe,
     industrialKinds, scanKinds, scan: scanned.scan,
+    kinds: Object.freeze([...Object.keys(PRESETS), ...industrialKinds, ...outdoorKinds]),
+    outdoorStats: outdoor.stats,
     meterUV: industrial.meterUV,
     industrialStats: industrial.stats,
     /** Returns a fresh material. Reuse it across matching meshes; the world owns only shared textures. */
     material(kind = 'stone', options = {}) {
       if (isIndustrialKind(kind)) return withCuratedScan(kind, options, industrial.material(kind, options));
+      if (isOutdoorKind(kind)) return outdoor.material(kind, options);
       if (!Object.hasOwn(PRESETS, kind)) throw new RangeError('Unknown surface: ' + kind);
       const [color, roughness, metalness, detail, strength] = PRESETS[kind];
       const mat = new T.MeshStandardMaterial({
@@ -209,6 +213,7 @@ export function createSurfaces(world) {
       for (const texture of [...normals.values(), ...probes.values()]) texture.dispose();
       epoch++;
       industrial.dispose();scanned.dispose();
+      outdoor.dispose();
       woodColor?.dispose();
       woodColor = null;
       normals.clear();

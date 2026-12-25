@@ -1,10 +1,13 @@
+import type { SpatialEvidence } from '../engine/spatial-evidence.js';
+
 /** Shared wire data only: no provider keys, player state or internal reasoning. */
 export type WishContext =
   | { kind: 'selection'; id: string }
   | { kind: 'code'; from: number; to: number }
   | { kind: 'asset'; id: string }
   | { kind: 'error'; text: string }
-  | { kind: 'wish'; id: string };
+  | { kind: 'wish'; id: string }
+  | { kind: 'spatial'; observation: SpatialEvidence };
 export type WishRequest = { runId: string; base: number; review: boolean; context: WishContext[]; constraints: string; intent?: 'new-game'; mentor?: boolean };
 export type RunEvent =
   | { type: 'status' | 'say'; text: string }
