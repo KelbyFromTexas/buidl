@@ -23,11 +23,12 @@ import type { FeedbackBlocked } from './board.ts';
 import { digestCode, type TestSpec, type Receipt } from './quality.ts';
 import { RESTING } from './tester-words.ts';
 import type { GameplayReport } from '../genie/gameplay-playtest.ts';
+import type { AutonomousQAReport } from '../genie/autonomous-qa.ts';
 import type { ForgeInput, ForgeTask } from '../genie/forge.ts';
 
 export type GenieEvent = RunEvent;
 
-export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number }; gameplay?: GameplayReport };
+export type Playtest = { ok: boolean; errors: string[]; stats?: { seconds: number; fps: number; calls: number; triangles: number }; gameplay?: GameplayReport; autonomousQA?:AutonomousQAReport; sync?:{status:'passed'|'failed'|'unverified';detail:string;samples:number} };
 
 export type GenieModule = {
   genieMode(): 'api' | 'claude-cli' | 'off';
@@ -409,7 +410,7 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
       testing.add(user.id);
       try {
         const r = await module.playtest(await readCode(gameId, 'draft'), AbortSignal.timeout(90_000));
-        return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, screenshot: r.screenshot?.toString('base64') };
+        return { ok: r.ok, errors: r.errors, stats: r.stats, gameplay: r.gameplay, autonomousQA:r.autonomousQA, sync:r.sync, screenshot: r.screenshot?.toString('base64') };
       } catch (err) {
         console.error('playtest:', err);
         throw new HttpError(502, (err as Error).message === RESTING ? RESTING : 'The bot could not play this game');
@@ -437,10 +438,17 @@ export function createWisher(load: GenieLoader, o: WishOptions, ledger: Ledger) 
           // A broken/missing runner is not a game failure, nor a passing test.
         }
         signal.throwIfAborted();
-        const receipt: Receipt = { ...spec, digest, status: result ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started,
+        // A declared probe that could not be observed, or a non-converged
+        // simulated network with no proven mismatch, is not a release pass.
+        // Distinguish missing evidence from an actual mechanic failure.
+        const unverifiedQA=result?.autonomousQA?.contract&&result.autonomousQA.checks.some(c=>c.status==='unverified')
+          &&!result.autonomousQA.checks.some(c=>c.status==='failed')
+          &&result.errors.every(e=>/^Autonomous QA probe .* did not pass \(unverified\)\.$/.test(e));
+        const unverifiedSync=result?.ok&&spec.mode==='duo'&&result.sync?.status==='unverified';
+        const receipt: Receipt = { ...spec, digest, status: result&&!unverifiedQA&&!unverifiedSync ? (result.ok ? 'passed':'failed') : 'skipped', at: started, durationMs: Date.now()-started,
           ...(result?.gameplay ? { gameplayContract: result.gameplay.contract } : {}) };
-        return { ...receipt, ok: !!result?.ok, errors: result?.errors ?? ['The isolated browser could not run this test. No result was recorded as passing.'],
-          stats: result?.stats, gameplay: result?.gameplay, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
+        return { ...receipt, ok: receipt.status==='passed', errors: result?.errors ?? ['The isolated browser could not run this test. No result was recorded as passing.'],
+          stats: result?.stats, gameplay: result?.gameplay, autonomousQA:result?.autonomousQA, sync:result?.sync, screenshot: result?.screenshot?.toString('base64'), players: result?.players, messages: result?.messages };
       } finally { testing.delete(user.id); }
     },
 

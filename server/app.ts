@@ -14,6 +14,7 @@ import { flush as flushProblems } from './player-problems.ts';
 import { handleGameOrigin } from './frame.ts';
 import { createRelay, RELAY } from './relay.ts';
 import { createRooms, SOCKETS_PER_IP, SOCKETS_PER_IP_PER_ROOM } from './rooms.ts';
+import { configuredCompetitiveGames } from './competitive.ts';
 import { liveFromEnv } from './live.ts';
 import type { Live } from './live.ts';
 import { gamesRepoFromEnv } from './git.ts';
@@ -54,6 +55,7 @@ export type ServerOptions = {
   helloTimeoutMs?: number; idleTimeoutMs?: number;
   ipDailyLimit?: number; ipConcurrency?: number; readsPerMinute?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number;
+  competitiveGames?: ReadonlySet<string>; competitiveReceiptSecret?: string;
   trustProxy?: boolean; requireLoginToWish?: boolean; guestWishes?: number;
   wishers?: string[]; unlimited?: string[]; proxySecret?: string;
   live?: Live | null;
@@ -346,6 +348,8 @@ export async function startServers(o: ServerOptions = {}) {
   const rooms = createRooms({
     allowedOrigins, checkDraftKey: auth.checkDraftKey, mayPlay, trustProxy,
     helloTimeoutMs: o.helloTimeoutMs, idleTimeoutMs: o.idleTimeoutMs,
+    competitiveGames: o.competitiveGames ?? configuredCompetitiveGames(env.COMPETITIVE_GAMES),
+    competitiveReceiptSecret: o.competitiveReceiptSecret ?? (env.COMPETITIVE_RECEIPT_SECRET || undefined),
     socketsPerIp: o.socketsPerIp ?? num(env.SOCKETS_PER_IP, SOCKETS_PER_IP),
     socketsPerIpPerRoom: o.socketsPerIpPerRoom ?? num(env.SOCKETS_PER_IP_PER_ROOM, SOCKETS_PER_IP_PER_ROOM),
   });
@@ -406,6 +410,9 @@ export async function startServers(o: ServerOptions = {}) {
   reviewPayments();
   return {
     appOrigin, gameOrigin, port, gamePort, close,
+    // In-process operator telemetry only; no public diagnostics route.
+    roomPerformanceBudget: rooms.performanceBudget,
+    verifyCompetitiveReceipt: rooms.verifyCompetitiveReceipt,
     // Safe for local startup output, never keys, URLs or account identifiers.
     settings: {
       publicFacing: policy.publicFacing, paidProvider: policy.paidProvider, protectedDeployment: policy.protectedDeployment,
