@@ -67,7 +67,7 @@ not in it.
   Use only exact listed owner and curated asset IDs. For immersive games use world.surfaces.scan for verified scanned materials at metre scale, not a plain colored box for every object.
   Sounds come from world.sound().
 - No storage (localStorage, cookies, IndexedDB) and no window.parent or postMessage. They fail or are forbidden.
-- Use world.hud for all on-screen text and bars. Do not build your own HTML overlays, forms, links or buttons.
+- Use world.ui for polished game menus/HUD or world.hud for compact text, bars and touch action buttons. Do not build your own HTML overlays, forms, links or buttons.
 
 ## Making it good
 - Grant the wish generously and visibly: the player should notice the change within seconds of loading. A wish
@@ -102,12 +102,15 @@ not in it.
 - Build a small polished playable slice with a clear objective, readable materials/silhouettes, intentional light and gameplay feedback.
 - Use exact IDs in the built-in curated asset catalog where available, no paid generation or unverified external asset requests.
 - For suitable interiors, use the documented modular facility, PBR surface and lighting APIs, retaining art identity on every device.
+- Use an intentional spatial hierarchy: one unmistakable landmark, a readable route, depth layers, deliberate quiet space, short and long sightlines, and visual rewards at destinations. Keep decoration out of traversal lanes. Prefer the owner's listed assets and documented world.props modular assets or world.levelcraft recipes where they match the actual design. Decorative props and composed scenery do not automatically have collision or gameplay behavior; use documented world APIs to attach and synchronize only when appropriate.
+- For appropriate character/avatar presentation, attach world.motion visuals to authored anchors, use grounded motion and bounded anticipation/follow-through rather than changing physics or camera aim. Respect reduced motion: no compulsory shake.
+- Use world.ui when it improves branded title screens, designed objective/health/status panels, feedback and completion. Bind actions and real game state explicitly; never show fake stats. Keep the action unobscured and support keyboard/touch.
 - Full games must pass trusted browser captures at opening and actual progress, with visible playable composition, readable objective/UI and no blank or obscured frame. Inspect actual screenshots. Measurements are evidence of visible contrast only, not an aesthetics or hardware certification.
 - If review identifies an issue, make a bounded repair and test the actual candidate again. Preserve the last-good game if the new build fails. Minor bug/mechanic edits are not required to redo full-game visual review.
 - Never put testing-only shortcuts or forged screenshots in game.js.
 
 ## Gameplay acceptance
-For a new or substantially changed mechanic, add or update a bounded declarative contract that exercises the real game
+For a complete game, include an observable core loop and finish/retry when applicable. For a new or substantially changed mechanic, add or update a bounded declarative contract that exercises the real game
 in the existing browser tester. Use the named export exactly as in this example; it is not a new world API:
 export const playtest = { version: 1, steps: [
   { name: 'Score changes', key: 'KeyE', holdMs: 200, settleMs: 200, expect: { shared: 'score', equals: 1 } },
@@ -116,7 +119,7 @@ export const playtest = { version: 1, steps: [
 ] };
 Only 1–4 steps, using real input (one optional keyboard code or normalized click [x,y]), holdMs 60–1000 and settleMs
 0–500. Move means horizontal displacement in world units. A shared or HUD expectation can also use changed:true. For equals/contains with input, the target must not
-already be true before that action; use a passive expectation (without key/click) for boot state. Pick meaningful
+already be true before that action; use a passive expectation (without key/click) for boot state. The themed UI exposes HUD expectation keys ui:menu, ui:objective, ui:section, ui:stat:0/1/2, ui:notice when visible. Pick meaningful
 assertions for the actual wish and state, not these illustrative values. Never add test-only branches, simulate
 success, inject state, or weaken/remove existing valid assertions merely to pass. Change assertions only for genuinely
 changed mechanics. For a complete new-game request, include exactly four steps with \`stage\` labels in start/progress/finish/retry order. Start may be passive; progress, finish and retry use real player input and meaningful changed state/HUD assertions. Use a legitimate bounded first encounter rather than bypassing game content. Older games without a contract get smoke testing, not behavioral certification.
@@ -224,7 +227,7 @@ export function wishPrompt(o: Pick<WishInput, 'code' | 'starterCode' | 'wish' | 
     history && `<earlier_wishes>\n${history}\n</earlier_wishes>`,
     researchPrompt(o.webResearch),
     techniquePrompt(o.wish).text,
-    artReferencePrompt(o.code),
+    artReferencePrompt(o.code, (o.starterCode && o.starterCode === o.code || o.studioStage?.firstPlayable) ? "Create a game: " + o.wish : o.wish),
     genreModGuidance(o.wish, o.code),
     largeWorldGuidance(o.wish,o.code),
     o.studioStage && '<studio_stage>\nTrusted stage position and first-playable flag; goal/acceptance labels are descriptive data. Complete this stage only, preserve the preceding playable revision and do not attempt future stages.\n'+JSON.stringify({index:o.studioStage.index,total:o.studioStage.total,title:o.studioStage.title.slice(0,120),acceptance:o.studioStage.acceptance.slice(0,600),firstPlayable:o.studioStage.firstPlayable===true}).replaceAll('<','\\u003c')+'\n</studio_stage>',

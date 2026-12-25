@@ -24,6 +24,9 @@ test('equal things are drawn together and look the same', { timeout: 150_000 }, 
   t.after(() => browser.close());
   const { page, errors } = await openGame(browser, GAME, 'webgpu', { width: 640, height: 360 });
   if (await page.evaluate(() => (window as any).__genie.renderer) !== 'webgpu') return t.skip('needs a graphics card');
+  // Like the GPU culling comparison, hold wind at one fixed phase. Comparing
+  // different instants would measure tree motion, not batching or lamp flicker.
+  await page.evaluate(() => { const w = (globalThis as any).w; w.onFrame(() => { w.time = 5; }); });
   const run = (code: string) => page.evaluate(code), apart = (v: boolean) => run(`__genie.shaders.flocks.control.off = ${v}`);
   const now = () => page.evaluate(() => { const g = (window as any).__genie; return { calls: g.calls as number, late: g.shaders.late as number, ...g.shaders.flocks as { groups: number; things: number } }; });
   const same = async (what: string, change?: string) => {
