@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { closeGameData } from '../server/game-data.ts';
 import { request } from 'node:http';
 import path from 'node:path';
@@ -23,11 +23,11 @@ const APP_ID = 'test-app';
 
 // A stand-in genie. The wish text picks how it behaves.
 let release: (() => void) | null = null;
-const seen: { history: { wish: string; summary: string }[]; code: string }[] = [];
+const seen: { history: { wish: string; summary: string }[]; code: string; projectReferences?: import('../genie/types.ts').WishInput['projectReferences'] }[] = [];
 const fakeGenie: GenieModule = {
   genieMode: () => 'api',
-  async grantWish({ wish, researchWish, code, history, onEvent, signal }) {
-    seen.push({ history, code });
+  async grantWish({ wish, researchWish, code, history, projectReferences, onEvent, signal }) {
+    seen.push({ history, code, projectReferences });
     onEvent({ type: 'status', text: 'thinking' });
     onEvent({ type: 'done', summary: 'forged by the genie module' });
     if (researchWish === 'Search the web for: test research') {
@@ -1063,4 +1063,67 @@ describe('studio', () => {
     assert.equal((await api(url)).status, 200);
     assert.equal((await api('/api/games/..%2f..%2fx/restore', { token: owner.token, body: {} })).status, 404);
   });
+});
+
+
+test('private project references track saved source, Genie, undo, builders and trash', async () => {
+  const owner=await guest('Reference owner'),builder=await guest('Reference builder'),stranger=await guest('Reference outsider');
+  const game=await newGame(owner.token), other=await newGame(stranger.token), url=`/api/games/${game.id}`;
+  const get=(token?:string)=>api(`${url}/references`,{token});
+  const code="export default { setup(world) { world.thing('relay-door',{}); world.kit.tree(); }, update() {} };";
+  assert.equal((await api(`${url}/code`,{method:'PUT',token:owner.token,body:{code,base:1}})).json.version,2);
+  const sidecar=path.join(process.env.DATA_DIR!,'games',game.id,'references.json');
+  assert.equal(JSON.parse(await readFile(sidecar,'utf8')).version,2);
+  const original=await get(owner.token);assert.equal(original.status,200);assert.equal(original.json.version,2);
+  const door=original.json.references.find((r:any)=>r.label==='relay-door');assert.ok(door);
+  assert.deepEqual((await get(owner.token)).json,original.json);
+  assert.deepEqual(JSON.parse(await readFile(sidecar,'utf8')),original.json);
+  await writeFile(sidecar,'{broken');assert.deepEqual((await get(owner.token)).json,original.json);
+  const key=(await api('/api/keys',{token:owner.token,body:{name:'test key',scopes:['read']}})).json.key;
+  assert.equal((await get(key)).status,403);
+
+  assert.equal((await get()).status,401);assert.equal((await get(stranger.token)).status,404);
+  assert.equal((await api(`/api/games/${other.id}/references`,{token:stranger.token})).json.references.some((r:any)=>r.id===door.id),false);
+  const invite=(await api(`${url}/builders/invite`,{token:owner.token,body:{}})).json.invite;
+  assert.equal((await api(`${url}/builders`,{token:builder.token,body:{invite}})).status,200);
+  assert.deepEqual((await get(builder.token)).json,original.json);
+  const member=(await api(`${url}/builders`,{token:builder.token})).json.me;
+  assert.equal((await api(`${url}/builders/${member}`,{method:'DELETE',token:owner.token})).status,200);
+  assert.equal((await get(builder.token)).status,404);
+  const result=await api(`${url}/wish`,{token:owner.token,body:{text:'Adjust the relay door'}});
+  assert.equal(events(result.text).at(-1).type,'done');
+  assert.equal(seen.at(-1)?.projectReferences?.version,2);
+  assert.equal(seen.at(-1)?.projectReferences?.digest,original.json.digest);
+  assert.equal(seen.at(-1)?.projectReferences?.references[0]?.id,door.id);
+  assert.equal(JSON.parse(await readFile(sidecar,'utf8')).version,3);
+  const current=await get(owner.token);assert.equal(current.json.version,3);assert.equal(current.json.references.find((r:any)=>r.label==='relay-door').id,door.id);
+  assert.equal((await api(`${url}/code`,{method:'PUT',token:owner.token,body:{code:"export default { setup(w) { w.thing('bridge',{}); } };",base:3}})).json.version,4);
+  assert.ok(!(await get(owner.token)).json.references.some((r:any)=>r.id===door.id));
+  assert.equal((await api(`${url}/undo`,{token:owner.token,body:{version:2}})).status,200);
+  const restored=await get(owner.token);assert.equal(restored.json.references.find((r:any)=>r.label==='relay-door').id,door.id);
+  assert.ok(!(restored.json.references.some((r:any)=>r.label==='bridge')));
+  assert.equal((await api(url,{method:'DELETE',token:owner.token})).status,200);
+  assert.equal((await get(owner.token)).status,404);
+  assert.equal((await api(`${url}/restore`,{token:owner.token,body:{}})).status,200);
+  assert.equal((await get(owner.token)).json.references.find((r:any)=>r.label==='relay-door').id,door.id);
+  let limited=false;
+  for(let i=0;i<31;i++){const r=await get(owner.token);if(r.status===429){limited=true;break;}assert.equal(r.status,200);}
+  assert.ok(limited,'dedicated reference reads are rate-limited');
+  assert.equal((await api(`${url}/code`,{token:owner.token})).status,200,'reference throttling does not affect normal Studio reads');
+  assert.equal((await api(`/api/games/${other.id}/references`,{token:stranger.token})).status,200,'other account on the same network still has its own allowance');
+});
+
+
+test('private project references refresh when only saved editor metadata changes',async()=>{
+  const owner=await guest('Layout reference owner'),game=await newGame(owner.token),url=`/api/games/${game.id}`;
+  const get=async()=>{const r=await api(`${url}/references`,{token:owner.token});assert.equal(r.status,200);return r.json;};
+  const original=await get();assert.equal(original.references.length,0);
+  const layout={added:[{id:'tree1',what:'tree',x:2,z:3,r:0,s:1}]};
+  const update=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout,base:1}});assert.equal(update.status,200);
+  const placed=await get();assert.equal(placed.version,update.json.version);assert.notEqual(placed.digest,original.digest);
+  const tree=placed.references.find((r:any)=>r.editorId==='tree1');assert.deepEqual(tree.position,[2,3]);
+  const move=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout:{added:[{...layout.added[0],x:9}]},base:placed.version}});assert.equal(move.status,200);
+  const moved=await get();assert.notEqual(moved.digest,placed.digest);assert.deepEqual(moved.references.find((r:any)=>r.id===tree.id).position,[9,3]);
+  const clear=await api(`${url}/layout`,{method:'PUT',token:owner.token,body:{layout:{},base:moved.version}});assert.equal(clear.status,200);
+  assert.ok(!(await get()).references.some((r:any)=>r.id===tree.id));
 });

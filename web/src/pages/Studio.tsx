@@ -1,3 +1,4 @@
+import { ReferenceLibrary } from '../ReferenceLibrary.tsx';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type Asset, type Game, type Playtest, type Team, type Version } from '../api.ts';
 import { auth, playerFor, startPrivyLogin, type Config } from '../auth.ts';
@@ -57,10 +58,10 @@ const rememberClosed = (id: string, answer: string) => { const key = closedKey(i
 
 // Kept outside the page like the wishes are, so an undone answer stays unsaid after a visit elsewhere.
 const takenBackStore = createStore<Record<string, TakenBack>>({});
-type Drawer = 'history' | 'board' | 'test' | 'details' | 'release' | 'code' | 'inspect' | 'edit' | 'assets' | 'token' | 'budget' | 'builders' | 'multiplayer' | 'wishes' | 'community' | null;
+type Drawer = 'history' | 'board' | 'test' | 'details' | 'release' | 'code' | 'inspect' | 'edit' | 'assets' | 'references' | 'token' | 'budget' | 'builders' | 'multiplayer' | 'wishes' | 'community' | null;
 const TRAY = new Set<Drawer>(['history','board','test','assets']);
 const FIX_WORDS = 'Fix the problem I attached without changing anything else.';
-const TITLES: Record<Exclude<Drawer,null>,string> = { history:'History', board:'Wish board', test:'Test my game', details:'Project details', release:'Release', code:'Code', inspect:'Diagnostics & settings', edit:'World editor', assets:'Content library', token:'Token', budget:'Budget', builders:'Builders', multiplayer:'Multiplayer', wishes:'Wishes', community:'Creator community' };
+const TITLES: Record<Exclude<Drawer,null>,string> = { history:'History', board:'Wish board', test:'Test my game', details:'Project details', release:'Release', code:'Code', inspect:'Diagnostics & settings', edit:'World editor', assets:'Content library', references:'Project references', token:'Token', budget:'Budget', builders:'Builders', multiplayer:'Multiplayer', wishes:'Wishes', community:'Creator community' };
 const draftKeyFor=(id:string)=>`buidl.wish-draft:${auth.get().user?.id??'guest'}:${id}`;
 const draftText=(id:string,field:'text'|'constraints')=>{try{const d=JSON.parse(sessionStorage.getItem(draftKeyFor(id))??'null');return typeof d?.[field]==='string'?d[field].slice(0,field==='text'?MAX_WISH:800):'';}catch{return '';}};
 
@@ -627,6 +628,8 @@ export function Studio({ config, id }: { config: Config; id: string }) {
               </>
             ) : drawer === 'inspect' ? (
               <Inspector gameId={id} draft={game.draft} locked={editLocked} data={inspection} lines={lines} playing={playing?.draft} handoff={handoff} onClear={() => setLines([])} onSaved={saved} onAttachSpatial={wishes&&!off ? observation=>{ const stamp=spatialStamp.current; if(stamp.draft!==game.draft||stamp.reload!==reload||Date.now()-stamp.at>2200||playing?.draft!==game.draft||handoff?.status!=='running'){setError('Wait for a fresh observation from the current draft before attaching.');return;} attach({kind:'spatial',observation}); } : undefined} />
+            ) : drawer === 'references' ? (
+              <ReferenceLibrary key={`${id}:${user?.id}`} gameId={id} draft={game.draft} />
             ) : drawer === 'builders' ? (
               <Builders gameId={id} team={team} t={t} revision={game.draft} players={players} onChanged={refreshTeam} />
             ) : drawer === 'token' && owner ? (

@@ -195,6 +195,7 @@ export const api = {
   game: (id: string) => get<Game>(g(id)),
   create: (title: string, template: string) => post<Game>('/api/games', { title, template }),
   remix: (id: string) => post<Game>(`${g(id)}/remix`),
+  references: (id: string) => get<import('../../sdk/game-references.ts').ReferenceIndex>(`${g(id)}/references`),
   code: (id: string) => get<{ version: number; code: string }>(`${g(id)}/code`),
   putCode: async (id: string, code: string, base: number) => (await send(`${g(id)}/code`, { code, base }, 'PUT')).json() as Promise<{ version: number }>,
   settings: async (id: string, tweaks: Record<string, unknown>) =>

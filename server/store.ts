@@ -1,3 +1,5 @@
+import { createReferenceCache } from './reference-index.ts';
+import type { ReferenceIndex } from '../sdk/game-references.ts';
 import { OPEN_WORLD_TEMPLATE } from '../sdk/starting-world.ts';
 // Games and their versions, as plain files:
 //   <data>/games/<id>/game.json, versions.json, v/<n>.js
@@ -242,6 +244,30 @@ export async function readCode(id: string, v: 'draft' | 'live' | number): Promis
   return readFile(codeFile(id, n), 'utf8');
 }
 
+// Version files and the game pointer remain the source of truth. An optional
+// index failure must not turn an already durable save into a failed/surprising retry.
+const referenceCache = createReferenceCache();
+async function refreshReferenceFile(id:string, version:number, code:string) {
+  try { await writeAtomic(path.join(gameDir(id),'references.json'),referenceCache.get(dataDir(),id,version,code).json); }
+  catch { /* repaired from authoritative source on the next access */ }
+}
+
+/** Private, derivative snapshot. The same game lock covers save, rollback and trash. */
+export function gameReferences(id: string, expected?: number): Promise<ReferenceIndex> {
+  return withLock(`game:${id}`, async () => {
+    const game = await mustGet(id);
+    if (expected !== undefined && expected !== game.draft) throw new HttpError(409, 'The draft changed. Refresh its references.');
+    const code = await readFile(codeFile(id, game.draft), 'utf8');
+    const {index,json}=referenceCache.get(dataDir(),id,game.draft,code);
+    const file = path.join(gameDir(id), 'references.json');
+    // The cache is pinned to actual saved source; the file is advisory and
+    // repairable, never the input to retrieval or Genie context.
+    const old=await readFile(file,'utf8').catch(()=>null);
+    if(old!==json)await writeAtomic(file,json);
+    return index;
+  });
+}
+
 export function saveVersion(id: string, code: string, note: string, meta?: { wish: string; summary: string; remember?: string[] }, base?: number, by?: string, restoredFrom?: number): Promise<number> {
   return withLock(`game:${id}`, async () => {
     const game = await mustGet(id);
@@ -264,6 +290,7 @@ export function saveVersion(id: string, code: string, note: string, meta?: { wis
     await writeAtomic(versionsFile(id), JSON.stringify(versions));
     game.draft = n;
     await saveGame(game);
+    await refreshReferenceFile(id,n,code);
     // Metadata no longer refers to these files. Cleanup failure must not turn
     // an already committed version into a reported failed save.
     await Promise.allSettled(pruned.map((old) => rm(codeFile(id, old), { force: true })));
@@ -311,6 +338,8 @@ export function setDraft(id: string, n: number): Promise<void> {
     if (!isVersionNumber(n) || (await resolveVersion(game, n)) === null) throw new HttpError(404, 'No such version');
     game.draft = n;
     await saveGame(game);
+    const code = await readFile(codeFile(id,n),'utf8').catch(() => null);
+    if(code!==null)await refreshReferenceFile(id,n,code);
   });
 }
 
@@ -656,6 +685,7 @@ export function deleteGame(id: string): Promise<void> {
     await mustGet(id);
     await mkdir(path.dirname(trashDir(id)), { recursive: true });
     await rename(gameDir(id), trashDir(id));
+    referenceCache.discard(dataDir(),id);
     // Only now that the game is safely there: without the time, the folder's own is used.
     try {
       const file = path.join(trashDir(id), 'game.json');
