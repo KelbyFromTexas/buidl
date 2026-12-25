@@ -1,3 +1,5 @@
+import { validateSpatial, type SpatialEvidence } from '../../engine/spatial-evidence.js';
+
 // Pure helpers for the two untrusted-ish inputs: the game frame and the wish event stream.
 
 export const MAX_NET_BYTES = 8 * 1024;
@@ -7,6 +9,7 @@ export type Place = { x: number; y: number; z: number; yaw: number };
 export type Inspection = {
   lines: { level: string; text: string }[];
   dropped: number;
+  spatial?: SpatialEvidence | null;
   count: number;
   things: { id: string; x: number; y: number; z: number; state: string }[];
   stats: Record<'fps' | 'ms' | 'calls' | 'triangles' | 'objects' | 'geometries' | 'textures', number>;
@@ -181,6 +184,7 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
         lines: data.lines.slice(0, 30).filter(isObject).map((l) => ({
           level: ['info', 'warn', 'error'].includes(l.level as string) ? (l.level as string) : 'log', text: text(l.text, 500),
         })),
+        spatial: validateSpatial(data.spatial),
         dropped: num(data.dropped),
         count: num(data.count),
         things: data.things.slice(0, 100).filter(isObject).map((t) => ({ id: text(t.id, 60), x: num(t.x), y: num(t.y), z: num(t.z), state: text(t.state, 300) })),

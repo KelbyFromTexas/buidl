@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { readTweaks, SCHEMA, SKIES } from '../../engine/tweaks.js';
 import { api } from './api.ts';
 import type { Inspection } from './protocol.ts';
+import type { SpatialEvidence } from '../../engine/spatial-evidence.js';
 import type { HandoffState } from './GameFrame.tsx';
 import { writeDiagnostic } from './quality-report.ts';
 import './studio-quality.css';
@@ -12,11 +13,11 @@ const NAMES = { speed: 'Walking speed', jump: 'Jump', gravity: 'Gravity', distan
 const WEATHER = ['clear', 'rain', 'snow', 'fog', 'storm'];
 
 /** What the running game reports about itself. All of it comes from game code, so it is only ever shown as text. */
-export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved, playing, handoff }: {
+export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved, playing, handoff, onAttachSpatial }: {
   gameId: string; draft: number; locked: boolean; data: Inspection | null; lines: Line[]; onClear(): void; onSaved(): void;
-  playing?:number; handoff?:HandoffState|null;
+  playing?:number; handoff?:HandoffState|null; onAttachSpatial?: (data:SpatialEvidence)=>void;
 }) {
-  const [tab, setTab] = useState<'performance'|'console'|'things'|'settings'>('settings');
+  const [tab, setTab] = useState<'performance'|'console'|'things'|'settings'|'spatial'>('settings');
   const [filter, setFilter] = useState('');
   const [level,setLevel]=useState('all'),[selection,setSelection]=useState(''),[copied,setCopied]=useState('');
   const [events,setEvents]=useState<{at:number;status:string;revision:number;requested:number}[]>([]);
@@ -44,7 +45,7 @@ export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved
       <header><h3>Diagnostics</h3><span>Draft v{draft}</span></header>
       <dl className="quality-meta"><dt>On screen</dt><dd>{playing===undefined?'Unavailable':'v'+playing}</dd><dt>Candidate</dt><dd>{handoff?'v'+handoff.requested:'Unavailable'}</dd><dt>Handoff</dt><dd>{handoff?.status??'Unavailable'}</dd></dl>
       {handoff?.status==='failed'&&<p className="bad" role="alert">{writeDiagnostic(handoff.error??'Candidate failed')} · previous playable revision v{handoff.revision}</p>}
-      <div className="row wrap" aria-label="Diagnostics views">{(['performance','console','things','settings'] as const).map(t=><button key={t} onClick={()=>{setTab(t);setFilter('');}} aria-pressed={tab===t}>{t==='performance'?'Performance':t==='console'?'Console':t==='things'?'Things':'Settings'}</button>)}</div>
+      <div className="row wrap" aria-label="Diagnostics views">{(['performance','console','things','spatial','settings'] as const).map(t=><button key={t} onClick={()=>{setTab(t);setFilter('');}} aria-pressed={tab===t}>{t==='performance'?'Performance':t==='console'?'Console':t==='things'?'Things':t==='spatial'?'Spatial':'Settings'}</button>)}</div>
       {tab==='performance'&&<><h3>Measured frame stats</h3>{s?<article className="quality-card">
         <p><b className={s.fps<40?'bad':''}>{s.fps} fps</b> · {s.ms} ms/frame</p>
         <p>{s.calls} draw calls · {s.triangles.toLocaleString()} triangles</p>
@@ -63,6 +64,15 @@ export function Inspector({ gameId, draft, locked, data, lines, onClear, onSaved
       {data&&data.count>data.things.length&&<small>Showing first {data.things.length}.</small>}
       <ul className="things">{things.map(t=><li key={t.id}><button className="quiet" aria-pressed={selection===t.id} onClick={()=>setSelection(t.id)}>{writeDiagnostic(t.id)}</button><small>{t.x.toFixed(1)}, {t.y.toFixed(1)}, {t.z.toFixed(1)}</small></li>)}</ul>
       {selected&&<article className="quality-card"><b>{writeDiagnostic(selected.id)}</b><code>{writeDiagnostic(selected.state)}</code></article>}</>}
+      {tab==='spatial'&&<section aria-label="Spatial observations"><h3>Nearby geometry and collision bounds</h3>
+        <p>Actual running draft measurements in world units. A hidden solid can still block movement. Sensors do not block movement. Samples are bounded and exclude player avatars; missing objects are not proof of absence.</p>
+        {data?.spatial?<><p>{data.spatial.objects.length} samples at frame {data.spatial.frame}{data.spatial.truncated?' · partial sample':''}</p>
+        <button disabled={!onAttachSpatial||locked||playing!==draft} onClick={()=>onAttachSpatial?.(data.spatial!)}>Attach spatial observation to wish</button>
+        <ul className="things">{data.spatial.objects.map((r,i)=><li key={i}><b>{r.ref}</b><small>{r.kind}{r.hidden?' · hidden':''} · {r.measured}</small>
+          <small>Size: {r.max.map((v,i)=>(v-r.min[i]).toFixed(3)).join(' × ')}</small>
+          <small>Bounds: {r.min.join(', ')} → {r.max.join(', ')}</small></li>)}</ul>
+        </>:<p className="muted">Waiting for a fresh running-game observation.</p>}
+      </section>}
       <button onClick={()=>void copyReport()}>Copy redacted report</button>{copied&&<p role="status">{copied}</p>}
     </div>
   );
