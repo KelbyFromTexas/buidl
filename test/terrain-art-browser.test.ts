@@ -13,7 +13,7 @@ test('WebGL terrain renders real scanned blend, instanced grass, decals and dist
     const page=await browser.newPage({viewport:{width:640,height:400}});
     const errors:string[]=[],assets=new Set<string>();
     page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'||/WebGL.*(?:INVALID|incomplete)|THREE.WebGLProgram/i.test(m.text()))errors.push(m.text());});
-    const files=['large-world.js','large-world-regions.js','terrain-blend.js','streamed-vegetation.js','decals.js','scanned-surfaces.js','curated-assets.js','curated-assets-catalog.js','assets.js','texture-stream.js'];
+    const files=['large-world.js','large-world-regions.js','terrain-blend.js','streamed-vegetation.js','materials.js','decals.js','scanned-surfaces.js','curated-assets.js','curated-assets-catalog.js','assets.js','texture-stream.js'];
     const ids=new Set(CURATED_ASSETS.filter(x=>x.kind==='texture').map(x=>x.assetId));
     await page.route('**/*',async route=>{
       const u=new URL(route.request().url());
