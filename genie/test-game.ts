@@ -15,10 +15,11 @@ import { frameCsp } from '../server/csp.ts';
 import { reviewScreenshots, parseSceneCraft, type SceneCraft } from './visual-review.ts';
 import type { VisualReport } from './visual-review.ts';
 import { preflightSource } from './preflight.ts';
+import { assessQA, exploratoryChecks, qaStart, readQA, type AutonomousQAReport, type QAAction, type QAProbe } from './autonomous-qa.ts';
 
 export type Stats = { seconds: number; fps: number; calls: number; triangles: number };
-export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport; visual?: VisualReport; visualEvidence?: { opening?: Buffer; progress?: Buffer } };
-type Options = { visual?: boolean; gameplay?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; /** A small JPEG in place of a PNG: some model providers charge for a picture by its size. */ small?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
+export type TestResult = { ok: boolean; errors: string[]; screenshot?: Buffer; stats?: Stats; gameplay?: GameplayReport; autonomousQA?: AutonomousQAReport; visual?: VisualReport; visualEvidence?: { opening?: Buffer; progress?: Buffer } };
+type Options = { visual?: boolean; gameplay?: boolean; autonomousQA?: boolean; signal?: AbortSignal; timeoutMs?: number; quick?: boolean; /** A small JPEG in place of a PNG: some model providers charge for a picture by its size. */ small?: boolean; bot?: number; seed?: number; viewport?: { width: number; height: number } };
 
 const ROOT = path.join(import.meta.dirname, '..');
 const ENGINE = path.join(ROOT, 'engine');
@@ -92,7 +93,7 @@ const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
 };
 
-export async function serve(route: Route, code: string, frameHtml: string, blocked: (url: string) => void): Promise<void> {
+export async function serve(route: Route, code: string, frameHtml: string, blocked: (url: string) => void, observeFramedWorld=false): Promise<void> {
   const url = new URL(route.request().url());
   if (url.origin === GAME) {
     const cors = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
@@ -129,7 +130,18 @@ export async function serve(route: Route, code: string, frameHtml: string, block
     }
     if (file) {
       const body = await readFile(file).catch(() => null);
-      if (body) return route.fulfill({ body, contentType: MIME[path.extname(file)] ?? 'application/octet-stream', headers: cors });
+      if (body) {
+        // In the isolated two-player QA host only, expose the already-created
+        // world to its read-only probe. The normal frame hides this debug field
+        // when framed. Do not change production engine modules or the test
+        // query that would disable multiplayer.
+        if(observeFramedWorld && p==='/engine/client.js'){
+          const source=body.toString('utf8'), marker='if (test) status.world = world;';
+          if(source.split(marker).length!==2){blocked('Could not instrument isolated replica observer');return route.fulfill({status:500,body:'',headers:cors});}
+          return route.fulfill({body:source.replace(marker,'status.world = world;'),contentType:MIME['.js']!,headers:cors});
+        }
+        return route.fulfill({ body, contentType: MIME[path.extname(file)] ?? 'application/octet-stream', headers: cors });
+      }
       blocked(`${p} (no such file)`);
       return route.fulfill({ status: 404, body: '', headers: cors });
     }
@@ -215,8 +227,9 @@ export async function testGame(code: string, opts: Options = {}): Promise<TestRe
   const preflight=preflightSource(code,evidence);
   if(preflight.length)return {ok:false,errors:preflight};
   let steps: PlaytestStep[] | undefined;
+  let qaProbes: QAProbe[] | undefined;
   if (evidence) {
-    try { steps = readPlaytest(code); }
+    try { steps = readPlaytest(code); if(opts.autonomousQA!==false&&(!opts.viewport||opts.viewport.width>TOUCH_WIDTH))qaProbes=readQA(code); }
     catch (error) { return { ok: false, errors: [String((error as Error).message).slice(0, 600)] }; }
   }
   if (isRemote()) { const { signal, ...rest } = opts; return remote<TestResult>('test', { code, opts: rest }, signal); }
@@ -226,7 +239,7 @@ export async function testGame(code: string, opts: Options = {}): Promise<TestRe
   try {
     opts.signal?.throwIfAborted();
     browser = await takeBrowser();
-    return await run(browser, code, frameHtml, opts, evidence, steps);
+    return await run(browser, code, frameHtml, opts, evidence, steps, qaProbes);
   } finally {
     if (browser) await bounded(browser.close(), 10_000).catch(() => {});
     release();
@@ -286,7 +299,7 @@ async function takeBrowser(): Promise<Browser> {
   return browser?.isConnected() ? browser : launch();
 }
 
-async function run(browser: Browser, code: string, frameHtml: string, opts: Options, evidence: boolean, steps?: PlaytestStep[]): Promise<TestResult> {
+async function run(browser: Browser, code: string, frameHtml: string, opts: Options, evidence: boolean, steps?: PlaytestStep[], qaProbes?: QAProbe[]): Promise<TestResult> {
   const errors = new Set<string>();
   const note = (text: string) => {
     if (errors.size < MAX_ERRORS) errors.add(text.trim().slice(0, 600));
@@ -490,6 +503,55 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     }
   };
 
+  // Separate from the four-step gameplay contract: location-aware routes capture
+  // trajectory samples during held key combinations, never move or modify the game directly.
+  const doQA = evidence && !touch && opts.autonomousQA !== false && (!!qaProbes || opts.autonomousQA === true);
+  const qaChecks: GameplayCheck[] = [];
+  let qaSamples=0,qaActions=0;
+  const heldKeys=new Set<string>();
+  const releaseKeys=async()=>{
+    for(const k of heldKeys){await page.keyboard.up(k).catch(()=>{});heldKeys.delete(k);}
+  };
+  const traceAction=async(action:QAAction,trace:GameplaySnapshot[])=>{
+    if(qaActions>=12)return;
+    qaActions++;
+    try{
+      for(const key of action.keys){await page.keyboard.down(key);heldKeys.add(key);}
+      // Sample while the movement is happening, not solely at its end.
+      const slices=Math.ceil(action.holdMs/125);
+      for(let i=0;i<slices;i++){
+        await sleep(action.holdMs/slices);
+        const s=await sample();if(s&&trace.length<72){trace.push(s);qaSamples++;}
+      }
+    }finally{await releaseKeys();}
+    if(action.settleMs){await sleep(action.settleMs);const s=await sample();if(s&&trace.length<72){trace.push(s);qaSamples++;}}
+  };
+  const autonomous=async()=>{
+    if(!doQA)return;
+    if(qaProbes){
+      for(const p of qaProbes){
+        const start=await sample();
+        if(start)qaSamples++;
+        const trace:GameplaySnapshot[]=[];
+        if(qaStart(p,start)){
+          for(const action of p.actions){await traceAction(action,trace);await look();if((probe as Probe)?.status!=='running')break;}
+        }
+        qaChecks.push(assessQA(p,start,trace));
+        if((probe as Probe)?.status!=='running')break;
+      }
+    }else{
+      const trace:GameplaySnapshot[]=[];
+      const start=await sample();if(start){trace.push(start);qaSamples++;}
+      for(const action of [
+        {keys:['KeyW'],holdMs:400,settleMs:100},
+        {keys:['KeyW','Space'],holdMs:400,settleMs:250},
+        {keys:['KeyD'],holdMs:400,settleMs:100},
+        {keys:['KeyE'],holdMs:120,settleMs:100},
+      ]){await traceAction(action,trace);await look();if((probe as Probe)?.status!=='running')break;}
+      qaChecks.push(...exploratoryChecks(trace));
+    }
+  };
+
   const play = async () => {
     await page.goto(`${GAME}/frame?g=testgame00&v=draft&test=1`, { waitUntil: 'commit', timeout: BOOT_MS });
     const bootBy = Date.now() + BOOT_MS;
@@ -506,6 +568,8 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     await captureFrame('opening');
     await sample();
     await scripted();
+    if ((probe as Probe)?.status !== 'running') return;
+    await autonomous();
     if ((probe as Probe)?.status !== 'running') return;
 
     // a small edit gets a shorter run
@@ -606,12 +670,13 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     await captureFrame('opening');
     await sample();
     await scripted();
+    if ((probe as Probe)?.status === 'running') await autonomous();
     if ((probe as Probe)?.status === 'running') await wander(opts.bot!);
   } : null;
 
   let froze = false;
   try {
-    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0) + (opts.visual ? 64_000 : 0), opts.signal);
+    await bounded((bot ?? play)(), opts.timeoutMs ?? TIMEOUT_MS + (opts.bot ?? 0) * 1000 + (steps ? 8_000 : 0) + (doQA ? 12_000 : 0) + (opts.visual ? 64_000 : 0), opts.signal);
   } catch (err) {
     opts.signal?.throwIfAborted();
     if (err instanceof TimedOut || (err as Error).name === 'TimeoutError') froze = true;
@@ -619,6 +684,7 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
   } finally {
     // on every way out, so that no finger is left on the glass
     await bounded(liftAll(), 2000).catch(() => {});
+    await bounded(releaseKeys(), 2000).catch(() => {});
   }
 
   if (!froze) {
@@ -643,9 +709,14 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     for (const step of steps.slice(checks.length)) checks.push({ name:step.name,status:'unverified',detail:'Not reached due to an earlier runtime error or timeout.' });
     for (const c of checks) if (c.status !== 'passed') note(`Gameplay ${c.status}: ${c.name}: ${c.detail}`);
   }
+  if(doQA&&qaProbes){
+    for(const p of qaProbes.slice(qaChecks.length))qaChecks.push({name:p.name,status:'unverified',detail:'Not reached due to an earlier runtime error or timeout.'});
+    for(const c of qaChecks)if(c.status==='failed')note('Autonomous QA failed: '+c.name+': '+c.detail);
+  }
+  const autonomousQA:AutonomousQAReport|undefined=doQA?{version:1,contract:!!qaProbes,samples:qaSamples,actions:qaActions,checks:qaChecks}:undefined;
   const phoneLine = touch && evidence ? phoneControls(phoneKeys(code, seenButtons), { stick: stickUsed, buttons: pressedButtons.size }) : undefined;
   const gameplay = evidence ? summarizeGameplay(samples, checks, phoneLine) : undefined;
   opts.signal?.throwIfAborted();
   const visual = opts.visual ? reviewScreenshots([{ phase: 'opening', image: opening }, { phase: 'progress', image: progress }],sceneCraft) : undefined;
-  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, visual, ...(opts.visual ? {visualEvidence:{opening,progress}} : {}) };
+  return { ok: errors.size === 0, errors: [...errors], screenshot, stats, gameplay, autonomousQA, visual, ...(opts.visual ? {visualEvidence:{opening,progress}} : {}) };
 }

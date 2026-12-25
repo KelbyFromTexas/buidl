@@ -1,5 +1,6 @@
 /** A wish cannot turn a failed objective check into an unverified smoke test by deleting it. */
 import { readPlaytest } from './gameplay-playtest.ts';
+import { readQA, type AutonomousQAReport } from './autonomous-qa.ts';
 import type { GameplayReport, PlaytestStep } from './gameplay-playtest.ts';
 import type { TestResult } from './test-game.ts';
 import { withoutFrameRate } from './professional-skills.ts';
@@ -9,12 +10,25 @@ function read(code: string): { steps?: PlaytestStep[]; error?: string } {
   catch (error) { return { error: (error as Error).message }; }
 }
 
+export const MAX_AUTONOMOUS_QA_FAILED_CANDIDATES = 3; // initial plus at most two failed revisions
+
+function readProbes(code: string) {
+  try { return { probes: readQA(code) }; }
+  catch (error) { return { error: (error as Error).message }; }
+}
+
 /** Per wish, not per test/profile. Legacy games may still be observed without a contract.
  * Once a valid contract exists, keep a contract. Failed assertion names are sticky within
  * the repair run; changing inputs/timing/expectation for the intended game is still possible.
  * This is a regression guard, not independent verification of arbitrary gameplay semantics. */
 export function createCandidateQualityGate(base: string) {
   let required = !!read(base).steps;
+  let qaRequired = !!readProbes(base).probes;
+  // Once a real scenario fails its name and normalized declaration are
+  // sticky for this repair run, including provider/model fallback. The
+  // mechanics should change, not the reproduction steps or target.
+  const failedProbes = new Map<string, string>();
+  const qaFailures = new Set<string>();
   let actionRequired = false;
   let visualRequired = false;
   let sliceRequired = false;
@@ -36,7 +50,21 @@ export function createCandidateQualityGate(base: string) {
     const names = new Set(steps.map(step => step.name));
     return [...failedNames].filter(name => !names.has(name)).map(name => `Retain the failed gameplay assertion ${JSON.stringify(name)} during repair; deleting it is not a fix.`);
   };
+  const probeErrors = (candidate: string) => {
+    const {probes,error}=readProbes(candidate);
+    if(error)return [error];
+    if(qaRequired&&!probes)return ['A declared autonomous QA contract is required for this build. Removing the probes is not a repair.'];
+    const current=new Map((probes??[]).map(p=>[p.name,JSON.stringify(p)]));
+    const errors:string[]=[];
+    for(const [name,original] of failedProbes){
+      if(!current.has(name))errors.push(`Retain the failed autonomous QA probe ${JSON.stringify(name)} during repair; deleting it is not a fix.`);
+      else if(current.get(name)!==original)errors.push(`Keep the failed autonomous QA probe ${JSON.stringify(name)} unchanged during repair; fix the actual mechanic instead of changing its reproduction or target.`);
+    }
+    return errors;
+  };
   return {
+    /** The repair limit follows the wish across builders and provider fallback. */
+    qaRepairBudgetExhausted(){return qaFailures.size>=MAX_AUTONOMOUS_QA_FAILED_CANDIDATES;},
     /** Additional failed test profiles remain required if the provider changes within this wish. */
     requiredProfiles() { return profiles; },
     /** One visual repair allowance follows the wish across provider/model fallback. */
@@ -46,15 +74,32 @@ export function createCandidateQualityGate(base: string) {
     requireVisualReview() { visualRequired = true; },
     requireVerticalSlice() { required = true; actionRequired = true; sliceRequired = true; },
     /** Used to invalidate older passing candidates when a later attempt reveals an additional check. */
-    sourceDiagnostics(candidate:string):string[]{ const {steps,error}=read(candidate);return sourceErrors(steps,error); },
+    sourceDiagnostics(candidate:string):string[]{ const {steps,error}=read(candidate);return [...sourceErrors(steps,error),...probeErrors(candidate)]; },
     acceptsSource(candidate: string): boolean {
       const { steps, error } = read(candidate);
-      return !sourceErrors(steps, error).length;
+      return !sourceErrors(steps,error).length&&!probeErrors(candidate).length;
     },
-    check(candidate: string, result: TestResult): TestResult {
+    check(candidate: string, result: TestResult, checkDesktopQA = true): TestResult {
       const { steps, error } = read(candidate);
       if (steps) required = true;
-      const errors = sourceErrors(steps, error);
+      const {probes}=readProbes(candidate);
+      if(probes)qaRequired=true;
+      const errors = [...sourceErrors(steps,error), ...probeErrors(candidate)];
+      if(checkDesktopQA&&probes){
+        const qa=result.autonomousQA;
+        for (const probe of probes) {
+          // Declared observations are the final entries in declaration order;
+          // generic exploration never substitutes for an explicit failed probe.
+          const observed=qa?.contract ? qa.checks.slice(-probes.length).find(c=>c.name===probe.name) : undefined;
+          if(observed?.status==='failed'){
+            if(!failedProbes.has(probe.name))failedProbes.set(probe.name,JSON.stringify(probe));
+            // Repeating identical source does not consume a distinct repair.
+            if(qaFailures.size<MAX_AUTONOMOUS_QA_FAILED_CANDIDATES)qaFailures.add(candidate);
+          }
+          if(result.ok&&observed?.status!=='passed')
+            errors.push(`Autonomous QA probe ${JSON.stringify(probe.name)} did not pass (${observed?.status??'not observed'}).`);
+        }
+      }
       if (visualRequired && result.ok) {
         const visual = result.visual;
         if (!visual || visual.method !== 'screenshot-pixels' || visual.frames.length !== 2 || visual.status === 'unverified')
@@ -76,6 +121,14 @@ export function createCandidateQualityGate(base: string) {
       return errors.length ? { ...result, ok: false, errors: [...new Set([...result.errors, ...errors])].slice(0, 12) } : result;
     },
   };
+}
+
+/** A short status deliberately excludes game-authored strings and avoids
+ * declaring the bounded observed scenes a full playthrough. */
+export function autonomousQAStatus(report:AutonomousQAReport):string {
+  const checks=report.checks;
+  const passed=checks.filter(c=>c.status==='passed').length,failed=checks.filter(c=>c.status==='failed').length;
+  return `Autonomous QA: ${passed} observed, ${failed} failed, ${checks.length-passed-failed} unverified; ${report.actions} input actions. ${report.contract?'Includes declared probes; not a full playthrough.':'Exploration only; no declared geometry probe.'}`;
 }
 
 /** User-facing evidence without raw strings or state labels authored by game code. */
@@ -119,7 +172,9 @@ export function requiresVisualReview(wish: string): boolean {
 
 /** Infrastructure can be slow. One additional exact-source probe is allowed, never acceptance without evidence. */
 export function transientValidation(result: TestResult): boolean {
+  if(result.gameplay?.checks.some(c=>c.status==='failed')||result.autonomousQA?.contract&&result.autonomousQA.checks.some(c=>c.status==='failed'))return false;
   return !result.ok&&(result.errors.some(e=>e.startsWith('Game preview validation timed out;'))||
     result.visual?.status==='unverified'||
-    !!result.gameplay?.checks.some(c=>c.status==='unverified'&&!result.gameplay?.checks.some(f=>f.status==='failed')));
+    !!result.gameplay?.checks.some(c=>c.status==='unverified'&&!result.gameplay?.checks.some(f=>f.status==='failed'))||
+    !!result.autonomousQA?.contract&&result.autonomousQA.checks.some(c=>c.status==='unverified')&&!result.autonomousQA.checks.some(c=>c.status==='failed'));
 }

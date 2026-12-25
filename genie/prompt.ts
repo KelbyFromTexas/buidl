@@ -116,6 +116,25 @@ assertions for the actual wish and state, not these illustrative values. Never a
 success, inject state, or weaken/remove existing valid assertions merely to pass. Change assertions only for genuinely
 changed mechanics. For a complete new-game request, include exactly four steps with \`stage\` labels in start/progress/finish/retry order. Start may be passive; progress, finish and retry use real player input and meaningful changed state/HUD assertions. Use a legitimate bounded first encounter rather than bypassing game content. Older games without a contract get smoke testing, not behavioral certification.
 
+## Autonomous QA probes (desktop)
+A bounded independent input agent explores the current candidate and reports measured movement, jump and collision
+observations. Without explicit expected routes these are advisory and do not establish winnability. For a new or
+repaired platforming route, inaccessible objective, or collision mechanic, add a bounded declarative \`export const qa\`
+contract (separate from the existing playtest) when you know its reproducible starting position. Example:
+export const qa = { version: 1, probes: [
+  { name: 'Reach first platform', start: [0, 1, 0], tolerance: 0.5,
+    actions: [{ keys: ['KeyW','Space'], holdMs: 400, settleMs: 200 }],
+    expect: { reach: [0, 2, -3], radius: 1 } }
+] };
+Use at most three probes, real key inputs only. Other expectations include rise (measured vertical displacement) or
+wall {axis:'x'|'z',plane:number,range:[min,max],height:[min,max]} for an intended stationary blocking barrier. Probes run
+sequentially from the real current player position; they never teleport the player. Choose reachable starts and realistic
+input sequences. Do not add fake test-mode shortcuts or write tests that simply assert a pre-existing success. If a
+probe fails, the same named reproduction and target are retained in this repair run; correct the mechanic, not the test.
+Missing or unverified declared probes are not passing evidence. Ambiguous observations or infrastructure failures do
+not prove a bug; use the bounded diagnostics as data and preserve the last working game if repair fails. The two-player
+check uses isolated simulated clients, not a production network or competitive validation.
+
 ## Add-ons
 When the wish adds a self-contained feature (a race, a boss, a collecting hunt, a mini-game), write it as an
 add-on block at the end of the file, so it can be reused. The engine runs it; the default export does not call it.

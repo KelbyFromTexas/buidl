@@ -6,9 +6,10 @@ import { compute, modelClient } from './compute.ts';
 import { openRouterKey } from './openrouter.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
-import { createCandidateQualityGate, gameplayStatus } from './candidate-quality.ts';
+import { createCandidateQualityGate, gameplayStatus, autonomousQAStatus } from './candidate-quality.ts';
 import { describeVisualReview } from './visual-review.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
+import { describeAutonomousQA } from './autonomous-qa.ts';
 import { FALLBACK_MODEL, isDown } from './cost.ts';
 import { learn, library } from './library.ts';
 import { meter } from './metrics.ts';
@@ -157,12 +158,13 @@ export async function grantWish(o: WishInput, deps: {
     async function verifyReuse(candidate: string) {
       o.onEvent({ type: 'status', text: 'Checking the reusable game code before applying...' });
       signal.throwIfAborted();
-      const checked = quality.check(candidate, preflight(candidate)??await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, visual })));
+      const checked = quality.check(candidate, preflight(candidate)??await run.time('test', () => tester(candidate, { signal, quick: false, gameplay: true, autonomousQA:true, visual })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
+      if (checked.autonomousQA) o.onEvent({type:'status',text:autonomousQAStatus(checked.autonomousQA)});
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) {
-        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeVisualReview(checked.visual)].join('\n').slice(0, 4000);
+        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeAutonomousQA(checked.autonomousQA), describeVisualReview(checked.visual)].join('\n').slice(0, 4000);
         o.onEvent({ type: 'status', text: 'Reusable candidate did not pass validation. Building from the previous version.' });
       }
       return checked.ok;
@@ -254,7 +256,7 @@ export async function grantWish(o: WishInput, deps: {
       let assembled: string;
       try { assembled = assemble(candidate); }
       catch (error) { return { ok: false, errors: [`Unable to preserve editor layout/settings: ${(error as Error).message}`] }; }
-      const checked = preflight(assembled) ?? await tester(assembled, { ...opts, quick: false, gameplay: true, visual });
+      const checked = preflight(assembled) ?? await tester(assembled, { ...opts, quick: false, gameplay: true, autonomousQA: opts?.autonomousQA??!opts?.viewport, visual });
       if (checked.ok) testedSources.add(assembled);
       return checked;
     };
@@ -280,7 +282,7 @@ export async function grantWish(o: WishInput, deps: {
       result = await build(model);
     } catch (err) {
       // with no tester, another model could only write code that nothing can check
-      if (signal.aborted || err instanceof BudgetError || o.purse?.empty() || isResting(err)) throw err;
+      if (signal.aborted || err instanceof BudgetError || o.purse?.empty() || isResting(err) || quality.qaRepairBudgetExhausted()) throw err;
       if (model && (err instanceof GenieError || isDown(err))) {
         run.m.route = 'fast>deep'; // the small model could not: hand it to the large one
         o.onEvent({ type: 'status', text: 'Escalating to a more capable builder…' });
@@ -295,14 +297,19 @@ export async function grantWish(o: WishInput, deps: {
     const written = result.code; // as the model wrote it, which is what a repair works on
     result.code = assemble(result.code);
     if (!testedSources.has(result.code)) {
-      const checked = quality.check(result.code, preflight(result.code)??await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, visual })));
+      const checked = quality.check(result.code, preflight(result.code)??await run.time('test', () => tester(result.code, { signal, quick: false, gameplay: true, autonomousQA:true, visual })));
       signal.throwIfAborted();
       o.onEvent({ type: 'test', ok: checked.ok, errors: checked.errors });
+      if (checked.autonomousQA) o.onEvent({type:'status',text:autonomousQAStatus(checked.autonomousQA)});
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) throw new GenieError('The final assembled game did not pass verification. Your game was not changed.');
     }
     // Every game is multiplayer, so new code is tried with company too. Nothing found here loses what passed alone.
     let faulty = false;
+    if(duo&&!result.partial&&left()<DUO_NEEDS_MS){
+      if(requiredGameplay)faulty=true;
+      o.onEvent({type:'status',text:'Not enough time remains for the two-player check; multiplayer evidence is unverified.'});
+    }
     if (duo && !result.partial && left() >= DUO_NEEDS_MS) {
       o.onEvent({ type: 'status', text: 'Trying it with two players...' });
       // The game's own faults, none, or null when the check could not be made.
@@ -313,7 +320,9 @@ export async function grantWish(o: WishInput, deps: {
           const seen = await run.time('test', () => duo(candidate, 8, limit));
           o.signal?.throwIfAborted();
           const faults = seen.errors.filter((e) => /^Player [12]:/.test(e));
-          return faults.length ? faults : seen.ok ? [] : null;
+          if(seen.sync?.status==='failed')faults.push('Two-player synchronization: '+seen.sync.detail.slice(0,400));
+          if(seen.sync)o.onEvent({type:'status',text:'Two-player synchronization: '+(seen.sync.status==='passed'?'observed':seen.sync.status==='failed'?'failed':'unverified')+'.'});
+          return faults.length ? faults : seen.ok&&seen.sync?.status!=='unverified' ? [] : null;
         } catch {
           o.signal?.throwIfAborted();
           return null;
@@ -325,7 +334,7 @@ export async function grantWish(o: WishInput, deps: {
         try {
           const fixed = await runApiWish(
             { ...input, code: written, wish: noteInWish(o.wish, block), candidateDiagnostics: '' },
-            { ...bought(), client, test, model: builtWith, quality: createCandidateQualityGate(written), maxTurns: REPAIR_TURNS },
+            { ...bought(), client, test, model: builtWith, quality, maxTurns: REPAIR_TURNS },
           );
           o.signal?.throwIfAborted();
           const full = assemble(fixed.code);
@@ -339,8 +348,13 @@ export async function grantWish(o: WishInput, deps: {
         }
       };
       const faults = await company(result.code);
-      if (!faults) o.onEvent({ type: 'status', text: 'The two-player check could not finish, so please try it with a friend.' });
+      if (!faults) {
+        if(requiredGameplay)faulty=true; // don't cache a full build with unobserved multiplayer evidence
+        o.onEvent({ type: 'status', text: 'The two-player check could not finish, so please try it with a friend.' });
+      }
       else if (faults.length) {
+        const mandatoryRepair=requiredGameplay||faults.some(f=>f.startsWith('Two-player synchronization:'));
+        if(mandatoryRepair)kept=null; // no deadline fallback to the version just proven broken in company
         // the page reads a failed test as "trying again", so it is only said when that is true
         let fixed: string | null = null;
         if (client && !o.purse?.empty() && left() >= REPAIR_NEEDS_MS) {
@@ -348,6 +362,13 @@ export async function grantWish(o: WishInput, deps: {
           fixed = await repair(client, faults);
         } else o.onEvent({ type: 'status', text: 'With two players it showed an error.' });
         faulty = !fixed;
+        // A known synchronization failure or a required full/gameplay build
+        // cannot be accepted as ready when bounded repair fails. Older minor
+        // wishes retain the existing solo-working result with a heads-up.
+        if(!fixed&&mandatoryRepair) {
+          kept=null;
+          throw new GenieError('The multiplayer checks could not pass after the available repair attempts. Your previous game was not changed.');
+        }
         if (fixed) o.onEvent({ type: 'test', ok: true, errors: [] });
         result = fixed ? { ...result, code: fixed } : { ...result, summary: result.summary + HEADS_UP };
       }
@@ -406,12 +427,13 @@ export const cover = async (code: string) => (await testGame(code, { quick: true
 /** A bot plays the game for a while. No model is used. */
 export async function playtest(code: string, signal?: AbortSignal, spec?: { mode: 'solo' | 'duo' | 'mobile'; seed: number }) {
   if (spec?.mode === 'duo') return { ...(await testDuo(code, 8, signal)), screenshot: undefined, stats: undefined };
-  const solo = await testGame(code, { gameplay: true, bot: 20, seed: spec?.seed ?? Date.now() % 100000 + 1, signal, ...(spec?.mode === 'mobile' ? { viewport: { width: 390, height: 844 } } : {}) });
+  const observed = await testGame(code, { gameplay: true, autonomousQA:spec?.mode!=='mobile', bot: 20, seed: spec?.seed ?? Date.now() % 100000 + 1, signal, ...(spec?.mode === 'mobile' ? { viewport: { width: 390, height: 844 } } : {}) });
+  const solo = createCandidateQualityGate(code).check(code,observed,spec?.mode!=='mobile');
   if (spec) return solo;
   if (!solo.ok) return solo;
   // only a game that works alone is worth trying with company
   const duo = await testDuo(code, 8, signal);
-  return { ...solo, ok: duo.ok, errors: duo.errors.map((e) => `With two players: ${e}`) };
+  return { ...solo, ok: duo.ok, sync: duo.sync, errors: duo.errors.map((e) => `With two players: ${e}`) };
 }
 
 /** Keeps internal details (paths, request ids, account messages) out of what players see. */
