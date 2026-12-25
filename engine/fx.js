@@ -9,6 +9,9 @@ import { createRoomSmoke } from './room-smoke.js';
 const MAX_INSTANCES = 4000;
 
 export function createFx(world) {
+  world.lightProbes = [];
+  world.meadows = []; // grass the card places, see kit.meadow
+  world.horizon = null; // far land, see largeWorld.build({ horizon })
   const { THREE } = world;
   const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
   const vec = (at = [0, 0, 0]) => (Array.isArray(at) ? new THREE.Vector3(...at) : at.clone());
@@ -29,6 +32,8 @@ export function createFx(world) {
     const geometry = new THREE.PlaneGeometry(size, size, edges, edges).rotateX(-Math.PI / 2);
     const material = realistic ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: 0.12, metalness: 0 })
       : new THREE.MeshPhongMaterial({ color, transparent: true, opacity, shininess: 90, specular: 0x91b1bd });
+    // Same colours as usual, but leaves 0 in the alpha of the picture, which mirror.js takes for water.
+    if (THREE.WebGPURenderer) Object.assign(material, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor });
     const over = world.skyMesh?.material.uniforms;
     const above = sky !== undefined || !over ? new THREE.Color(sky ?? 0xa9cde8) : over.horizon.value.clone().lerp(over.top.value, 0.4);
     describe(material, 'water', { wave: { value: num(wave, 0.18) }, time: waterTime, ripples: { value: num(ripples, 0) }, mirror: { value: num(mirror, 0) }, sky: { value: above } });
@@ -155,12 +160,28 @@ export function createFx(world) {
   }
 
   return { water, waterEffects, shallowWater, roomSmoke, emitter, impact, trail, light, lod, instances, pixelTexture, sprite, tilemap,
-    dispose() { waterEffects.dispose(); shallowWater.dispose(); roomSmoke.dispose(); disposeParticles(); for (const stop of surfaces) stop(); },
+    dispose() { waterEffects.dispose(); shallowWater.dispose(); roomSmoke.dispose(); disposeParticles(); for (const stop of surfaces) stop(); world.lightProbes.length=0; },
+    /** Bounced light for a box of the world, WebGPU only. Call it in setup, after the lamps and walls are there. */
+    probes({ at = [0, 1.5, 0], size = [12, 3, 12], spacing = 2, strength = 1 } = {}) {
+      if (world.lightProbes.length >= 4) throw new RangeError('At most 4 boxes of light probes');
+      const three = (v, or, low, high) => or.map((d, i) => Math.min(high, Math.max(low, num(v?.[i], d))));
+      size = three(size, [12, 3, 12], 1, 200); spacing = Math.min(20, Math.max(0.5, num(spacing, 2)));
+      while (size.reduce((n, s) => n * Math.max(1, Math.round(s / spacing)), 1) > 1500) spacing *= 1.1;
+      const wish = { at: three(at, [0, 1.5, 0], -1e5, 1e5), size, spacing, strength: Math.min(4, Math.max(0, num(strength, 1))), version: 0,
+        /** After walls or lamps have changed. */
+        bake() { wish.version++; },
+        stop() { const i = world.lightProbes.indexOf(wish); if (i >= 0) world.lightProbes.splice(i, 1); } };
+      world.lightProbes.push(wish);
+      return wish;
+    },
     /** Screen effects, drawn by the browser only. */
-    post({ bloom = 0.35, threshold = 1.1 } = {}) {
+    post({ bloom = 0.35, threshold = 1.1, occlusion = 0, bounce = 0, reflect = 0, haze = 0, hazeTop = 60 } = {}) {
       bloom = num(bloom, 0.35);
       threshold = num(threshold, 1.1);
-      if (world.postEffects?.bloom !== bloom || world.postEffects?.threshold !== threshold) world.postEffects = { bloom, threshold };
+      const within = (v, high) => Math.min(high, Math.max(0, num(v, 0)));
+      const next = { bloom, threshold, occlusion: within(occlusion, 1), bounce: within(bounce, 3), reflect: within(reflect, 1), haze: within(haze, 1), hazeTop: num(hazeTop, 60) };
+      const now = world.postEffects;
+      if (!now || Object.keys(next).some((k) => now[k] !== next[k])) world.postEffects = next;
     },
   };
 }

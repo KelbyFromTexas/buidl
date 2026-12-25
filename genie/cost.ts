@@ -8,10 +8,15 @@ const PRICES: [RegExp, number, number, number][] = [
   [/haiku/, 0.1, 0.5, 0.01],
   [/sonnet/, 2, 10, 0.1],
   [/opus/, 4, 20, 0.2],
+  [/deepseek-v4\.1-flash/, 0.3, 1.2, 0.02], // many hosts, from $0.02 to this: DeepSeek's own price, and a dear cache
   [/.*/, 8, 40, 0.4], // unknown: assume dear, so the cap errs on the safe side
 ];
 
-export function price(model: string, u: Usage): number {
+/** With GENIE_OPENROUTER_MODEL every call bought from OpenRouter goes to that one model. An account on its own Claude plan is not touched. */
+export const boughtModel = (model: string) => (process.env.GENIE_OPENROUTER_KEY?.trim() && process.env.GENIE_OPENROUTER_MODEL?.trim()) || model;
+
+export function price(asked: string, u: Usage): number {
+  const model = boughtModel(asked);
   const [, input, output, read] = PRICES.find(([name]) => name.test(model))!;
   return (u.input * input + u.output * output + u.cacheRead * read) / 1e6;
 }

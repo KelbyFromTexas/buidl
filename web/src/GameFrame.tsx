@@ -1,4 +1,4 @@
-import { gpuQuery } from './webgpu.ts';
+import { gpuFailed, gpuQuery, gpuReady, gpuSelectionReady } from './webgpu.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { auth, type User } from './auth.ts';
 import { api, ApiError } from './api.ts';
@@ -84,6 +84,16 @@ function tellOwner(gameId: string, version: number, words: string) {
  * Everything coming out of the frame is untrusted; remount (change `key`) to reload the game.
  */
 export function GameFrame(props: GameFrameProps) {
+  const [rendererSelected, setRendererSelected] = useState(gpuSelectionReady);
+  useEffect(() => {
+    if (rendererSelected) return;
+    let cancelled = false;
+    void gpuReady.then(() => { if (!cancelled) setRendererSelected(true); });
+    return () => { cancelled = true; };
+  }, [rendererSelected]);
+  // Delay only the first iframe, not application loading. Its renderer stays
+  // fixed even if the browser later reports a different adapter.
+  if (!rendererSelected) return <div role="status" aria-live="polite">Preparing graphics…</div>;
   return props.version === 'draft' && Number.isSafeInteger(props.draftRevision) && props.draftRevision! > 0
     ? <DraftHandoffFrame {...props} draftRevision={props.draftRevision!} places={places} />
     : <LegacyGameFrame {...props} />;
@@ -93,7 +103,7 @@ function LegacyGameFrame(props: GameFrameProps) {
   const { gameOrigin, gameId, version, draftKey } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const loads = useRef(0);
-  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'save-error'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'running' | 'stuck' | 'left' | 'frozen' | 'graphics' | 'save-error'>('loading');
   const [online, setOnline] = useState(true);
   const [seat, setSeat] = useState<SeatView>(null); // waiting for a place in a full room
   const full = seat !== null;
@@ -114,12 +124,12 @@ function LegacyGameFrame(props: GameFrameProps) {
   const [badge, setBadge] = useState('');
   const [news, setNews] = useState('');
   const [publicOpen, setPublicOpen] = useState(false); // a full private room has a public game beside it
-  const stop = useRef<(phase: 'left' | 'frozen' | 'stuck') => void>(() => {});
+  const stop = useRef<(phase: 'left' | 'frozen' | 'stuck' | 'graphics') => void>(() => {});
   const latest = useRef(props);
   latest.current = props;
   const pin = version === 'live' && Number.isSafeInteger(props.publicRevision) && props.publicRevision! > 0 ? props.publicRevision : undefined;
   const query = `g=${encodeURIComponent(gameId)}&v=${pin ?? version}${draftKey ? `&k=${encodeURIComponent(draftKey)}` : ''}`;
-  const [gpu] = useState(gpuQuery); // settled once: a later answer must not reload a running game
+  const [gpu, setGpu] = useState(gpuQuery); // settled once: a later answer must not reload a running game
   const src = `${gameOrigin}/frame?${query}${gpu}`;
   const extra = `${props.room ? `&room=${encodeURIComponent(props.room)}` : ''}${props.watch ? '&watch=1' : ''}${props.seat ? `&seat=${props.seat}` : ''}`;
 
@@ -181,6 +191,7 @@ function LegacyGameFrame(props: GameFrameProps) {
     let at = receipt?.at;
     let firstInit = true;
     let intentionalLeave = false;
+    let comingBack = false; // the same player opens the same seat again in a moment
     const pagehide = () => {
       kept.flush(true);
       if (!intentionalLeave && version === 'live' && !props.watch && resume) rememberRoom(scope, resume, at);
@@ -413,6 +424,12 @@ function LegacyGameFrame(props: GameFrameProps) {
           const toolbar = frame.current?.closest('main')?.querySelector<HTMLElement>('.bar button:not(:disabled), .bar a[href]');
           toolbar?.focus(); // explicit keyboard exit requested by the source-matched game frame
         }
+      } else if (message.type === 'graphics-lost') {
+        if (!gpu) return stop.current('graphics'); // WebGL is gone too: only the player can try again
+        gpuFailed();
+        comingBack = true;
+        if (version === 'live' && !props.watch && resume) rememberRoom(scope, resume, at);
+        setGpu(''); setAttempt((n) => n + 1);
       } else if (message.type === 'error') {
         errored = true; setSettled(true);
         if (pin !== undefined) tellOwner(gameId, pin, message.message); // published games only, and never the stack
@@ -457,7 +474,7 @@ function LegacyGameFrame(props: GameFrameProps) {
       clearTimeout(slow);
       clearTimeout(retry);
       wait.close();
-      socket?.close(4003, 'Player left');
+      if (comingBack) socket?.close(); else socket?.close(4003, 'Player left');
     };
     const explicitLeave = (event: Event) => {
       intentionalLeave = true; forgetRoom(scope);
@@ -529,7 +546,7 @@ function LegacyGameFrame(props: GameFrameProps) {
 
   return (
     <div className="frame">
-      {phase !== 'left' && phase !== 'frozen' && phase !== 'stuck' && (
+      {phase !== 'left' && phase !== 'frozen' && phase !== 'stuck' && phase !== 'graphics' && (
         <iframe
           key={attempt}
           ref={frame}
@@ -545,9 +562,9 @@ function LegacyGameFrame(props: GameFrameProps) {
         />
       )}
       {(phase === 'loading' || phase === 'running') && !settled && <div className="frame-note" role="status">{slowLoad ? 'Still loading. A slow connection can take a minute.' : 'Summoning the world…'}</div>}
-      {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'save-error') && (
+      {(phase === 'stuck' || phase === 'left' || phase === 'frozen' || phase === 'graphics' || phase === 'save-error') && (
         <div className="frame-note solid">
-          <p>{phase === 'save-error' ? 'Could not load your saved progress. Your save is unchanged.' : phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
+          <p>{phase === 'save-error' ? 'Could not load your saved progress. Your save is unchanged.' : phase === 'left' ? 'This game tried to leave its sandbox and was stopped.' : phase === 'graphics' ? 'The graphics card stopped and did not come back.' : phase === 'frozen' ? 'The game froze and was stopped.' : 'The game has not started.'}</p>
           <button onClick={() => setAttempt((a) => a + 1)}>Try again</button>
         </div>
       )}

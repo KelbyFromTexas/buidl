@@ -76,7 +76,10 @@ export function createRenderGraph({ THREE, renderer }) {
     const [w, h] = sized(d, width, height);
     const t = new THREE.RenderTarget(w, h, { type: TYPES[d.type], samples: d.samples, depthBuffer: !!d.depth, count: d.count });
     if (d.depth) { t.depthTexture = new THREE.DepthTexture(w, h); t.depthTexture.type = THREE.FloatType; }
-    for (const x of t.textures) { x.name = name; x.generateMipmaps = false; }
+    for (const x of t.textures) {
+      x.name = name; x.generateMipmaps = false;
+      if (d.type === 'float') x.minFilter = x.magFilter = THREE.NearestFilter; // not every card can blend these
+    }
     return t;
   };
   const free = (slot) => { for (const t of slot.targets ?? []) t.dispose(); slot.targets = null; };
@@ -95,6 +98,19 @@ export function createRenderGraph({ THREE, renderer }) {
     target: null, pass: null,
   };
 
+  const allocate = () => {
+    renderer.getDrawingBufferSize(size);
+    const resized = size.x !== width || size.y !== height;
+    width = size.x; height = size.y;
+    if (resized) { plan.slots.forEach(free); fresh = new Set(plan.last); for (const p of plan.order) p.stale = true; }
+    for (const slot of plan.slots) slot.targets ??= Array.from({ length: slot.twin ? 2 : 1 }, () => make(slot.description, slot.holds.join(' + ')));
+  };
+  const aim = (pass, screen) => {
+    const out = Object.keys(pass.writes)[0];
+    frame.pass = renderer.passName = pass.name; frame.target = out === SCREEN ? screen : texture(plan.slotOf.get(out), true);
+    renderer.setRenderTarget(frame.target);
+  };
+
   return {
     /** Takes a new list of passes. Textures of a kind that is still wanted are reused, the others freed. */
     set(passes) {
@@ -108,26 +124,32 @@ export function createRenderGraph({ THREE, renderer }) {
       for (const p of plan.order) p.stale = true;
       return plan;
     },
+    /** Builds the shaders of every pass that has a `prepare`, while the game goes on drawing in its old way. */
+    async prepare() {
+      if (!plan) return;
+      allocate();
+      const before = renderer.getRenderTarget(), work = [];
+      try {
+        for (const pass of plan.order) {
+          aim(pass, before); work.push(pass.prepare?.(frame));
+        }
+      } finally { renderer.setRenderTarget(before); frame.target = null; }
+      await Promise.all(work);
+    },
     render() {
       if (!plan) return;
-      renderer.getDrawingBufferSize(size);
-      const resized = size.x !== width || size.y !== height;
-      width = size.x; height = size.y;
-      if (resized) { plan.slots.forEach(free); fresh = new Set(plan.last); for (const p of plan.order) p.stale = true; }
-      for (const slot of plan.slots) slot.targets ??= Array.from({ length: slot.twin ? 2 : 1 }, () => make(slot.description, slot.holds.join(' + ')));
+      allocate();
       flip = 1 - flip;
       const before = renderer.getRenderTarget(), auto = renderer.autoClear;
       renderer.autoClear = true;
       try {
         plan.order.forEach((pass, i) => {
           if (pass.every > 1 && !pass.stale && (count + i) % pass.every) return;
-          const out = Object.keys(pass.writes)[0];
-          frame.pass = pass.name; frame.target = out === SCREEN ? before : texture(plan.slotOf.get(out), true);
-          renderer.setRenderTarget(frame.target);
+          aim(pass, before);
           pass.run(frame); pass.stale = false;
         });
         fresh.clear();
-      } finally { renderer.setRenderTarget(before); renderer.autoClear = auto; frame.target = null; }
+      } finally { renderer.setRenderTarget(before); renderer.autoClear = auto; renderer.passName = ''; frame.target = null; }
       count++;
     },
     /** What the plan came to, for status and tests. `apart` is what it would hold with a texture for every picture. */

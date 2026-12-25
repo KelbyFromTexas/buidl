@@ -1,3 +1,4 @@
+import { captureWorldObservation } from "./world-observation.js";
 import { SPATIAL_LIMIT, SPATIAL_SCAN_LIMIT, spatialRef, validateSpatial } from './spatial-evidence.js';
 
 // A diagnostic sample, not part of the simulation. Never called in normal play.
@@ -57,7 +58,7 @@ function measure(THREE, root, budget) {
   if(!complete || queue.length || nodes>PER_OBJECT_NODES || budget.nodes<0) return null;
   return box.isEmpty() ? null : {box,measured:exact?'vertices':'geometry-envelope'};
 }
-export function captureSpatial(world) {
+export function captureSpatial(world, performance) {
   if(!world?.THREE||!world.scene||!world.me?.pos)return null;
   const {THREE}=world,p=world.me.pos;
   const objects=[], colliders=[], candidates=[], claimed=new Set();
@@ -106,5 +107,15 @@ export function captureSpatial(world) {
     objects.push({kind,ref,min:arr(measured.box.min),max:arr(measured.box.max),hidden:isHidden(object),
       measured:measured.measured,matrix:matrix(object.matrixWorld)});
   }
-  return validateSpatial({version:1,frame:Math.max(0,Math.floor(world.frame??0)),center:arr(p),truncated:truncated||budget.truncated,objects});
+  const base={version:1,frame:Math.max(0,Math.floor(world.frame??0)),center:arr(p),truncated:truncated||budget.truncated,objects};
+  // Validate optional diagnostic categories individually so one invalid field never loses useful geometry.
+  const intelligence={};
+  const raw=captureWorldObservation(world,objects,physics,performance);
+  for(const [key,value] of Object.entries(raw)){
+    if(value===undefined)continue;
+    const next={...intelligence,[key]:value};
+    if(validateSpatial({...base,intelligence:next}))intelligence[key]=value;
+    else base.truncated=true;
+  }
+  return validateSpatial({...base,intelligence});
 }

@@ -132,10 +132,27 @@ const say=(text:string)=>({type:'text',text});
 const tool=(name:string,input:object={})=>({type:'tool_use',name,id:name+JSON.stringify(input),input});
 function fakeClient(turns:{stop:string,content:any[]}[],requests:any[]) {return {messages:{stream(p:any){requests.push(structuredClone(p));const h:Record<string,(x:any)=>void>={};return {on(n:string,f:(x:any)=>void){h[n]=f;},async finalMessage(){const t=turns.shift();if(!t)throw Error('Unexpected model call');for(const b of t.content){if(b.type==='tool_use')h.streamEvent?.({type:'content_block_start',content_block:b});h.contentBlock?.(b);}return {stop_reason:t.stop,content:t.content};}};}}} as any;}
 
+
+// Provider-loop fixtures are not actual game renders. Complete-game requests now
+// need four asserted stages and screenshot evidence, so mock those observations
+// explicitly rather than changing the requested game or bypassing the gate.
+const profileSteps = [
+  {name:'Start',stage:'start',expect:{shared:'phase',equals:'ready'}},
+  {name:'Progress',stage:'progress',key:'KeyE',expect:{shared:'score',equals:1}},
+  {name:'Finish',stage:'finish',key:'KeyF',expect:{shared:'phase',equals:'finish'}},
+  {name:'Retry',stage:'retry',key:'KeyR',expect:{shared:'score',equals:0}}
+];
+const complete = (code:string)=> code+'\nexport const playtest = '+JSON.stringify({version:1,steps:profileSteps})+';';
+const passedProfile = () => ({
+  ok:true,errors:[],
+  gameplay:{contract:true,samples:8,checks:profileSteps.map(s=>({name:s.name,status:'passed' as const,detail:'mock assertion'}))},
+  visual:{version:1 as const,method:'screenshot-pixels' as const,status:'observed' as const,
+    frames:(['opening','after-play'] as const).map(phase=>({phase,sha256:'a'.repeat(64),width:10,height:10,luminanceRange:120,contrast:20,occupiedTiles:24,totalTiles:48,status:'observed' as const})),notes:['mock evidence']}
+});
 test('API and CLI receive task-aware built-in guidance automatically; planning keeps JSON-only contract', async()=>{
-  const candidate='export default {title:"Race",setup(){},update(){}};';
+  const candidate=complete('export default {title:"Race",setup(){},update(){}};');
   const calls:any[]=[];let tests=0;
-  const tester:Tester=async()=>{tests++;return {ok:true,errors:[]};};
+  const tester:Tester=async()=>{tests++;return passedProfile();};
   const api=fakeClient([{stop:'tool_use',content:[tool('write_game',{code:candidate}),tool('test_game')]},{stop:'end_turn',content:[say('Ready.')]}],calls);
   assert.equal((await runApiWish(base,{client:api,test:tester})).code,candidate);
   assert.equal(tests,1);assert.equal(calls.length,2); // no extra model call for retrieval
@@ -150,9 +167,9 @@ test('API and CLI receive task-aware built-in guidance automatically; planning k
 });
 
 test('additional test profiles are bounded, measured, and cannot replace the standard final candidate check', async()=>{
-  const code='export default {title:"Compact Race",setup(){},update(){}};';
+  const code=complete('export default {title:"Compact Race",setup(){},update(){}};');
   const opts:any[]=[];const requests:any[]=[];
-  const tester:Tester=async(_c,o)=>{opts.push(o);return {ok:true,errors:[],...(o?.bot?{stats:{seconds:8,fps:56,calls:120,triangles:6800}}:{})};};
+  const tester:Tester=async(_c,o)=>{opts.push(o);return {...passedProfile(),...(o?.bot?{stats:{seconds:8,fps:56,calls:120,triangles:6800}}:{})};};
   const client=fakeClient([
     {stop:'tool_use',content:[tool('write_game',{code}),tool('test_game',{profile:'unknown'}),tool('test_game',{profile:'extended',seed:-1}),tool('test_game',{profile:'compact'}),tool('test_game',{profile:'extended',seed:19})]},
     {stop:'end_turn',content:[say('Done.')]},
@@ -164,8 +181,8 @@ test('additional test profiles are bounded, measured, and cannot replace the sta
 });
 
 test('failed optional profile blocks returning same candidate despite a later standard pass',async()=>{
-  const bad='export default {title:"Bad compact",setup(){},update(){}};';const good='export default {title:"Fixed",setup(){},update(){}};';const requests:any[]=[];
-  const tester:Tester=async(code,o)=>code===bad && o?.viewport?{ok:false,errors:['HUD offscreen']}:{ok:true,errors:[]};
+  const bad=complete('export default {title:"Bad compact",setup(){},update(){}};');const good=complete('export default {title:"Fixed",setup(){},update(){}};');const requests:any[]=[];
+  const tester:Tester=async(code,o)=>code===bad && o?.viewport?{ok:false,errors:['HUD offscreen']}:passedProfile();
   const client=fakeClient([
     {stop:'tool_use',content:[tool('write_game',{code:bad}),tool('test_game'),tool('test_game',{profile:'compact'})]},
     {stop:'end_turn',content:[say('Done.')]},
@@ -177,8 +194,8 @@ test('failed optional profile blocks returning same candidate despite a later st
 });
 
 test('an optional failed profile requires rechecking the same exact final candidate after edits', async()=>{
-  const bad='export default {title:"Bad",setup(){},update(){}};';const fixed='export default {title:"Fixed",setup(){},update(){}};';const requests:any[]=[];
-  const tester:Tester=async(c,o)=>c===bad&&o?.bot?{ok:false,errors:['seeded failure']}:{ok:true,errors:[]};
+  const bad=complete('export default {title:"Bad",setup(){},update(){}};');const fixed=complete('export default {title:"Fixed",setup(){},update(){}};');const requests:any[]=[];
+  const tester:Tester=async(c,o)=>c===bad&&o?.bot?{ok:false,errors:['seeded failure']}:passedProfile();
   const client=fakeClient([
     {stop:'tool_use',content:[tool('write_game',{code:bad}),tool('test_game',{profile:'extended',seed:9})]},
     {stop:'tool_use',content:[tool('write_game',{code:fixed}),tool('test_game')]},

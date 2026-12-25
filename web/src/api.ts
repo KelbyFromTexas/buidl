@@ -85,6 +85,8 @@ export type Playtest = {
   ok: boolean; errors: string[]; screenshot?: string;
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
   gameplay?: { contract: boolean; samples: number; checks: {name: string; status: 'passed'|'failed'|'unverified'; detail: string}[] };
+  autonomousQA?:{version:1;contract:boolean;samples:number;actions:number;checks:{name:string;status:'passed'|'failed'|'unverified';detail:string}[]};
+  sync?:{status:'passed'|'failed'|'unverified';detail:string;samples:number};
 };
 
 export type Network = { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean };
@@ -126,7 +128,7 @@ export type Budget = {
   offers: Offer[]; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
 };
 
-export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
+export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string; metres?: [number, number, number]; bones?: number; skeleton?: string; turn?: number; lies?: true; notes?: string[] };
 export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
   assets: Asset[]; addons: { name: string; title: string }[];

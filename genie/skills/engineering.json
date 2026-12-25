@@ -924,7 +924,7 @@
     "guidance": [
       "Use documented THREE/world APIs and supported imports; no direct DOM UI, fetch, browser storage, external URLs or native APIs are available in game.js.",
       "Use built-in HUD and controls, keep important content near camera focus and verify narrow portrait as well as landscape framing.",
-      "Guard renderer-dependent work when renderer is null. Do not claim a non-WebGL fallback the platform has not implemented; optional visual assets/effects must fail without blocking core play.",
+      "Guard renderer-dependent work when renderer is null. Players get WebGPU or WebGL, and the test plays both: what only WebGPU draws (bounced light, haze, reflections, dense meadows) must never be needed to play. Optional visual assets/effects must fail without blocking core play.",
       "Keep scalable light/particle/geometry budgets. Test device and input variants separately; browser emulation does not prove native hardware/OS support."
     ],
     "checks": [

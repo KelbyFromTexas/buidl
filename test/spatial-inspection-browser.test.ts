@@ -16,7 +16,15 @@ export default { setup(w) {
   wall.name='Hidden wall';wall.visible=false;wall.position.set(4,2,0);w.addSolid(wall);
   const prop = new THREE.Mesh(new THREE.BoxGeometry(3,2,1),new THREE.MeshStandardMaterial({color:0xb47736}));
   prop.name='Loading crate';prop.position.set(1,1,-3);w.add(prop);
-  w.kit.terrain({size:30});
+  // A deliberately tiny scene isolates inspection correctness from software-render load.
+  w.graphics.configure({quality:'low'});w.controller.genie=false;w.controller.avatars=false;
+  w.ground(0);const floor=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshBasicMaterial({color:0x508040}));
+  floor.rotation.x=-Math.PI/2;floor.name='Floor';w.add(floor);
+  const nav=new THREE.Mesh(new THREE.PlaneGeometry(8,8));nav.name='Authored path surface';
+  nav.rotation.x=-Math.PI/2;w.ai.setNavigationMesh(nav);
+  const rig=new THREE.Group();rig.name='Animated exhibit';const arm=new THREE.Object3D();arm.name='Arm';rig.add(arm);w.add(rig);
+  w.anim.mixer(rig,[w.anim.clip('Wave',{Arm:[[0,[0,0,0]],[1,[0,0,1]]]})]).play('Wave');
+  w.send('private custom event',{private:'not included'});
 } };`;
 test('Studio running draft → spatial observation → validated Genie wish, through actual browser and local API',{timeout:180000},async t=>{
   if(!existsSync(path.resolve(import.meta.dirname,'../web/dist/index.html')))return t.skip('Build the web app first');
@@ -39,7 +47,7 @@ test('Studio running draft → spatial observation → validated Genie wish, thr
   await context.addInitScript(({origin,session})=>{if(location.origin===origin)localStorage.setItem('genie.session',JSON.stringify(session));},{origin:s.appOrigin,session:{mode:'guest',token:owner.token,user:owner.user}});
   await context.route('**/*',r=>['127.0.0.1','localhost'].includes(new URL(r.request().url()).hostname)?r.continue():r.abort());
   const page=await context.newPage(),errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
-  page.setDefaultTimeout(30000);
+  page.setDefaultTimeout(45000);
   await page.goto(s.appOrigin+'/g/'+game.id);
   await page.getByText('Playing v2.',{exact:true}).waitFor({timeout:60000});
   await pick(page,'Inspect');
@@ -48,6 +56,10 @@ test('Studio running draft → spatial observation → validated Genie wish, thr
   await area.getByText('Hidden wall',{exact:true}).first().waitFor();
   assert.match(await area.innerText(),/solid · hidden · stored-solid/);
   assert.match(await area.innerText(),/Size: 2.000 × 4.000 × 6.000/);
+  await area.getByText('World understanding',{exact:true}).waitFor();
+  assert.match(await area.innerText(),/Authored path surface · 2 authored triangles/);
+  assert.match(await area.innerText(),/Animated exhibit: Wave/);
+  assert.match(await area.innerText(),/Measured performance phases/);
   await area.getByRole('button',{name:'Attach spatial observation to wish'}).click();
   await page.getByRole('button',{name:/Spatial · \d+ objects/}).waitFor();
   await page.locator('.creator-inspector').getByRole('button',{name:'Close',exact:true}).click();
@@ -57,5 +69,10 @@ test('Studio running draft → spatial observation → validated Genie wish, thr
   assert.match(received,/Spatial observation from the creator's running draft v2/);
   assert.match(received,/"kind":"solid","ref":"Hidden wall"/);
   assert.match(received,/"min":\[3,0,-3\],"max":\[5,4,3\],"hidden":true/);
+  assert.match(received,/"navmesh":\{"status":"registered","ref":"Authored path surface"/);
+  assert.match(received,/"clip":"Wave"/);
+  assert.match(received,/"drawSubmitMs":/);
+  assert.match(received,/"reachability":\{"method":"ground-solid-grid"/);
+  assert.ok(!received.includes('private custom event')&&!received.includes('not included'));
   assert.deepEqual(errors,[]);
 });

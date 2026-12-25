@@ -49,6 +49,29 @@ const mock=async()=>{
   return {world,ctx,audio};
 };
 
+test('player output volume is independent of the frame handoff gate',async()=>{
+  const world=make(), ctx=new FakeContext(), comfort={sound:0.4};
+  const audio=createAudio(comfort,world,{createContext:()=>ctx});
+  audio.unlock();await settle();
+  const [master,,,player,gate]=ctx.nodes;
+  assert.deepEqual(master.connections,[gate],'the frame has its own handoff gain upstream');
+  assert.deepEqual(gate.connections,[player]);
+  assert.deepEqual(player.connections,[ctx.destination],'the final output is the player setting');
+  assert.equal(player.gain.value,.4);
+  assert.equal(gate.gain.value,1);
+  audio.active(false);
+  assert.equal(gate.gain.value,0);
+  assert.equal(player.gain.value,.4);
+  comfort.sound=0;audio.applySound();
+  assert.equal(player.gain.value,0);
+  audio.active(true);
+  assert.equal(gate.gain.value,1);
+  assert.equal(player.gain.value,0,'reactivating a frame must not unmute the player');
+  comfort.sound=.75;audio.applySound();
+  assert.equal(player.gain.value,.75);
+  audio.dispose();
+});
+
 test('spatial source uses camera coordinates and nested world transform; propagation is bounded and opt-in',()=>{
   const world=make();
   world.camera.position.set(0,0,0);world.camera.quaternion.identity();

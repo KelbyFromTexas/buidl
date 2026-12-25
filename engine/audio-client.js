@@ -37,7 +37,9 @@ export function createAudio(comfort, world, env = {}) {
         const master = ctx.createGain(), sfx = ctx.createGain(), musicBus = ctx.createGain();
         player = ctx.createGain(); gate = ctx.createGain(); duckGain = ctx.createGain();
         player.gain.value = comfort.sound; gate.gain.value = enabled ? 1 : 0;
-        master.connect(player).connect(gate).connect(ctx.destination);
+        // The frame handoff gate and the persistent player volume are separable.
+        // Keep player volume last; both gains still multiply the entire mix.
+        master.connect(gate).connect(player).connect(ctx.destination);
         sfx.connect(master); musicBus.connect(duckGain).connect(master);
         buses = { master, sfx, music:musicBus };
       }

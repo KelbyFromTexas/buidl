@@ -3,7 +3,7 @@ import { HttpError } from './errors.ts';
 
 export type TestMode = 'solo' | 'duo' | 'mobile';
 export type TestSpec = { version: number; mode: TestMode; seed: number };
-export type Receipt = TestSpec & { digest: string; status: 'passed'|'failed'|'skipped'; at: number; durationMs: number; gameplayContract?: boolean };
+export type Receipt = TestSpec & { digest: string; status: 'passed'|'failed'|'skipped'; at: number; durationMs: number; gameplayContract?: boolean; qaVerified?: true };
 export const digestCode = (code: string) => createHash('sha256').update(code).digest('hex');
 export function revision(raw: unknown): number {
   if (!Number.isSafeInteger(raw) || Number(raw) < 1) throw new HttpError(400,'Expected a positive revision number');
@@ -30,12 +30,23 @@ export function createQualityReceipts(limit = 128) {
     list(game: string) {
       return Array.from(receipts).filter(([k])=>k.startsWith(game+':')).map(([,v])=>({...v})).reverse();
     },
-    require(game: string,n: number,digest: unknown) {
+    /** What the tests of exactly this code said, if there were any. The worst counts. */
+    said(game: string,n: number,digest: string): Receipt['status'] | undefined {
+      const all = Array.from(receipts).filter(([k,r])=>k.startsWith(game+':') && r.version===n && r.digest===digest).map(([,r])=>r.status);
+      return all.includes('failed') ? 'failed' : all.includes('passed') ? 'passed' : all[0];
+    },
+    qaPassed(game: string, n: number, digest: string): boolean {
+      const r = receipts.get(key(game,n,'solo'));
+      return r?.digest === digest && r.status === 'passed' && r.qaVerified === true;
+    },
+    require(game: string,n: number,digest: unknown, requireQA = false) {
       if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw new HttpError(400,'Expected tested code digest');
       // A later failed or skipped check cannot be masked by its previous passing receipt.
       const relevant = Array.from(receipts).filter(([k,r])=>k.startsWith(game+':') && r.version===n && r.digest===digest).map(([,r])=>r);
       if (!relevant.some(r=>r.status==='passed') || relevant.some(r=>r.status!=='passed'))
         throw new HttpError(409,'A passing test receipt for this exact revision is required; resolve failed or skipped tests first');
+      if (requireQA && !relevant.some(r=>r.mode==='solo' && r.qaVerified===true))
+        throw new HttpError(409,'Declared autonomous QA requires a passing solo test for every probe on this exact revision');
       return digest;
     },
   };

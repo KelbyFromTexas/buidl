@@ -12,6 +12,8 @@ The engine's normal camera uses a 0.1 m near and 1,000 m far plane. Render a bou
 
 A true floating-render origin or multi-region physics architecture may be introduced later, but moving the existing scene and player positions in simulation would break systems that currently consume global positions: camera, HUD, audio, tracked poses, world solids, thing state, checkpoint saves and handoff. Do not silently rebase these systems from the renderer.
 
+On WebGPU the camera subtraction happens on the card in 32 bits unless told otherwise, so that renderer counts places from a corner near the camera (`engine/origin.js`, moved when the camera is more than 1,024 m away from it). This is only for drawing: no position a game, save or the network sees is changed. `test/far-browser.test.ts` covers it.
+
 ### Local collision queries
 
 `engine/large-world-spatial.js` is an opt-in broadphase. The authoritative runtime Map of solid keys and world-space AABBs remains the source of truth. The spatial index maps AABBs to XZ cells and conservative overlaps; vertical height tests and exact collision decisions remain in the original narrowphase. Registration order is maintained rather than returning hash-bucket order.

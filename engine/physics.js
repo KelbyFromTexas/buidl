@@ -1,3 +1,4 @@
+import { spatialRef } from './spatial-evidence.js';
 // world.physics: rigid bodies on Rapier, for games that export `physics: true`.
 // The host simulates. A body given an id is a shared thing, so everyone sees it move.
 
@@ -24,6 +25,8 @@ export function createPhysics(world, RAPIER, report = () => {}) {
   sim.timestep = STEP;
 
   const bodies = new Set(); // handles
+  const constraints = new Set(); // bounded actual live authored impulse joints, no player-body records
+  let constraintsOverflow=false;
   const byCollider = new Map(); // collider handle -> handle
   const solids = new Map(); // mesh -> fixed collider and its last bounds
   const players = new Map(); // id -> { body, collider }
@@ -110,6 +113,7 @@ export function createPhysics(world, RAPIER, report = () => {}) {
         if (handle.dead) return;
         handle.dead = true;
         bodies.delete(handle);
+        for(const entry of constraints)if(entry.a===handle||entry.b===handle)constraints.delete(entry);
         shots.delete(handle);
         asks.delete(handle);
         if (open.get(key) === handle) open.delete(key);
@@ -146,7 +150,9 @@ export function createPhysics(world, RAPIER, report = () => {}) {
       : type === 'rope' ? RAPIER.JointData.rope(length, p, q)
       : RAPIER.JointData.spherical(p, q);
     const made = sim.createImpulseJoint(data, a.rigid, b.rigid, true);
-    return { remove: () => { if (!a.dead && !b.dead) sim.removeImpulseJoint(made, true); } };
+    const entry={made,a,b,type:['ball','hinge','fixed','rope'].includes(type)?type:'other'};
+    if(constraints.size<512)constraints.add(entry);else constraintsOverflow=true;
+    return { remove: () => { constraints.delete(entry);if (!a.dead && !b.dead && made.isValid()) sim.removeImpulseJoint(made, true); } };
   }
 
   /** A floppy figure. Returns { parts: { torso, head, armL, armR, legL, legR }, push(v), remove() }. */
@@ -633,8 +639,19 @@ export function createPhysics(world, RAPIER, report = () => {}) {
     return {objects:records,truncated};
   }
 
+  function spatialConstraints(){
+    const items=[];let scanned=0,partial=constraintsOverflow;
+    for(const {a,b,made,type} of constraints){
+      if(++scanned>64||items.length>=8){partial=true;break;}
+      if(a.dead||b.dead||!made.isValid())continue;
+      const point=v=>[v.x,v.y,v.z].map(n=>Math.round(n*1000)/1000);
+      items.push({a:spatialRef(a.id,'body-a'),b:spatialRef(b.id,'body-b'),type,anchorA:point(made.anchor1()),anchorB:point(made.anchor2())});
+    }
+    return {items,partial};
+  }
+
   return {
-    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast, spatialColliders,
+    body, joint, ragdoll, vehicle, shoot, trigger, water, raycast, spatialColliders, spatialConstraints,
     refreshGround: buildGround,
     get bodies() { return [...bodies]; },
     step(dt) {

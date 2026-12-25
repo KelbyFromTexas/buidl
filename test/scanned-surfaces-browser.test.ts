@@ -7,7 +7,12 @@ import {CURATED_ASSETS} from '../engine/curated-assets-catalog.js';
 
 test('single-scan field option loads only its four verified photogrammetry maps and keeps streamed geometry', {timeout:80000},async t=>{
   if(!process.env.GENIE_CHROME_PATH)return t.skip('Set GENIE_CHROME_PATH for browser verification');
-  const raw=(await readFile(new URL('../games-templates/open-world/game.js',import.meta.url),'utf8')).replace('terrainBlend:{distance:120},surfaceTint:0xc2e0ae,vegetation:{rings:2,density:56,cellsPerUpdate:2}',"surface:'meadow-grass',surfaceTint:0xa8cf8a");
+  // The starter now delegates its defaults to openField(). Exercise the explicit
+  // single-scan option through the public build API rather than replacing an
+  // obsolete inlined starter configuration (which silently tested the blend).
+  const starter=await readFile(new URL('../games-templates/open-world/game.js',import.meta.url),'utf8');
+  assert.ok(starter.includes('world.largeWorld.openField()'));
+  const raw=starter.replace('world.largeWorld.openField()',"world.largeWorld.build({areaSquareMiles:1000,seed:1337,relief:0,baseHeight:0,appearance:'meadow',chunkMeters:256,detailStep:8,viewRings:2,chunksPerUpdate:2,surface:'meadow-grass',surfaceTint:0xa8cf8a})");
   const fixture=raw.replace('export default {','const starter = {')+`
 export default {...starter,setup(world){
   starter.setup(world);

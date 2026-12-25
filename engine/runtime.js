@@ -7,6 +7,11 @@ import { createLightingRig } from './lighting-rig.js';
 import { createAtmospherics } from './atmospherics.js';
 import { createDecals } from './decals.js';
 import { createMaterials, describe } from './materials.js';
+
+import { createPremiumAssets } from './premium-assets.js';
+import { createLevelcraft } from './levelcraft.js';
+import { installMotion } from './motion-polish.js';
+import { createGameUI } from './game-ui.js';
 import { gaitOf } from './rig.js';
 import { createAvatarReach } from './avatar-reach.js';
 import { avatarStyleName } from './avatar-style.js';
@@ -15,6 +20,7 @@ import { installRides } from './ride.js';
 import { createTrack } from './remote-motion.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { createArt } from './art.js';
 import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
@@ -24,6 +30,8 @@ import { installForge } from './forge.js';
 import { installCuratedAssets } from './curated-assets.js';
 import { createInteriorLighting } from './interior-lighting.js';
 import { createFacilityKit } from './facility-kit.js';
+import { createBuildingKit } from './building-kit.js';
+import { createNatureKit } from './nature-kit.js';
 import { createLargeWorld } from './large-world.js';
 import { createLargeWorldSpatial } from './large-world-spatial.js';
 import { createLargeWorldInterest } from './large-world-interest.js';
@@ -34,6 +42,7 @@ import { createGenreMods } from './genre-mods/runtime.js';
 import { installDestruction } from './destruction.js';
 import { compileFields, typedState, cleanTypedState, typedSnapshot, typedDelta, applyTypedEntry, validTypedId, newTypedEpoch } from './typed-fields.js';
 import { OBSERVE_EVERY_MS, parseRoomObservation } from './room-observation.js';
+import { COMPETITIVE_CHOICES, parseCompetitiveStatus } from './competitive.js';
 
 const MAX_DT = 0.05;
 const STEP_UP = 0.45;
@@ -387,8 +396,17 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     emote: null,
   };
 
+  // Fixed-category counters never retain event names, payloads, player IDs or text.
+  const observedEvents=Object.fromEntries(['welcome','join','leave','emote','room-observation','custom','interaction','jump','error'].map(k=>[k,0]));
+  const recentEvents=[];
+  const observeEvent=kind=>{
+    observedEvents[kind]=Math.min(1e6,observedEvents[kind]+1);
+    if(recentEvents.length>=16)recentEvents.shift();
+    recentEvents.push({kind,frame:world.frame});
+  };
   const world = {
     THREE, scene, camera, renderer, headless, graphics: createGraphics(),
+    spatialEventSummary(){return {sinceFrame:0,counts:{...observedEvents},recent:recentEvents.map(e=>({...e}))};},
     me,
     players: new Map(),
     isHost: isHost ?? !transport,
@@ -414,7 +432,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
 
     send(name, data, to) {
       const event = { t: 'event', name: String(name), data: data ?? null };
-      if (event.name.startsWith('#') || event.name === 'room-observation') return; // the engine's own messages
+      if (event.name.startsWith('#') || (event.name === 'room-observation' || event.name === 'competitive-status')) return; // the engine's own messages
       if (to != null) event.to = String(to);
       if (transport && event.to !== me.id) queueEvent(event);
       if (to == null || event.to === me.id) emit(event.name, copy(event.data), me.id);
@@ -592,6 +610,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   let depth = 0;
   function emit(name, data, from) {
     if (depth > 4) return; // a handler that sends the event it handles
+    observeEvent(['welcome','join','leave','emote','room-observation'].includes(name)?name:'custom');
     depth++;
     for (const fn of handlers.get(name) ?? []) {
       try { fn(data, from); } catch (e) { report(e); }
@@ -599,6 +618,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     depth--;
   }
   function report(e) {
+    observeEvent('error');
     if (onError) onError(e);
     else throw e;
   }
@@ -949,6 +969,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const trail = new Map(); // id -> [[time, x, y, z]], the last second
   let pingAt = 0;
   let observeAt = -Infinity, observation = null;
+  let competitiveAt=-Infinity, competitiveStatus=null;
+  const competitiveSend=(msg)=>{
+    const t=clock();
+    if(!transport||world.spectating||!world.hostId||t-competitiveAt<.15||!roomToSend())return false;
+    competitiveAt=t;return transmit({t:"competitive",...msg});
+  };
   world.spectating = false;
   // a watcher who has just arrived has their camera aimed at a player, unless they already steer it
   let framing = false;
@@ -957,6 +983,14 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     ping: 0, // round trip to the server, in seconds
     /** Server-observed connection facts only; no game score or reward proof. */
     get observation() { return observation; },
+    competitive: {
+      choices: COMPETITIVE_CHOICES,
+      get status() { return copy(competitiveStatus); },
+      join: () => competitiveSend({action:'join'}),
+      leave: () => competitiveSend({action:'leave'}),
+      choose: value => competitiveStatus?.status==='round' && COMPETITIVE_CHOICES.includes(value)
+        ? competitiveSend({action:'choose',match:competitiveStatus.match,round:competitiveStatus.round,choice:value}) : false,
+    },
     observeRoom() {
       const t = clock();
       if (!transport || world.spectating || !world.hostId || t-observeAt < OBSERVE_EVERY_MS/1000 || !roomToSend()) return false;
@@ -988,6 +1022,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       case 'kept':
         world.kept = msg.s ?? null;
         break;
+      case 'competitive-status': {
+        const parsed=!world.spectating&&parseCompetitiveStatus(msg,me.id);
+        if(parsed){competitiveStatus=parsed;emit('competitive-status',copy(parsed),'server');}
+        break;
+      }
       case 'room-observation': {
         const parsed = !world.spectating && parseRoomObservation(msg,me.id);
         if (parsed) { observation = parsed; emit('room-observation', parsed, 'server'); }
@@ -999,6 +1038,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
       case 'welcome': {
         world.spectating = msg.watching === true;
         observeAt = -Infinity; observation = null;
+        competitiveAt=-Infinity; competitiveStatus=null;
         if (!world.spectating) steered = false;
         framing = world.spectating && !steered;
         world.kept = msg.kept ?? null;
@@ -1057,7 +1097,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
             echoing = true;
             try { handleAct(d[0], d[1], d[2], msg.from); } finally { echoing = false; }
           }
-        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote', 'room-observation'].includes(msg.name)) {
+        } else if (!msg.name.startsWith('#') && !['join', 'leave', 'welcome', 'emote', 'room-observation', 'competitive-status'].includes(msg.name)) {
           emit(msg.name, msg.data, msg.from);
         }
         break;
@@ -1334,6 +1374,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     if (world.holding !== null) return world.throw();
     if (!best) return;
     const target = typeof best.target === 'string' ? world.things.get(best.target) : best.target;
+    observeEvent('interaction');
     try { best.onUse?.(world, target); } catch (e) { report(e); }
   }
 
@@ -1376,6 +1417,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const { rig = null, limbs, bones } = body.userData;
     Object.assign(root.userData, { limbs, bones });
     root.position.copy(player.pos);
+    root.userData.avatar = true;
     scene.add(root);
     a = { root, pose, body, rig, did: player.action?.[1], air: 0, wait: 0, frame: avatars.size, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
     avatars.set(player.id, a);
@@ -1617,6 +1659,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     me.vel.y = c.jump;
     me.onGround = false;
     forgetJump(); // a press is used once
+    observeEvent('jump');
     world.sound('jump');
   }
   function move(dt) {
@@ -1833,6 +1876,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
    * on activation. Keep fresh inbound room data and regenerate replication
    * from the candidate's restored state instead. */
   world.resetHandoffReplication = ({ restoreSave = false } = {}) => {
+    motionDriver.clearCamera();
     net.queue.length = 0;
     net.echoes.length = 0;
     net.acts.clear();
@@ -1861,6 +1905,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   /** Project state visually without advancing simulation, processing inputs,
    * executing game updates, running physics or emitting any network messages. */
   world.projectHandoffVisuals = ({ preserveCamera = false } = {}) => {
+    motionDriver.clearCamera();
     world.holding = null;
     for (const thing of world.things.values()) {
       thing.seen = false;
@@ -1893,12 +1938,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     camera.updateMatrixWorld();
   };
 
+  Object.defineProperty(world, 'timing', { value: null, writable: true }); // the profiler, while it is on
   world.step = (game, rawDt) => {
-    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT);
+    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT), { timing } = world;
     world.time += dt;
     world.frame++;
+    timing?.lap('movement');
     camera.position.sub(shakeOffset);
     shakeOffset.set(0, 0, 0);
+    motionDriver.beforeStep();
 
     const c = world.controller;
     if (world.spectating) c.mode = 'spectator';
@@ -1939,15 +1987,21 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try {
       stepCore(dt);
       world.mods.step(dt);
+      timing?.lap('animation');
       stepAnim(dt);
+      timing?.lap('characters');
       stepAi(dt);
       stepMenu();
+      timing?.lap('game code');
       game.update?.(world, dt);
+      timing?.lap('physics');
       world.physics?.step(dt);
+      timing?.lap('things');
       updateThings(dt);
       prompts();
     } finally {
       // runs even when update throws, so a broken game still shows and accepts input
+      timing?.lap('camera and effects');
       world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
       world.largeWorld?.update(me.pos);
       // once per welcome, and not in a game that took the camera out of 'spectator'
@@ -1956,6 +2010,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         if (first && controls.frameUp(first.pos, me.yaw)) framing = false;
       }
       placeCamera(dt);
+      motionDriver.afterStep(dt);
       if (shake > 0.001) {
         // asked for less motion on this device: the shake runs its course, but the picture stays still
         const drawnShake = world.graphics?.reducedMotion ? 0 : shake;
@@ -2029,7 +2084,13 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.disposeVisualExtensions = () => {
     try { world.decals?.dispose(); } finally {
       try { world.atmospherics.dispose(); } finally {
-        try { world.lighting.dispose(); } finally { world.destruction?.dispose(); }
+        try { world.lighting.dispose(); } finally {
+          try { world.destruction?.dispose(); } finally {
+            try { world.ai?.disposeNpcSocieties?.(); } finally {
+              try { world.motion?.dispose(); } finally { try { world.levelcraft?.dispose(); } finally { world.props?.dispose(); } }
+            }
+          }
+        }
       }
     }
   };
@@ -2037,9 +2098,15 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
   world.destruction = installDestruction(world, report);
+
+  world.props = createPremiumAssets(world);
+  world.levelcraft = createLevelcraft(world);
+  const motionDriver = installMotion(world);
+  world.ui = createGameUI(world);
   const stepCore = installCore(world, report);
   world.mods = createGenreMods(world, report);
   world.fx = createFx(world);
+  world.art = createArt(world);
   world.play = createPlay(world);
   const stepAi = installWorldAi(world);
   avatarReach = createAvatarReach(world);
@@ -2049,6 +2116,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   installForge(world);
   installCuratedAssets(world);
   world.facility = createFacilityKit(world);
+  world.building = createBuildingKit(world);
+  world.nature = createNatureKit(world);
   world.largeWorld = createLargeWorld(world);
   world.interest = createLargeWorldInterest(world);
   const rides = installRides(world);

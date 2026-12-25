@@ -273,3 +273,19 @@ test('a raw validation timeout is retried exactly once against the same source, 
  await assert.rejects(runApiWish(wish(),{client,test:async()=>{tests++;return {ok:false,errors:['Game preview validation timed out; the scene may be too heavy or the test host under pressure. No successful validation was observed.']};}}),/could not get that wish working/);
  assert.equal(tests,2);
 });
+
+test('complete game API loop repairs blank visual evidence before returning a candidate',async()=>{
+  const requests:any[]=[],seen:string[]=[];
+  const blank=complete.replace('fixed','bad');
+  const client=fakeClient([
+    {stop:'tool_use',content:[tool('write_game',{code:blank}),tool('test_game')]},
+    {stop:'tool_use',content:[tool('write_game',{code:complete})]},
+    {stop:'end_turn',content:[say('Ready')]},
+  ],requests);
+  const result=await runApiWish(wish({wish:'Create a platformer'}),{client,test:async(candidate,opts)=>{
+    assert.equal(opts?.visual,true);
+    seen.push(candidate);return completeReport(candidate===blank?'blank':'observed');
+  }});
+  assert.equal(result.code,complete);assert.deepEqual(seen,[blank,complete]);
+  assert.match(JSON.stringify(requests[1].messages),/nearly uniform playable area/);
+});

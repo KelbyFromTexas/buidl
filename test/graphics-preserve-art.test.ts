@@ -77,3 +77,18 @@ test('registration is bounded and unbind tears down LOD references',()=>{
   assert.equal(track(),false);d.unbind();
   assert.equal(g.get().diagnostics.trackedLODs,0);
 });
+
+test('where frames can be added up, size goes before quality, but only while that helps', () => {
+  const run = (cost: (scale: number) => number) => {
+    const g = createGraphics(), d = graphicsDriver(g)!; d.bind('high', () => {}, true, true); d.viewport(1000, 600, 1, false);
+    const seen: string[] = [];
+    for (let i = 0; i < 60 * 9; i++) { const s = g.get(); d.sample(cost(s.resolutionScale)); const now = `${s.tier} ${s.resolutionScale}`; if (seen.at(-1) !== now) seen.push(now); }
+    return seen;
+  };
+  const pixels = run((scale) => 4 + 24 * scale), script = run(() => 34);
+  assert.ok(pixels.every((s) => s.startsWith('high')), pixels.join()); assert.ok(pixels.length > 1);
+  // and when nothing at all helped, quality is not what takes the time: back to where it began, and it stays there
+  assert.deepEqual(script, ['high 1', 'high 0.85', 'high 0.7', 'high 0.6', 'balanced 1', 'low 1', 'high 1']);
+  // a 60 Hz display shows 33 ms for everything between 17 and 33
+  const steps = run((scale) => (27 * scale > 16.7 ? 33.3 : 16.7)); assert.ok(steps.every((s) => s.startsWith('high')), steps.join());
+});

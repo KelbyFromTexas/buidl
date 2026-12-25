@@ -1,7 +1,9 @@
 // world.anim: tweens, clip blending, inverse kinematics and retargeting.
 
+import { spatialRef } from './spatial-evidence.js';
 import { locomotionSettings, solveTwoBone } from './locomotion.js';
 export { TUNES } from './audio-state.js';
+import { installMotion } from './motion.js';
 
 const EASE = {
   linear: (k) => k,
@@ -59,15 +61,30 @@ export function installAnim(world) {
       return found.get(name);
     }
     const handle = {
+      diagnosticRoot:root,
+      diagnosticActions(limit=8) {
+        const records=[];let scanned=0,partial=false;
+        for(const [clip,action] of actions){
+          if(++scanned>64){partial=true;break;}
+          if(!action.isRunning()&&!(clip===current&&action.enabled))continue;
+          if(records.length>=limit){partial=true;break;}
+          const round=v=>Math.round(v*1000)/1000;
+          records.push({clip,time:round(action.time),duration:round(action.getClip().duration),weight:round(action.getEffectiveWeight())});
+        }
+        return {records,partial};
+      },
+      /** The clip a word stands for, if there is one. */
+      clip(name) { return actions.get(find(name))?.getClip() ?? null; },
+      add(clip) { if (!actions.has(clip.name)) { actions.set(clip.name, inner.clipAction(clip)); found.clear(); } },
       get current() { return current; },
-      play(wanted, fade = 0.2, { loop = true } = {}) {
+      play(wanted, fade = 0.2, { loop = true, speed = 1 } = {}) {
         const name = find(wanted);
         const next = actions.get(name);
-        if (!next || name === current) return;
+        if (!next || (name === current && loop)) return;
         mixers.add(handle);
         next.reset().setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity).play();
-        next.clampWhenFinished = !loop;
-        if (current) next.crossFadeFrom(actions.get(current), fade, false);
+        next.clampWhenFinished = !loop; next.setEffectiveTimeScale(speed);
+        if (current && name !== current) next.crossFadeFrom(actions.get(current), fade, false);
         current = name;
       },
       /** Blend by hand: weight('run', 0.3) on a clip that is already playing or not. */
@@ -108,6 +125,7 @@ export function installAnim(world) {
 
   /** The same clip for a model whose parts have other names: retarget(clip, { arm: 'LeftArm' }). */
   function retarget(source, names) {
+    if (names?.from && names?.to) return motion.retarget(source, names); // bodies of another build
     const tracks = source.tracks.map((track) => {
       const copy = track.clone();
       const dot = track.name.lastIndexOf('.');
@@ -120,12 +138,32 @@ export function installAnim(world) {
 
   let locomotion = locomotionSettings({ enabled: true });
   world.anim = { tween, clip, mixer, ik, retarget,
+    spatialAnimations(){
+      const items=[];let scanned=0,partial=false;
+      for(const m of mixers){
+        if(++scanned>64||items.length>=8){partial=true;break;}
+        const root=m.diagnosticRoot;
+        let o=root,attached=false,privateAvatar=false;
+        for(let i=0;o&&i<64;i++,o=o.parent){
+          if(world.isAvatarRoot?.(o)){privateAvatar=true;break;}
+          if(o===world.scene){attached=true;break;}
+        }
+        if(!attached||privateAvatar)continue;
+        const {records,partial:more}=m.diagnosticActions(8-items.length);partial ||= more;
+        for(const r of records)items.push({...r,ref:spatialRef(root.name,'animated-object-'+scanned),clip:spatialRef(r.clip,'clip')});
+      }
+      return {items,partial};
+    },
     configureLocomotion(options = {}) { locomotion = locomotionSettings({ ...locomotion, ...options }); return locomotion; },
     get locomotion() { return locomotion; },
     twoBoneIK: (upper, lower, end, target, options) => solveTwoBone(THREE, upper, lower, end, target, options),
   };
+  const motion = installMotion(world);
+  Object.defineProperty(world.anim, 'motion', { value: motion }); // for the engine
 
-  return function stepAnim(dt) {
+  return stepAnim;
+  function stepAnim(dt) {
+    motion.before();
     for (const t of tweens) {
       t.at += dt;
       const k = Math.min(1, t.at / t.seconds);
@@ -136,5 +174,6 @@ export function installAnim(world) {
       }
     }
     for (const m of mixers) m.update(dt);
-  };
+    motion.after(dt);
+  }
 }

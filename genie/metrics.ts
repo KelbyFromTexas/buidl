@@ -58,11 +58,12 @@ export async function summary(from = file()) {
   };
 }
 
-export function meter(purse?: Purse, onFirstModel?: () => void) {
+/** `free`: answered on the asker's own Claude plan. Tokens are noted, but no money is counted or limited. */
+export function meter(purse?: Purse, onFirstModel?: () => void, free = false) {
   const t0 = performance.now();
   const m: Metric = { at: Date.now(), route: 'deep', ok: false, total: 0, classify: 0, context: 0, model: 0, test: 0, usage: { input: 0, output: 0, cacheRead: 0 } };
   let bought = false; // this run's calls are bought one by one, so their price is known and not worked out from tokens
-  const add = (cost: number) => { m.cost = Math.max(0, (m.cost ?? 0) + cost); purse?.spend(cost); };
+  const add = (cost: number) => { if (free) return; m.cost = Math.max(0, (m.cost ?? 0) + cost); purse?.spend(cost); };
   return {
     m,
     purse,
@@ -71,7 +72,7 @@ export function meter(purse?: Purse, onFirstModel?: () => void) {
     async time<T>(key: 'classify' | 'context' | 'model' | 'test', work: () => Promise<T>, estimate = Infinity): Promise<T> {
       const paid = key === 'model' || key === 'classify';
       if (paid && purse?.empty()) throw new BudgetError(SPENT);
-      const settle = paid ? await reserve(file(), estimate) : undefined;
+      const settle = paid && !free ? await reserve(file(), estimate) : undefined;
       const before = m.cost ?? 0;
       const from = performance.now();
       try {
