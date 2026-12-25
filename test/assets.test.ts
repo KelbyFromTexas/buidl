@@ -196,6 +196,38 @@ test('a real game loads a textured model, plays its clip, blocks the player and 
   assert.equal(wrong.ok, false);
 });
 
+test('in a real game walls follow the model, also turned and moved, and a body can be set straight', async () => {
+  const m = await addAsset('u', 'box', glb());
+  const code = `import * as THREE from 'three';
+  let cross, turned, flat, hinge, loaded = 0, moved = false;
+  const onLoad = () => loaded++;
+  const hit = (w, x, y, z) => [...w.solids.values()].some((b) => b.containsPoint(new THREE.Vector3(x, y, z)));
+  const size = (o) => new THREE.Box3().setFromObject(o.children[0]).getSize(new THREE.Vector3());
+  export default { title: 't', setup(world) {
+    // two crossed sheets, 2 by 4 metres: the corners between them are free
+    cross = world.model('${m.id}', { at: [10, 0], height: 4, solid: 'shape', onLoad });
+    turned = world.model('${m.id}', { at: [20, 0], height: 4, rot: Math.PI / 4, solid: 'shape', onLoad });
+    flat = world.model('${m.id}', { at: [30, 0], up: 'z', scale: 1, solid: false, onLoad });
+    hinge = world.model('${m.id}', { at: [40, 0], pivot: 'file', solid: true, onLoad });
+  }, update(world) {
+    if (world.time < 2.2) return;
+    if (loaded !== 4) throw new Error('loaded ' + loaded);
+    const y = cross.position.y + 1;
+    if (!moved) {
+      if (!hit(world, 10.7, y, 0) || !hit(world, 10, y, .7) || hit(world, 10.7, y, .7)) throw new Error('cross');
+      if (!hit(world, 20.5, y, .5) || !hit(world, 19.5, y, .5) || hit(world, 20.9, y, 0)) throw new Error('turned');
+      const s = size(flat); if (Math.abs(s.z - 2 * s.x) > .5 && Math.abs(s.y / s.x - 1) > .3) throw new Error('flat ' + s.toArray());
+      if (Math.abs(hinge.children[0].position.x) > 1e-6) throw new Error('pivot');
+      cross.position.x = 60; moved = world.time; return;
+    }
+    if (world.time < moved + .3) return;
+    if (!hit(world, 60.7, y, 0) || hit(world, 10.7, y, 0)) throw new Error('moved');
+    world.remove(cross); moved = Infinity;
+    if (hit(world, 60.7, y, 0)) throw new Error('left behind');
+  } };`;
+  assert.deepEqual((await testGame(code, { timeoutMs: 40_000 })).errors, []);
+});
+
 test('Blender tidies a heavy model without losing its texture or moves', { skip: !findBlender() && 'no Blender here' }, async () => {
   const token = await guest();
   const heavy = (await api('assets?name=heavy.glb', { token, body: glb(undefined, 130) })).json;

@@ -229,6 +229,7 @@ export function createKit(world) {
   let terrain = null;
   const ponds = [];
   const pathList = []; // {mesh, lift}
+  const clearings = []; // {x, z, r} where plants were taken away
   const plants = new Set(); // {mesh, list: [[x, z]]} instanced grass and flowers
   let skyParts = null;
   let updateSky = null;
@@ -342,7 +343,7 @@ export function createKit(world) {
         boxes = solid(obj, spec.solids);
         cut = obj.rotation.y;
       }
-      if (spec.footprint !== false) footprints.add(print);
+      if (spec.footprint !== false) { footprints.add(print); changed(); }
       obj.updateWorldMatrix(true, true);
       for (const b of boxes) world.addSolid(b);
     };
@@ -350,7 +351,7 @@ export function createKit(world) {
     settlers.set(obj, enter);
     obj.addEventListener('added', enter);
     obj.addEventListener('removed', () => {
-      footprints.delete(print);
+      footprints.delete(print); changed();
       for (const b of boxes) world.removeSolid(b);
     });
     if (spec.clears) clearPlants(at[0], at[1], radius * spec.clears);
@@ -360,6 +361,8 @@ export function createKit(world) {
 
   /** Removes grass and flowers from a spot that something else has just taken. */
   function clearPlants(x, z, r) {
+    clearings.push({ x, z, r }); if (clearings.length > 4000) clearings.shift();
+    changed();
     const matrix = new THREE.Matrix4();
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (const { mesh: m, list } of plants) {
@@ -374,8 +377,11 @@ export function createKit(world) {
       if (changed) m.instanceMatrix.needsUpdate = true;
     }
   }
+  /** Meadows look at the land again. */
+  const changed = () => { for (const m of world.meadows ?? []) m.version++; };
   /** Keeps grass and flowers on the ground after the ground changes shape. */
   function reseatPlants() {
+    changed();
     const matrix = new THREE.Matrix4();
     for (const { mesh: m, list } of plants) {
       list.forEach(([x, z], i) => {
@@ -641,7 +647,7 @@ export function createKit(world) {
   function sky(o = {}) {
     const top = o.top ?? 0x3f9dff, bottom = o.bottom ?? 0xd4f1ff;
     world.sky(top, bottom);
-    scene.fog = new THREE.Fog(bottom, 80, 290);
+    scene.fog = new THREE.Fog(bottom, o.fog?.[0] ?? 80, o.fog?.[1] ?? 290);
     if (skyParts) {
       const disposed = new Set();
       for (const part of skyParts) {
@@ -659,9 +665,11 @@ export function createKit(world) {
     const count = o.clouds === false ? 0 : typeof o.clouds === 'number' ? (Number.isFinite(o.clouds) ? clamp(Math.floor(o.clouds), 0, 60) : 22) : 22;
 
     const light = o.light ?? 1;
-    const hemi = new THREE.HemisphereLight(0xdcefff, 0x8fae5a, 1.25 * light);
-    const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, 2.15 * light);
-    sun.position.set(22, 34, 18);
+    const hemi = new THREE.HemisphereLight(o.fill ?? 0xdcefff, o.ground ?? 0x8fae5a, (o.fillLight ?? 1.25) * light);
+    const sun = new THREE.DirectionalLight(o.sun ?? 0xfff0d2, (o.sunLight ?? 2.15) * light);
+    const from = new THREE.Vector3(22, 34, 18); // where the light comes from
+    if (o.sunFrom) { const far = from.length(); from.fromArray(o.sunFrom); from.y = Math.max(from.y, 1); from.setLength(far); }
+    sun.position.copy(from);
     sun.castShadow = true;
     sun.userData.graphicsShadow = true;
     const shadowSize = world.graphics?.tier === 'balanced' ? 1024 : 2048;
@@ -685,10 +693,12 @@ export function createKit(world) {
     glow.lookAt(0, 0, 0);
     halo.position.copy(glow.position);
     halo.quaternion.copy(glow.quaternion);
-    heaven.add(glow, halo);
+    if (o.disk === false) glow.scale.setScalar(1e-4); // still drawn: it moves the sky along
+    heaven.add(glow);
+    if (o.disk !== false) heaven.add(halo);
 
     const drift = new THREE.Group();
-    const cloudMat = count ? new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false }) : null;
+    const cloudMat = count ? new THREE.MeshBasicMaterial({ color: o.cloud ?? 0xffffff, vertexColors: true, fog: false, toneMapped: false }) : null;
     const dummy = new THREE.Object3D();
     for (let v = 0; v < Math.min(2, count); v++) {
       const clouds = new THREE.InstancedMesh(cloudGeometry(rand), cloudMat, Math.floor((count + 1 - v) / 2));
@@ -716,7 +726,7 @@ export function createKit(world) {
       const texel = 64 / sun.shadow.mapSize.x;
       const x = Math.round((eye.x + ahead.x * 14) / texel) * texel, z = Math.round((eye.z + ahead.z * 14) / texel) * texel;
       sun.target.position.set(x, 0, z);
-      sun.position.set(x + 22, 34, z + 18);
+      sun.position.set(x + from.x, from.y, z + from.z);
       sun.target.updateMatrixWorld();
       sun.updateMatrixWorld();
       heaven.updateMatrixWorld(true);
@@ -902,7 +912,13 @@ export function createKit(world) {
   function grass(o = {}) {
     const rand = local();
     const count = clamp(o.count ?? 900, 1, 5000);
-    const geo = cached('grass', () => {
+    const m = instanced(tuft(), toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale, upright: true });
+    m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
+    world.add(m);
+    return m;
+  }
+  function tuft() {
+    return cached('grass', () => {
       const position = [], normal = [], color = [];
       const low = new THREE.Color(0x66bb38), high = new THREE.Color(0xb4ea5c);
       const mid = low.clone().lerp(high, 0.6);
@@ -922,10 +938,42 @@ export function createKit(world) {
       g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
       return g;
     });
-    const m = instanced(geo, toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide }), spots(count, o, rand, 0.15), rand, { sway: 0.22, scale: o.scale, upright: true });
-    m.userData.scenery = true; // spread over the land: not a thing to pick up in the editor
-    world.add(m);
-    return m;
+  }
+  /** Dense grass around the camera, wherever it goes. Needs WebGPU; otherwise it is ordinary grass. */
+  function meadow(o = {}) {
+    const g = new THREE.Group();
+    g.name = 'Meadow'; g.userData.scenery = true;
+    const density = clamp(Number(o.density) || 6, 0.2, 30), reach = clamp(Number(o.reach) || 45, 10, 120);
+    const all = o.area === undefined, a = all ? { x: 0, z: 0, w: terrain?.span ?? 60, d: terrain?.span ?? 60 } : areaOf(o.area, o.at, 30);
+    if (world.renderer?.backend?.isWebGPUBackend !== true) {
+      // fewer, near the middle, where they do most
+      const w = Math.min(a.w ?? Infinity, 80), d = Math.min(a.d ?? Infinity, 80), land = a.r === undefined ? w * d : Math.PI * a.r ** 2;
+      const m = grass({ ...o, area: a.r === undefined ? { x: a.x, z: a.z, w, d } : a, count: Math.min(4000, Math.round(land * density * 0.4)) });
+      g.add(m); world.add(g);
+      return g;
+    }
+    const from = { value: new THREE.Vector2() }, time = { value: 0 };
+    const material = toon(o.color ?? 0xffffff, { vertexColors: true, side: THREE.DoubleSide });
+    describe(material, 'meadow', { time, from, amount: { value: 0.22 } });
+    const avoid = circles(o.avoid), whole = all && !terrain; // a streamed world has no end here
+    const wish = { object: g, geometry: tuft(), material, density, reach, scale: clamp(Number(o.scale) || 1, 0.1, 5), seed: Math.floor(local()() * 1e9), from, version: 0, height: groundY,
+      /** How far a spot is from what keeps grass away; below zero there is none. */
+      clear(X, Z, half) {
+        const near = [...footprints, ...avoid].map((f) => ({ x: f.x, z: f.z, r: f.r + 0.15 })).concat(clearings, ponds.map((p) => ({ x: p.x, z: p.z, r: p.r })))
+          .filter((f) => Math.abs(f.x - X) < half + f.r + 1 && Math.abs(f.z - Z) < half + f.r + 1);
+        return (x, z) => {
+          let d = whole ? 1 : a.r === undefined ? Math.min(a.w / 2 - Math.abs(x - a.x), a.d / 2 - Math.abs(z - a.z)) : a.r - Math.hypot(x - a.x, z - a.z);
+          for (const f of near) d = Math.min(d, Math.hypot(x - f.x, z - f.z) - f.r);
+          return clamp(d, -1, 1);
+        };
+      } };
+    // on the group, and before its tufts: those are made by the renderer
+    const tick = () => { if (!world.graphics?.reducedMotion) time.value = world.time; };
+    wish.tick = tick;
+    g.addEventListener('removed', () => { const i = world.meadows.indexOf(wish); if (i >= 0) world.meadows.splice(i, 1); });
+    g.addEventListener('added', () => { if (!world.meadows.includes(wish)) world.meadows.push(wish); });
+    world.add(g);
+    return g;
   }
 
   // ---------------- built things ----------------
@@ -1703,6 +1751,7 @@ export function createKit(world) {
     rock,
     flowers,
     grass,
+    meadow,
     fence,
     barn,
     house,

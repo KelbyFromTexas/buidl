@@ -15,6 +15,7 @@ import { installRides } from './ride.js';
 import { createTrack } from './remote-motion.js';
 import { installCore } from './core.js';
 import { createFx } from './fx.js';
+import { createArt } from './art.js';
 import { installWorldAi } from './world-ai.js';
 import { createPlay } from './play.js';
 import { installAnim } from './anim.js';
@@ -24,6 +25,8 @@ import { installForge } from './forge.js';
 import { installCuratedAssets } from './curated-assets.js';
 import { createInteriorLighting } from './interior-lighting.js';
 import { createFacilityKit } from './facility-kit.js';
+import { createBuildingKit } from './building-kit.js';
+import { createNatureKit } from './nature-kit.js';
 import { createLargeWorld } from './large-world.js';
 import { createLargeWorldSpatial } from './large-world-spatial.js';
 import { createLargeWorldInterest } from './large-world-interest.js';
@@ -1409,6 +1412,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     const { rig = null, limbs, bones } = body.userData;
     Object.assign(root.userData, { limbs, bones });
     root.position.copy(player.pos);
+    root.userData.avatar = true;
     scene.add(root);
     a = { root, pose, body, rig, did: player.action?.[1], air: 0, wait: 0, frame: avatars.size, factory: world.avatarFactory, phase: 0, last: player.pos.clone(), speed: 0, emote: null, t: 0, vy: 0, squash: 0 };
     avatars.set(player.id, a);
@@ -1927,10 +1931,12 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     camera.updateMatrixWorld();
   };
 
+  Object.defineProperty(world, 'timing', { value: null, writable: true }); // the profiler, while it is on
   world.step = (game, rawDt) => {
-    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT);
+    const dt = clamp(Number(rawDt) || 0, 0, MAX_DT), { timing } = world;
     world.time += dt;
     world.frame++;
+    timing?.lap('movement');
     camera.position.sub(shakeOffset);
     shakeOffset.set(0, 0, 0);
 
@@ -1973,15 +1979,21 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     try {
       stepCore(dt);
       world.mods.step(dt);
+      timing?.lap('animation');
       stepAnim(dt);
+      timing?.lap('characters');
       stepAi(dt);
       stepMenu();
+      timing?.lap('game code');
       game.update?.(world, dt);
+      timing?.lap('physics');
       world.physics?.step(dt);
+      timing?.lap('things');
       updateThings(dt);
       prompts();
     } finally {
       // runs even when update throws, so a broken game still shows and accepts input
+      timing?.lap('camera and effects');
       world.largeWorld?.constrain(me.pos,me.vel,RADIUS);
       world.largeWorld?.update(me.pos);
       // once per welcome, and not in a game that took the camera out of 'spectator'
@@ -2074,6 +2086,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   const stepCore = installCore(world, report);
   world.mods = createGenreMods(world, report);
   world.fx = createFx(world);
+  world.art = createArt(world);
   world.play = createPlay(world);
   const stepAi = installWorldAi(world);
   avatarReach = createAvatarReach(world);
@@ -2083,6 +2096,8 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   installForge(world);
   installCuratedAssets(world);
   world.facility = createFacilityKit(world);
+  world.building = createBuildingKit(world);
+  world.nature = createNatureKit(world);
   world.largeWorld = createLargeWorld(world);
   world.interest = createLargeWorldInterest(world);
   const rides = installRides(world);

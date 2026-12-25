@@ -184,6 +184,12 @@ for (const profile of selectedProfiles) test(`actual BUIDL entry (${profile.labe
           // Compact screens stack their panels; capture the full document so
           // evidence includes the actual running viewport AND open inspector.
           await save(page, `${profile.label}-studio-inspector`, profile.label !== 'desktop');
+          await activate(panel.getByRole('button', { name: 'performance' }));
+          // from the profiler in the game's frame, through the checks of the page, to the table
+          await panel.getByRole('table', { name: 'Processor time by part' }).getByRole('rowheader', { name: 'drawing' }).waitFor();
+          await panel.getByText(/in all · .* textures/).waitFor();
+          await stable(`${profile.label} Studio frame profile`);
+          await save(page, `${profile.label}-studio-profile`, profile.label !== 'desktop');
           phase('Inspector passed with same running iframe');
           await activate(panel.getByRole('button', { name: 'Close', exact: true }));
           await panel.waitFor({ state: 'detached' });

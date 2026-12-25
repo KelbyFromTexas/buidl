@@ -10,14 +10,16 @@ import { launch, testGame } from './test-game.ts';
 import { GenieError, refusal } from './types.ts';
 import type { Purse } from './types.ts';
 
-export async function ask(mode: 'api' | 'claude-cli', route: string, system: string, text: string, model: string, signal: AbortSignal, purse?: Purse, pictures: { data: Buffer; type: 'image/png' | 'image/jpeg' | 'image/webp' }[] = []): Promise<string> {
+export type Mode = 'api' | 'claude-cli' | 'subscription';
+
+export async function ask(mode: Mode, route: string, system: string, text: string, model: string, signal: AbortSignal, purse?: Purse, pictures: { data: Buffer; type: 'image/png' | 'image/jpeg' | 'image/webp' }[] = []): Promise<string> {
   if (pictures.length && mode === 'claude-cli') throw new GenieError('The Genie cannot look at pictures on this server');
-  const run = meter(purse);
+  const run = meter(purse, undefined, mode === 'subscription');
   run.m.route = route;
   let ok = false;
   try {
     const reply = await run.time('model', async () => {
-      if (mode === 'claude-cli') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
+      if (mode !== 'api') return askCli(system, text, signal, { subscription: mode === 'subscription', model, pictures, usage: (u) => run.use(u, model) });
       const m = await modelClient(run).messages.create({ model, max_tokens: 16_000, system, messages: [{ role: 'user', content: pictures.length ? [...pictures.map((p) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type, data: p.data.toString('base64') } })), { type: 'text' as const, text }] : text }] }, { signal });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
       if (m.stop_reason === 'refusal') throw refusal(m.stop_details);
@@ -53,7 +55,7 @@ export async function rasterize(svg: string, side = 512): Promise<Buffer> {
   }
 }
 
-export async function drawPicture(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
+export async function drawPicture(mode: Mode, prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
   const reply = await ask(mode, 'draw', DRAW, prompt, FAST_MODEL(), signal, purse);
   const svg = /<svg[\s\S]*<\/svg>/i.exec(reply)?.[0];
   if (!svg || svg.length > 200_000) throw new GenieError(reply && !svg ? `The Genie did not draw that: ${tidySummary(reply).slice(0, 280)}` : 'The drawing did not work out. Try again.');
@@ -105,7 +107,7 @@ export function renderEffect(recipe: unknown): Buffer {
   return wav;
 }
 
-export async function makeEffect(mode: 'api' | 'claude-cli', prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
+export async function makeEffect(mode: Mode, prompt: string, signal: AbortSignal, purse?: Purse): Promise<Buffer> {
   const reply = await ask(mode, 'effect', SOUND, prompt, SMALL_MODEL(), signal, purse);
   let recipe: unknown;
   try { recipe = JSON.parse(/\{[\s\S]*\}/.exec(reply)?.[0] ?? ''); } catch { throw new GenieError('That sound did not work out. Try again.'); }

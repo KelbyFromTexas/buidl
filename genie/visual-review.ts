@@ -30,7 +30,7 @@ export type VisualReport = {
 };
 const MAX_PIXELS = 4096 * 4096;
 const signature = Buffer.from([137,80,78,71,13,10,26,10]);
-function pixels(png: Buffer): {width:number;height:number;data:Uint8Array;channels:number} {
+export function pngPixels(png: Buffer): {width:number;height:number;data:Uint8Array;channels:number} {
   if (png.length > 16_000_000 || !png.subarray(0,8).equals(signature)) throw Error('Invalid screenshot PNG');
   let width=0,height=0,channels=0,offset=8,ended=false;
   const chunks:Buffer[]=[];
@@ -61,7 +61,7 @@ function pixels(png: Buffer): {width:number;height:number;data:Uint8Array;channe
   return {width,height,data,channels};
 }
 export function inspectScreenshot(png: Buffer,phase:VisualFrame['phase']):VisualFrame {
-  const {width,height,data,channels}=pixels(png);
+  const {width,height,data,channels}=pngPixels(png);
   // Uniform 96x54 sample grid, independent of image resolution. 8x6 spatial tiles.
   let sum=0,sum2=0,min=255,max=0,n=0,centerSum=0,centerSum2=0,centerN=0;
   const low=new Float64Array(48).fill(255),high=new Float64Array(48);

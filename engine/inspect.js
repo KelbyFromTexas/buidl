@@ -28,6 +28,7 @@ export function createInspector(post) {
     };
   }
   return {
+    get on() { return on; },
     set(value) { on = value; reset(); },
     /** One frame drawn; `ms` is how long the game and the drawing took. */
     frame(ms,timings) {
@@ -35,7 +36,7 @@ export function createInspector(post) {
       frames++;busy+=ms;peak=Math.max(peak,ms);
       update+=timings?.update??0;draw+=timings?.draw??0;ui+=timings?.ui??0;
     },
-    tick(world, renderer, status) {
+    tick(world, renderer, status, profiler) {
       if (!on) return;
       const now = performance.now();
       const info = renderer.info;
@@ -61,6 +62,7 @@ export function createInspector(post) {
           calls: status.calls ?? 0, triangles: status.triangles ?? 0, objects,
           geometries: info.memory.geometries, textures: info.memory.textures,
         },
+        profile: profiler?.report(world?.scene) ?? null,
       });
       dropped = 0; reset();
     },

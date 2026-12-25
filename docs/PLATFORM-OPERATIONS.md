@@ -10,12 +10,14 @@ This is the detailed configuration and service reference for self-hosting. Keep 
 | `GENIE_X402` | unset | `usepod` or `blockrun`: buys every model call over x402 with USDC. Comes before any key; if its settings are wrong the Genie stays off |
 | `GENIE_X402_KEY_FILE` | unset | Key file of a wallet used for nothing else, made with `scripts/x402.ts wallet <file>` |
 | `GENIE_X402_CALL_USD` / `_WISH_USD` / `_DAY_USD` | `0.75` / `2` / `10` | The most one call may lock up, one wish may cost, and one day may take from the wallet |
-| `GENIE_OPENROUTER_KEY` | none | Buys answers from OpenRouter with this key instead of over x402. `GENIE_DAILY_BUDGET_USD` limits a day |
+| `GENIE_OPENROUTER_KEY` | none | Buys answers from OpenRouter with this prepaid key instead of over x402. `GENIE_DAILY_BUDGET_USD` gates estimated local usage; aborted/failed responses and retries without usage reports may still be billed by the provider. Configure provider-side prepaid limits separately |
 | `GENIE_X402_RESERVE_USD` | 3 | Credit kept with UsePod, filled up in the background, so that wishes do not wait for the chain. It is money UsePod holds. 0 turns it off |
 | `GENIE_X402_MAX_TOKENS` | 16000 or 32000, by provider | Longest reply to ask for, 3000 to 64000 |
 | `GENIE_LOCAL_CLI` | unset | `1` uses the local `claude` CLI instead (developer machine only) |
+| `GENIE_SUBSCRIPTION_USER` | unset | The id of one wallet account (`w_...`), the owner's. Whatever the Genie does for it is answered by the Claude login on the owner's PC (`scripts/pc-tester.ts`) and costs no budget for direct authenticated owners on their own games; delegated keys cannot use it. Requires `TESTER_KEY` (32 characters or more), with test credits disabled and verified login required. Local execution is an explicit opt-in requiring both `GENIE_LOCAL_CLI=1` and `GENIE_SUBSCRIPTION_LOCAL_CLI=1`. With that PC away the Genie rests and no paid key is used. Never somebody else's account |
 | `GENIE_CLI_PATH` | `claude` | The CLI executable (on Windows it must be an `.exe`, not a `.cmd` shim) |
 | `GENIE_MODEL` | `claude-opus-5-6` | Model |
+| `GENIE_OPENROUTER_MODEL` | none | One OpenRouter model for every call bought there, such as `deepseek/deepseek-v4.1-flash-1214`. Remove it to go back to the usual Claude models |
 | `GENIE_EFFORT` | `low` | `low` to `max` |
 | `GENIE_DAILY_LIMIT` | `50` | Wishes per user per day |
 | `GENIE_GLOBAL_DAILY_LIMIT` | `200` | Wishes per day in total (guest accounts are free to make) |

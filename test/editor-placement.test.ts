@@ -151,6 +151,24 @@ test('the reach table is not smaller than what the real kit builds', () => {
   }
 });
 
+test('tree placement includes every wind-padded canopy variant at maximum natural scale', () => {
+  const stage = field();
+  for (const what of ['tree', 'pine', 'blossom'] as const) {
+    const variants = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      stage.load({ added: [{ id: 't' + i, what, x: 0, z: 0, r: 0, s: 1 }] });
+      const object = stage.object('a:t' + i) as THREE.Group;
+      const canopy = object.children[0] as THREE.Mesh;
+      variants.add(canopy.geometry.uuid);
+      // The editor's authored scale is 1, but kit trees independently choose
+      // a natural scale in [0.88, 1.18). Do not rely on sampled sizes alone.
+      const reachAtMaxScale = reachOf(object)! / canopy.scale.x * 1.18;
+      assert.ok(FOOTPRINTS[what] >= reachAtMaxScale, `${what} at maximum scale reaches ${reachAtMaxScale}, table ${FOOTPRINTS[what]}`);
+    }
+    assert.equal(variants.size, 3, 'all authored mesh variants covered');
+  }
+});
+
 test('a tree, house, barn, sheep and windmill added in turn stand beside each other, and so does a copy', () => {
   const stage = field();
   ['tree', 'house', 'barn', 'sheep', 'windmill'].forEach((what, i) => add(stage, what, 'n' + i));

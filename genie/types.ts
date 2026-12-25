@@ -38,7 +38,7 @@ export type WishInput = {
   tokenSettings?: string;
   layoutDescription?: string;
   /** Files in the owner's library that a game may use. */
-  assets?: { id: string; name: string; kind: string; clips?: string[] }[];
+  assets?: { id: string; name: string; kind: string; clips?: string[]; metres?: number[]; triangles?: number; skeleton?: string; turn?: number; lies?: true; notes?: string[] }[];
   /** Who is wishing: their add-on library is theirs alone. */
   owner?: string;
   onEvent: (e: GenieEvent) => void;

@@ -4,10 +4,14 @@ import { askCli, FAST_MODEL, runCliWish, SMALL_MODEL } from './cli.ts';
 import { cacheKey, recall, remember } from './cache.ts';
 import { compute, modelClient } from './compute.ts';
 import { openRouterKey } from './openrouter.ts';
+import { onOwnPlan } from './subscription.ts';
 import { estimate } from './budget.ts';
 import { gameSource } from './code.ts';
 import { createCandidateQualityGate, gameplayStatus, autonomousQAStatus } from './candidate-quality.ts';
 import { describeVisualReview } from './visual-review.ts';
+import { describeRenderers } from './renderer-check.ts';
+import { describeCost } from './scene-cost.ts';
+import { describePlaythrough } from './visual-playtest.ts';
 import { describeGameplay } from './gameplay-playtest.ts';
 import { describeAutonomousQA } from './autonomous-qa.ts';
 import { FALLBACK_MODEL, isDown } from './cost.ts';
@@ -64,13 +68,17 @@ function localOnly(): boolean {
   }
 }
 
-export function genieMode(): 'api' | 'claude-cli' | 'off' {
+/** `user`: who asks. The owner's own account is answered on their Claude plan, and never falls back to a paid key. */
+export function genieMode(user?: string): 'api' | 'claude-cli' | 'subscription' | 'off' {
   const env = process.env;
+  if (onOwnPlan(user)) return 'subscription';
   if (openRouterKey()) return 'api';
   // chosen by name, so a mistake in its settings never falls back to somebody's key or account
   if (env.GENIE_X402) return compute() ? 'api' : 'off';
   if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_PROFILE) return 'api';
-  if (env.GENIE_LOCAL_CLI === '1' && localOnly()) return 'claude-cli';
+  // A reserved personal subscription can never become the general fallback,
+  // even if its operator has explicitly enabled a local CLI.
+  if (!env.GENIE_SUBSCRIPTION_USER?.trim() && env.GENIE_LOCAL_CLI === '1' && localOnly()) return 'claude-cli';
   return 'off';
 }
 
@@ -82,14 +90,15 @@ export async function grantWish(o: WishInput, deps: {
   /** Stands in for the time limit: its signal, and the milliseconds left. */
   deadline?: { signal: AbortSignal; left(): number };
 } = {}): Promise<WishResult> {
-  const mode = genieMode();
+  const mode = genieMode(o.owner), own = mode === 'subscription';
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
+  if (own) o = { ...o, purse: undefined };
   const limit = o.studioStage ? STUDIO_STAGE_TIMEOUT_MS : WISH_TIMEOUT_MS;
   const endsAt = Date.now() + limit;
   const deadline = deps.deadline?.signal ?? AbortSignal.timeout(limit);
   const left = deps.deadline?.left ?? (() => endsAt - Date.now());
   const signal = o.signal ? AbortSignal.any([o.signal, deadline]) : deadline;
-  const run = meter(o.purse); // defer Chrome launch until a candidate passes source preflight
+  const run = meter(o.purse, undefined, own); // defer Chrome launch until a candidate passes source preflight
   const tester = deps.test ?? testGame;
   // a stand-in tester means no browser here, so two players are only tried when a stand-in for that is given too
   const duo = deps.duo ?? (deps.test ? undefined : testDuo);
@@ -98,7 +107,7 @@ export async function grantWish(o: WishInput, deps: {
   let kept: string | null = null; // the assembled version to hand over if time runs out
   try {
     signal.throwIfAborted();
-    o.onEvent({ type: 'status', text: 'Preparing the update…' });
+    o.onEvent({ type: 'status', text: own ? 'Preparing the update on your own Claude plan…' : 'Preparing the update…' });
     const originalWish = o.researchWish ?? o.wish;
     const query = researchQuery(originalWish);
     let webResearch;
@@ -164,7 +173,7 @@ export async function grantWish(o: WishInput, deps: {
       if (checked.autonomousQA) o.onEvent({type:'status',text:autonomousQAStatus(checked.autonomousQA)});
       if (checked.gameplay) o.onEvent({ type: 'status', text: gameplayStatus(checked.gameplay) });
       if (!checked.ok) {
-        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeAutonomousQA(checked.autonomousQA), describeVisualReview(checked.visual)].join('\n').slice(0, 4000);
+        candidateDiagnostics = ['A reusable candidate failed testing; work from the original game instead.', ...checked.errors, describeGameplay(checked.gameplay), describeAutonomousQA(checked.autonomousQA), describeVisualReview(checked.visual), describeRenderers(checked.renderers), describeCost(checked.cost), describePlaythrough(checked.playthrough)].filter(Boolean).join('\n').slice(0, 4000);
         o.onEvent({ type: 'status', text: 'Reusable candidate did not pass validation. Building from the previous version.' });
       }
       return checked.ok;
@@ -183,7 +192,7 @@ export async function grantWish(o: WishInput, deps: {
     // Rule matches and saved add-ons are free. Only a real classification needs a reservation.
     const classify: Classify = (system, text, sig) => run.time('classify', async () => {
       o.onEvent({ type: 'route', route: 'classify', model: router });
-      if (!client) return askCli(system, text, sig, { model: router, usage: (u) => run.use(u, router) });
+      if (!client) return askCli(system, text, sig, { subscription: own, model: router, usage: (u) => run.use(u, router) });
       const m = await client.messages.create({ model: router, max_tokens: 300, system, messages: [{ role: 'user', content: text }] }, { signal: sig });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, router);
       return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
@@ -272,7 +281,7 @@ export async function grantWish(o: WishInput, deps: {
       kept = null; // a new attempt: what an abandoned one passed is not handed over
       if (client) return runApiWish(input, { ...bought(), client, test, model: m, quality, onPassing });
       return runCliWish(input, {
-        test, meter: run, model: m, quality,
+        test, meter: run, model: m, quality, subscription: own,
         // Complete-game builds get one bounded visual review; other wishes require opt-in.
         review: visual || (!m && process.env.GENIE_REVIEW === '1'),
       });
@@ -328,14 +337,14 @@ export async function grantWish(o: WishInput, deps: {
           return null;
         }
       };
-      const repair = async (client: Pick<Anthropic, 'messages'>, faults: string[]): Promise<string | null> => {
+      const repair = async (faults: string[]): Promise<string | null> => {
         const report = faults.join('\n').slice(0, 600).replaceAll('<', ' ');
         const block = `\n\nWith two players in the game it showed these errors. Fix them and keep everything else.\n<error_output>\n${report}\n</error_output>`;
         try {
-          const fixed = await runApiWish(
-            { ...input, code: written, wish: noteInWish(o.wish, block), candidateDiagnostics: '' },
-            { ...bought(), client, test, model: builtWith, quality, maxTurns: REPAIR_TURNS },
-          );
+          const retry = { ...input, code: written, wish: noteInWish(o.wish, block), candidateDiagnostics: '' };
+          const fixed = client
+            ? await runApiWish(retry, { ...bought(), client, test, model: builtWith, quality, maxTurns: REPAIR_TURNS })
+            : await runCliWish(retry, { test, meter: run, model: builtWith, quality, subscription: own });
           o.signal?.throwIfAborted();
           const full = assemble(fixed.code);
           if (fixed.partial || !testedSources.has(full)) return null;
@@ -343,7 +352,7 @@ export async function grantWish(o: WishInput, deps: {
           return again && !again.length ? full : null;
         } catch (err) {
           o.signal?.throwIfAborted();
-          console.error('genie two-player repair:', (err as Error).message);
+          console.error('genie two-player repair: request failed');
           return null; // the version that passed alone stands
         }
       };
@@ -357,9 +366,9 @@ export async function grantWish(o: WishInput, deps: {
         if(mandatoryRepair)kept=null; // no deadline fallback to the version just proven broken in company
         // the page reads a failed test as "trying again", so it is only said when that is true
         let fixed: string | null = null;
-        if (client && !o.purse?.empty() && left() >= REPAIR_NEEDS_MS) {
+        if ((client || own) && !o.purse?.empty() && left() >= REPAIR_NEEDS_MS) {
           o.onEvent({ type: 'test', ok: false, errors: faults });
-          fixed = await repair(client, faults);
+          fixed = await repair(faults);
         } else o.onEvent({ type: 'status', text: 'With two players it showed an error.' });
         faulty = !fixed;
         // A known synchronization failure or a required full/gameplay build
@@ -396,16 +405,16 @@ export async function grantWish(o: WishInput, deps: {
 }
 
 /** Steps for a big goal. Writes no code. */
-export async function plan(goal: string, signal?: AbortSignal, purse?: Purse): Promise<string[]> {
-  const mode = genieMode();
+export async function plan(goal: string, signal?: AbortSignal, purse?: Purse, user?: string): Promise<string[]> {
+  const mode = genieMode(user);
   if (mode === 'off') throw new GenieError('The Genie is asleep: no model is configured on this server.');
-  const run = meter(purse);
+  const run = meter(purse, undefined, mode === 'subscription');
   run.m.route = 'plan';
   let ok = false;
   try {
     const model = SMALL_MODEL();
     const steps = await planSteps(goal, (system, text) => run.time('model', async () => {
-      if (mode !== 'api') return askCli(system, text, signal, { model, usage: (u) => run.use(u, model) });
+      if (mode !== 'api') return askCli(system, text, signal, { subscription: mode === 'subscription', model, usage: (u) => run.use(u, model) });
       const m = await modelClient(run).messages.create({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: text }] }, { signal });
       run.use({ input: m.usage.input_tokens, output: m.usage.output_tokens, cacheRead: m.usage.cache_read_input_tokens ?? 0 }, model);
       if (m.stop_reason === 'refusal') throw refusal(m.stop_details);
@@ -429,6 +438,8 @@ export async function playtest(code: string, signal?: AbortSignal, spec?: { mode
   if (spec?.mode === 'duo') return { ...(await testDuo(code, 8, signal)), screenshot: undefined, stats: undefined };
   const observed = await testGame(code, { gameplay: true, autonomousQA:spec?.mode!=='mobile', bot: 20, seed: spec?.seed ?? Date.now() % 100000 + 1, signal, ...(spec?.mode === 'mobile' ? { viewport: { width: 390, height: 844 } } : {}) });
   const solo = createCandidateQualityGate(code).check(code,observed,spec?.mode!=='mobile');
+  // The visual tour is advisory, and does not alter the contract verdict.
+  if (solo.gameplay && solo.playthrough) solo.gameplay = { ...solo.gameplay, checks: [...solo.playthrough.findings, ...solo.gameplay.checks] };
   if (spec) return solo;
   if (!solo.ok) return solo;
   // only a game that works alone is worth trying with company
@@ -439,7 +450,7 @@ export async function playtest(code: string, signal?: AbortSignal, spec?: { mode
 /** Keeps internal details (paths, request ids, account messages) out of what players see. */
 function friendly(err: unknown): Error {
   if (err instanceof GenieError) return err;
-  console.error('genie:', err);
+  console.error('genie:', err instanceof Anthropic.APIError ? `provider status ${err.status ?? 'unknown'}` : 'request failed');
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
     return new GenieError('The Genie cannot sign in to its model. Tell the person running this server.');
   }

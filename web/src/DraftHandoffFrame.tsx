@@ -1,5 +1,5 @@
 import { publicDataBridge } from './public-data.ts';
-import { gpuQuery } from './webgpu.ts';
+import { gpuFailed, gpuQuery } from './webgpu.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EditLink, GameFrameProps, HandoffState } from './GameFrame.tsx';
 import { HandoffBuffer, type RoomPacket } from './handoff-buffer.ts';
@@ -48,6 +48,7 @@ export function DraftHandoffFrame(props: Props) {
   const [seat, setSeat] = useState<SeatView>(null); // waiting for a place in a full room
   const trySeat = useRef<() => void>(() => {});
   const [attempt, setAttempt] = useState(0);
+  const keptRoom = useRef<DraftRoomReconnect | null>(null); // kept when the same player opens the draft again with WebGL
   const [badge, setBadge] = useState('');
   const [handoff, setHandoff] = useState<HandoffState | null>(null);
   const extra = `${props.room ? '&room=' + encodeURIComponent(props.room) : ''}${props.watch ? '&watch=1' : ''}${props.seat ? '&seat=' + props.seat : ''}`;
@@ -55,9 +56,11 @@ export function DraftHandoffFrame(props: Props) {
   useLayoutEffect(() => {
     let closed = false, active: Slot | null = null, pending: Pending | null = null;
     const dataBridge = publicDataBridge();
+    let recoveringGraphics = false, recoveryScheduled = false;
     let desired = requested(latest.current), failed: Want | null = null;
     let socket: WebSocket | null = null, newest: WebSocket | null = null, helloSent = false, hello = '', resume = '';
-    const room = new DraftRoomReconnect();
+    const room = keptRoom.current ?? new DraftRoomReconnect();
+    keptRoom.current = null;
     let retryTimer = 0, handshakeTimer = 0, resyncTimer = 0, lastResync = -Infinity;
     let everJoined = false, watching = false, toldAway = false; // toldAway: what this socket was last told
     let sent = 0, windowStart = performance.now(), walletPending = 0;
@@ -102,7 +105,16 @@ export function DraftHandoffFrame(props: Props) {
       setHandoff(s);
       latest.current.onHandoffState?.(s);
     };
-    const frozen = () => !!pending?.frozen;
+    const frozen = () => !!pending?.frozen || recoveringGraphics;
+    const restartGraphics = () => {
+      // A device failure must not abandon a wallet question whose result belongs to
+      // this active frame. While it settles, suppress new privileged callbacks.
+      if (closed || !recoveringGraphics || recoveryScheduled || walletPending) return;
+      recoveryScheduled = true;
+      if (room.joined) { room.disconnected(1006, Date.now()); keptRoom.current = room; }
+      else if (everJoined && !watching) keptRoom.current = room;
+      setAttempt(n => n + 1);
+    };
     const sendActive = (message: Record<string, unknown>) => {
       if (closed || !active || !active.initialized || frozen()) return;
       post(active, message.type === 'pause' ? { ...message, paused: room.paused(!!message.paused) } : message);
@@ -171,7 +183,7 @@ export function DraftHandoffFrame(props: Props) {
     }
     const maybeCapture = () => {
       const h = pending;
-      if (closed || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || dataBridge.pending || tweakFlight || !room.joined || socket?.readyState !== WebSocket.OPEN) return;
+      if (closed || recoveringGraphics || !h || h.phase !== 'loading' || !h.slot.prepared || !active?.prepared || walletPending || dataBridge.pending || tweakFlight || !room.joined || socket?.readyState !== WebSocket.OPEN) return;
       h.phase = 'capture';
       h.wasFocused = document.activeElement === nodes.current.get(active.id);
       h.frozen = true; // start buffering before the old frame receives capture
@@ -180,7 +192,7 @@ export function DraftHandoffFrame(props: Props) {
     };
     const stage = () => {
       // Behind a full room an update may load and wait; it takes over only once there is a place (maybeCapture).
-      if (closed || (!room.joined && !wait.waiting) || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
+      if (closed || recoveringGraphics || (!room.joined && !wait.waiting) || !active?.prepared || pending || equal(active, desired) || (failed && equal(failed, desired))) return;
       const nonce = newNonce();
       const h: Pending = { slot: createSlot(desired), nonce, phase: 'loading', inbox: new HandoffBuffer(), timer: 0, frozen: false };
       pending = h;
@@ -401,6 +413,9 @@ export function DraftHandoffFrame(props: Props) {
           activate(h);
         } else if (message.type === 'handoff-activated' && h.phase === 'activate' && message.id === h.nonce) {
           promote(h);
+        } else if (message.type === 'graphics-lost') {
+          if (h.slot.src.includes('&gpu=1')) gpuFailed();
+          abort('The new draft graphics device failed; the previous draft was kept.');
         } else if (message.type === 'error') abort('New draft error: ' + message.message);
         else if (message.type === 'handoff-failed' && message.id === h.nonce) abort(message.message);
         return;
@@ -408,6 +423,7 @@ export function DraftHandoffFrame(props: Props) {
 
       const slot = active;
       heard = performance.now();
+      if (recoveringGraphics && (message.type === 'ready' || message.type === 'prepared')) return;
       if (message.type === 'ready') {
         if (!slot.ready) { slot.ready = true; void initSlot(slot, false); }
         return;
@@ -437,6 +453,16 @@ export function DraftHandoffFrame(props: Props) {
         applyTweaks(); maybeCapture(); return;
       }
       if (message.type === 'handoff-restored' || message.type === 'handoff-activated') return;
+      if (message.type === 'graphics-lost') {
+        if (recoveringGraphics) return;
+        if (!slot.src.includes('&gpu=1')) return stop('frozen', 'The graphics card stopped and did not come back.');
+        recoveringGraphics = true;
+        gpuFailed();
+        abort('The graphics card stopped during the draft update.', true);
+        dataBridge.close();
+        restartGraphics();
+        return;
+      }
       if (message.type === 'error') {
         if (h?.frozen) abort('The running draft could not be captured: ' + message.message);
         latest.current.onError?.({ message: message.message, stack: message.stack });
@@ -474,13 +500,14 @@ export function DraftHandoffFrame(props: Props) {
         void askWallet(gameId, message.ask).then(
           (answer) => { if (!closed && active === slot) post(slot, { type: 'wallet', id: message.id, answer }); },
           () => { if (!closed && active === slot) post(slot, { type: 'wallet', id: message.id, answer: { ok: false, error: 'Wallet request failed' } }); },
-        ).finally(() => { walletPending--; maybeCapture(); });
+        ).finally(() => { walletPending--; if (recoveringGraphics) restartGraphics(); else maybeCapture(); });
       } else if (message.type === 'summon') latest.current.onSummon?.();
       else if (message.type === 'net') relay(message);
     };
     const release = () => {
       if (closed) return;
       closed = true;
+      dataBridge.close();
       wait.close();
       clearTimeout(initialTimer); clearTimeout(retryTimer); clearTimeout(handshakeTimer); clearTimeout(resyncTimer);
       if (pending) clearTimeout(pending.timer);
@@ -490,7 +517,9 @@ export function DraftHandoffFrame(props: Props) {
       document.removeEventListener('visibilitychange', tellAway);
       window.removeEventListener('pagehide', pagehide); window.removeEventListener('pageshow', pageshow);
       // Leaving on purpose: the server frees the place now and does not hold it for a return.
-      const wire = socket; socket = null; wire?.close(4003, 'Player left');
+      // Not when the same player opens the draft again with WebGL in a moment.
+      const wire = socket; socket = null;
+      if (keptRoom.current) wire?.close(); else wire?.close(4003, 'Player left');
       leaveGame(gameId); kept.flush();
       pending = null; active = null; owner.current = null; focusAfter.current = null; retryRoom.current = () => {};
     };

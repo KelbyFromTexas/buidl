@@ -13,6 +13,14 @@ export type Inspection = {
   count: number;
   things: { id: string; x: number; y: number; z: number; state: string }[];
   stats: Record<'fps' | 'ms' | 'calls' | 'triangles' | 'objects' | 'geometries' | 'textures', number>;
+  profile: FrameProfile | null;
+};
+/** Where a frame's time and the memory go (engine/profile.js). `gpu` is null where the graphics card cannot be timed. */
+export type FrameProfile = {
+  frame: Record<'middle' | 'slow' | 'worst' | 'count', number>;
+  cpu: [string, number][]; gpu: [string, number][] | null; gpuTotal: number;
+  long: { ms: number; part: string; partMs: number; shaders: number; textures: number }[];
+  memory: { exact: boolean; total: number; textures: number; shapes: number; page: number; largest: { kind: string; name: string; bytes: number }[] };
 };
 
 export type SceneInfo = {
@@ -66,6 +74,7 @@ export type FrameMessage =
   | { type: 'tweaks-applied'; id: string }
   | { type: 'handoff-failed'; id: string; message: string }
   | { type: 'summon' }
+  | { type: 'graphics-lost' }
   | { type: 'where'; at: Place }
   | { type: 'save'; data: unknown }
   | { type: 'award'; id: string; title: string }
@@ -134,6 +143,7 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
   }
   if (data.type === 'ready') return { type: 'ready' };
   if (data.type === 'summon') return { type: 'summon' };
+  if (data.type === 'graphics-lost') return { type: 'graphics-lost' };
   if (data.type === 'where') {
     const at = data.at;
     if (!isObject(at) || ![at.x, at.y, at.z, at.yaw].every(Number.isFinite)) return null;
@@ -175,6 +185,16 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
   }
   if (data.type === 'inspect') {
     const { stats } = data;
+    const frameProfile = (p: unknown): FrameProfile | null => {
+      if (!isObject(p) || !isObject(p.frame) || !isObject(p.memory)) return null;
+      const { frame: f, memory: m } = p, parts = (o: unknown): [string, number][] => (isObject(o) ? Object.entries(o).slice(0, 24).map(([k, v]) => [text(k, 40), num(v)]) : []);
+      const list = (v: unknown, most: number) => (Array.isArray(v) ? v : []).slice(0, most).filter(isObject);
+      return {
+        frame: { middle: num(f.middle), slow: num(f.slow), worst: num(f.worst), count: num(f.count) }, cpu: parts(p.cpu), gpu: isObject(p.gpu) ? parts(p.gpu) : null, gpuTotal: num(p.gpuTotal),
+        long: list(p.long, 8).map((l) => ({ ms: num(l.ms), part: text(l.part, 40), partMs: num(l.partMs), shaders: num(l.shaders), textures: num(l.textures) })),
+        memory: { exact: m.exact === true, total: num(m.total), textures: num(m.textures), shapes: num(m.shapes), page: num(m.page), largest: list(m.largest, 6).map((l) => ({ kind: text(l.kind, 20), name: text(l.name, 60), bytes: num(l.bytes) })) },
+      };
+    };
     if (!Array.isArray(data.lines) || !Array.isArray(data.things) || !isObject(stats)) return null;
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
     const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -192,6 +212,7 @@ function parseFrameMessageInner(data: unknown): FrameMessage | null {
           fps: num(stats.fps), ms: num(stats.ms), calls: num(stats.calls), triangles: num(stats.triangles),
           objects: num(stats.objects), geometries: num(stats.geometries), textures: num(stats.textures),
         },
+        profile: frameProfile(data.profile),
       },
     };
   }

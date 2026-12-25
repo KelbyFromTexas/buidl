@@ -1,3 +1,4 @@
+import { onOwnPlan } from '../genie/subscription.ts';
 // The JSON API and the built web app, on the app origin.
 import { cleanTweaks, readTweaks, writeTweaks } from '../engine/tweaks.js';
 import { cleanLayout, readLayout, writeLayout } from '../engine/layout.js';
@@ -41,9 +42,10 @@ import { clientIp, guestWish, rateLimiter } from './limits.ts';
 import { contentType, safeJoin, sendFile } from './static.ts';
 import * as store from './store.ts';
 import { createQualityReceipts, digestCode, revision, testSpec } from './quality.ts';
+import { readQA } from '../genie/autonomous-qa.ts';
 import type { Game } from './store.ts';
 import type { Payer, Wisher } from './wish.ts';
-import { wishRequest } from './wish-context.ts';
+import { redactDiagnostic, wishRequest } from './wish-context.ts';
 import { isRunId } from '../genie/run-contract.ts';
 import type { StudioRoadmapAction } from '../genie/studio-contract.ts';
 import type { createStudioRoadmaps } from './studio-roadmap.ts';
@@ -134,6 +136,7 @@ export async function hasVerifiedLogin(userId:string, auth:Pick<Auth,'hasEmail'>
 export async function assertMayWish(userId: string, policy: {
   wishers: Set<string> | null; requireLoginToWish: boolean; auth: Pick<Auth, 'hasEmail'>;
 }): Promise<void> {
+  if (onOwnPlan(userId) && !(await wallets.walletsOf(userId)).length) throw new HttpError(403, 'The subscription account needs a verified wallet');
   if (policy.wishers && !policy.wishers.has(userId)) throw new HttpError(403, 'Wishes are closed here for now. You can still build by hand.');
   if (policy.requireLoginToWish && !await hasVerifiedLogin(userId, policy.auth)) {
     throw new HttpError(403, 'Sign in with Google, email or a wallet to make wishes here');
@@ -175,6 +178,38 @@ export function createApi(o: ApiOptions) {
     if (!game || (game.live === null && game.ownerId !== user?.id && !builders.memberOf(game.id, user?.id))) throw new HttpError(404, 'No such game');
     return game;
   }
+  /** A bot plays this version, and what it found is kept. Undefined when whoever asked is gone. */
+  async function playedByBot(res: ServerResponse, user: User, id: string, spec: ReturnType<typeof testSpec>) {
+    const abort = new AbortController(), gone = () => abort.abort(new Error('Client cancelled playtest'));
+    res.once('close', gone);
+    if (res.destroyed) gone();
+    try {
+      const result = await o.wisher.playtestRevision(user, id, spec, abort.signal);
+      if (abort.signal.aborted) return undefined;
+      const { version, mode, seed, digest, status, at, durationMs, gameplayContract, qaVerified } = result;
+      quality.remember(id, { version, mode, seed, digest, status, at, durationMs, ...(gameplayContract === undefined ? {} : { gameplayContract }), ...(qaVerified ? {qaVerified:true as const} : {}) });
+      return result;
+    } catch (err) {
+      if (abort.signal.aborted) return undefined;
+      throw err;
+    } finally { res.removeListener('close', gone); }
+  }
+  /** A new release with declared QA needs actual solo evidence. Legacy games
+   * retain their existing optional-browser publication policy. */
+  async function testedForRelease(res: ServerResponse, user: User, id: string, version: number, digest: string, requireQA: boolean): Promise<void> {
+    if (quality.said(id, version, digest) === 'passed' && (!requireQA || quality.qaPassed(id, version, digest))) return;
+    const result = await playedByBot(res, user, id, { version, mode: 'solo', seed: 1 }).catch((err) => {
+      if (err instanceof HttpError && err.status === 503) return 'resting' as const; // the computer that tests is off
+      throw err;
+    });
+    if (result === 'resting') {
+      if (requireQA) throw new HttpError(409, 'Not published. Declared autonomous QA needs the solo test robot to be available.');
+      return;
+    }
+    if (!result) throw new HttpError(409, 'Not published. The test was cancelled.');
+    if (result.status === 'failed') throw new HttpError(409, `Not published. The test found a problem: ${redactDiagnostic(result.errors.slice(0, 2).join(' ')).slice(0, 600)}`);
+    if (requireQA && !quality.qaPassed(id, version, digest)) throw new HttpError(409, 'Not published. Declared autonomous QA requires a passing solo test for every probe on this exact revision.');
+  }
   async function owned(req: IncomingMessage, id: string): Promise<{ user: User; game: Game }> {
     const user = signedIn(req);
     const game = await visible(id, user);
@@ -208,9 +243,9 @@ export function createApi(o: ApiOptions) {
     return { limit, on, mine, left: Number(limit) - Number(mine) >= 0.02 }; // less than this cannot start a wish
   }
   /** What the genie is for this visitor: 'off' when they cannot wish here at all. */
-  async function genieFor(user: { id: string } | null | false) {
+  async function genieFor(user: { id: string } | null | false, delegated = false) {
     const closed = !!o.wishers && !(user && o.wishers.has(user.id));
-    return closed && !(await poolOpen() && o.ledger.poolView().open) ? 'off' : await o.wisher.mode();
+    return closed && !(await poolOpen() && o.ledger.poolView().open) ? 'off' : await o.wisher.mode(user && !delegated ? user.id : undefined);
   }
   /** Saves an arrangement. If others saved since `base`, both sets of edits are kept. */
   function saveLayout(id: string, raw: unknown, base: number, by?: string) {
@@ -268,6 +303,12 @@ export function createApi(o: ApiOptions) {
    *  game's own budget can hold test credits, which anybody can add. Where everybody may wish, the pool goes first for games
    *  without a budget, and the site pays, as it would without a pool, whenever the pool cannot. */
   async function mayWish(req: IncomingMessage, user: User, game: Game | null, wish = false): Promise<Payer | undefined> {
+    if (onOwnPlan(user.id)) {
+      if (byKey.has(req)) throw new HttpError(403, 'Personal subscription wishes require direct sign-in; delegated keys cannot use this plan');
+      if (game && game.ownerId !== user.id) throw new HttpError(403, 'Personal subscription wishes are for your own games');
+      await assertMayWish(user.id, o);
+      return undefined;
+    }
     const free = o.ledger.poolSpender(user.id);
     if (free && o.wishers && !o.wishers.has(user.id) && await poolOpen()) {
       if (!await hasVerifiedLogin(user.id,o.auth)) throw new HttpError(403, 'Sign in with Google, email or a wallet to make free wishes');
@@ -357,8 +398,8 @@ export function createApi(o: ApiOptions) {
     }
 
     if (is('GET', 'config')) {
-      const user = o.wishers && (byKey.get(req)?.user ?? o.auth.verifyToken(token)); // a session that ran out must not stop the page from starting
-      return sendJson(res, 200, { appOrigin: o.appOrigin, oldOrigins: o.oldOrigins, gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await genieFor(user), networks: o.chain.networks, ...(process.env.GENIE_WEB_SEARCH_ENABLED==='1'&&process.env.BRAVE_SEARCH_API_KEY?.trim()?{webResearch:true}:{}) });
+      const user = byKey.get(req)?.user ?? o.auth.verifyToken(token); // a session that ran out must not stop the page from starting
+      return sendJson(res, 200, { appOrigin: o.appOrigin, oldOrigins: o.oldOrigins, gameOrigin: o.gameOrigin, privyAppId: o.auth.privyAppId, genie: await genieFor(user, byKey.has(req)), networks: o.chain.networks, ...(process.env.GENIE_WEB_SEARCH_ENABLED==='1'&&process.env.BRAVE_SEARCH_API_KEY?.trim()?{webResearch:true}:{}) });
     }
     if (is('GET', 'pool')) {
       if (!o.ledger.poolSpender('')) return sendJson(res, 200, null);
@@ -454,7 +495,7 @@ export function createApi(o: ApiOptions) {
     }
     if (head === 'assets') {
       const user = signedIn(req);
-      if (is('GET', 'assets')) return sendJson(res, 200, { assets: await assets.listAssets(user.id), jobs: o.maker.list(user.id), can: await o.maker.can(), offers });
+      if (is('GET', 'assets')) return sendJson(res, 200, { assets: await assets.listAssets(user.id), jobs: o.maker.list(user.id), can: await o.maker.can(byKey.has(req) ? undefined : user.id), offers });
       if (is('POST', 'assets')) {
         const a = await assets.addAsset(user.id, url.searchParams.get('name'), await readBytes(req, assets.MAX_BYTES));
         o.maker.photo(a);
@@ -873,11 +914,19 @@ export function createApi(o: ApiOptions) {
         return sendJson(res, 200, await store.getGame(game.id));
       }
       if (is('POST', 'games/:/publish')) {
-        const { game } = await owned(req, gid);
+        const { game, user } = await owned(req, gid);
         const { version, verifiedDigest } = await readBody(req);
         if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new HttpError(400, 'version must be a positive integer');
-        const guard = verifiedDigest === undefined ? undefined : { base: revision(version), digest: quality.require(game.id, revision(version), verifiedDigest) };
-        await store.publish(game.id, version as number | undefined, guard);
+        const n = (version as number | undefined) ?? game.draft;
+        const code = await store.readCode(game.id,n), digest = digestCode(code);
+        const lostQA = await store.releaseQAFaults(game,code,n);
+        if (lostQA.length) throw new HttpError(409, 'Not published. ' + lostQA[0]);
+        let requireQA = false;
+        try { requireQA = !!readQA(code)?.length; }
+        catch (err) { throw new HttpError(409, 'Not published. ' + redactDiagnostic((err as Error).message.slice(0,600))); }
+        const guard = verifiedDigest === undefined ? undefined : { base: revision(version), digest: quality.require(game.id, revision(version), verifiedDigest, requireQA) };
+        if (!guard && n !== game.live) await testedForRelease(res, user, game.id, n, digest, requireQA);
+        await store.publish(game.id, n, guard, requireQA && quality.qaPassed(game.id,n,digest) ? digest : undefined);
         const now = (await store.getGame(game.id))!;
         if (now.live !== null) await problems.keepOnly(now.id, now.live).catch((err) => console.error(err)); // it is published either way
         if (now.live !== null && now.cover !== now.live) void o.wisher.cover(now.id, now.live);
@@ -924,19 +973,9 @@ export function createApi(o: ApiOptions) {
       if (is('POST', 'games/:/quality-test')) {
         const { game, user } = await building(req, gid);
         const spec = testSpec(await readBody(req));
-        const abort = new AbortController();
-        const gone = () => abort.abort(new Error('Client cancelled playtest'));
-        res.once('close', gone);
-        if (res.destroyed) gone();
-        try {
-          const result = await o.wisher.playtestRevision(user, game.id, spec, abort.signal);
-          if (abort.signal.aborted) return;
-          const { version, mode, seed, digest, status, at, durationMs, gameplayContract } = result;
-          quality.remember(game.id, { version, mode, seed, digest, status, at, durationMs, ...(gameplayContract === undefined ? {} : {gameplayContract}) });
-          return sendJson(res, 200, result);
-        } catch (err) {
-          if (!abort.signal.aborted) throw err;
-        } finally { res.removeListener('close', gone); }
+        const result = await playedByBot(res, user, game.id, spec);
+        if (!result) return;
+        return sendJson(res, 200, result);
         return;
       }
       if (is('GET', 'games/:/quality-version')) {

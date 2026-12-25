@@ -16,7 +16,9 @@ test('WebGL interior preserves its local light composition across quality and re
     const sources={
       '/engine/interior-lighting.js':'../engine/interior-lighting.js',
       '/engine/surfaces.js':'../engine/surfaces.js',
-      '/engine/industrial-surfaces.js':'../engine/industrial-surfaces.js',
+      '/engine/industrial-surfaces.js':'../engine/industrial-surfaces.js','/engine/outdoor-surfaces.js':'../engine/outdoor-surfaces.js','/engine/tiles.js':'../engine/tiles.js','/engine/tiles-wasm.js':'../engine/tiles-wasm.js',
+      '/engine/scanned-surfaces.js':'../engine/scanned-surfaces.js',
+      '/engine/curated-assets-catalog.js':'../engine/curated-assets-catalog.js',
       '/three.module.js':'../node_modules/three/build/three.module.js',
       '/three.core.js':'../node_modules/three/build/three.core.js',
     };

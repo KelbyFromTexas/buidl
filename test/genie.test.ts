@@ -269,11 +269,10 @@ test('cli: an @path in a wish does not read the file', { skip: !haveCli && 'clau
     fake.close();
     await rm(dir, { recursive: true, force: true });
   });
-  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   delete process.env.ANTHROPIC_AUTH_TOKEN;
   Object.assign(process.env, {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
-    ANTHROPIC_API_KEY: 'sk-ant-fake', CLAUDE_CONFIG_DIR: path.join(dir, 'config'),
+    CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-fake', CLAUDE_CONFIG_DIR: path.join(dir, 'config'),
     DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1',
     HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost',
   });

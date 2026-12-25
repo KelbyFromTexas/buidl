@@ -44,6 +44,29 @@ export const EFFECTS = {
       position: ' transformed = kitP;',
     }),
   },
+  crowd: { // bodies whose bones are read from a picture: a row for each moment, three numbers of four for each bone
+    uniforms: { table: 'crowdTable', time: 'crowdTime' },
+    glsl: () => ({
+      vertexHead: `attribute vec4 crowdBone, crowdWeight, crowdState; uniform highp sampler2D crowdTable; uniform float crowdTime;
+vec4 crowdA, crowdB, crowdC; float crowdKnown = 0.0;
+void crowdPose() {
+  if (crowdKnown > 0.5) return; crowdKnown = 1.0;
+  float rows = abs(crowdState.y), at = max(0.0, (crowdTime - crowdState.z) * crowdState.w);
+  at = crowdState.y < 0.0 ? min(at, rows - 1.001) : mod(at, rows);
+  int first = int(crowdState.x), a = int(at), b = (a + 1) % int(rows); float k = at - float(a);
+  crowdA = crowdB = crowdC = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    float w = crowdWeight[i]; if (w <= 0.0) continue; int x = int(crowdBone[i] + 0.5) * 3;
+    crowdA += w * mix(texelFetch(crowdTable, ivec2(x, first + a), 0), texelFetch(crowdTable, ivec2(x, first + b), 0), k);
+    crowdB += w * mix(texelFetch(crowdTable, ivec2(x + 1, first + a), 0), texelFetch(crowdTable, ivec2(x + 1, first + b), 0), k);
+    crowdC += w * mix(texelFetch(crowdTable, ivec2(x + 2, first + a), 0), texelFetch(crowdTable, ivec2(x + 2, first + b), 0), k);
+  }
+}
+`,
+      normal: ' crowdPose(); objectNormal = normalize(vec3(dot(crowdA.xyz, objectNormal), dot(crowdB.xyz, objectNormal), dot(crowdC.xyz, objectNormal)));',
+      position: ' crowdPose(); vec4 crowdP = vec4(transformed, 1.0); transformed = vec3(dot(crowdA, crowdP), dot(crowdB, crowdP), dot(crowdC, crowdP));',
+    }),
+  },
   sway: { // instanced plants
     variant: (v) => (v.upright ? 'upright' : ''),
     uniforms: { time: 'kitTime', amount: 'kitSway' },
@@ -140,6 +163,9 @@ vec2 pumpRipple(vec2 p, vec2 way, float speed) { return way * cos(dot(p, way) + 
   sky: { whole: true },
   halo: { whole: true },
   points: { whole: true }, // WebGL draws these with PointsMaterial
+  pointsCPU: { whole: true }, // Bounded collision-aware WebGPU billboards use CPU-updated positions
+  hole: { whole: true }, // only on WebGPU, for the far land of large worlds
+  meadow: { whole: true }, // only on WebGPU; WebGL gets kit.grass
 
   // ---- for games: world.materials.effect(material, name, options) ----
   wave: {
@@ -246,7 +272,7 @@ export function unportable(scene) {
   scene.traverse((o) => {
     if (o.isLineLoop) add(o, 'LineLoop has no WebGPU form: use Line and repeat the first point');
     if (o.isPoints && o.geometry.attributes.position?.count) add(o, 'Points are one pixel wide on WebGPU: use world.fx.emitter or an InstancedMesh');
-    if (o.customDepthMaterial || o.customDistanceMaterial) add(o, 'custom shadow materials are WebGL only');
+    if ((o.customDepthMaterial && !o.customDepthMaterial.gpu) || (o.customDistanceMaterial && !o.customDistanceMaterial.gpu)) add(o, 'custom shadow materials are WebGL only');
     for (const m of [o.material].flat()) {
       if (!m || m.gpu) continue;
       if (m.isShaderMaterial) add(o, `${m.type} is GLSL, which WebGPU cannot run: use world.materials.effect`);
