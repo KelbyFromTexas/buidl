@@ -16,6 +16,8 @@ import { LOOKING } from './controls.js';
 import { createTouchInput } from './touch-input.js';
 import { createGenie } from './genie.js';
 import { createSite } from './site.js';
+
+import { createGameUIView } from './game-ui.js';
 import { createInspector } from './inspect.js';
 import { createProfiler } from './profile.js';
 import { createTidy } from './tidy.js';
@@ -534,6 +536,7 @@ export async function boot({ appOrigin, gameUrl }) {
     ui?.disposeAudio();
     motion.removeEventListener('change', motionChanged);
     window.removeEventListener('resize', resize);
+    try { ui?.dispose(); } catch (error) { console.warn('Game interface cleanup', error); }
     try { qualityDriver.unbind(); } finally {
     try { world.disposeVisualExtensions?.(); } finally { try { world.disposeTextureStreams?.(); } finally {
     try { world.fx?.dispose?.(); } finally {
@@ -559,13 +562,13 @@ export async function boot({ appOrigin, gameUrl }) {
   const building = framed && new URLSearchParams(location.search).has('k');
   document.body.classList.toggle('building', building);
   window.addEventListener('keydown', e => {
-    if (!handoff.active || e.code !== 'Tab' || !(e.shiftKey || building) || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!handoff.active || e.code !== 'Tab' || !(e.shiftKey || (building && !world.ui?.open)) || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault(); e.stopImmediatePropagation(); releaseInput(); document.exitPointerLock?.();
     if (!e.repeat) post('summon');
   }, true);
   // Enter calls the genie: the app moves typing to its wish line, outside the game.
   window.addEventListener('keydown', (e) => {
-    if (!handoff.active || e.code !== 'Enter' || e.repeat) return;
+    if (!handoff.active || world.ui?.open || e.code !== 'Enter' || e.repeat) return;
     document.exitPointerLock?.();
     post('summon');
   });
@@ -760,7 +763,10 @@ export async function boot({ appOrigin, gameUrl }) {
   const advance = (dt) => {
     keepMode();
     // needs the frame's allow="gamepad"; where it is missing there is simply no gamepad
-    try { world.input.gamepad(Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null); } catch { /* blocked */ }
+    try {
+      const pad = Array.from(navigator.getGamepads()).find((p) => p?.connected) ?? null;
+      world.input.gamepad(ui?.readMenuPad(pad) ? null : pad);
+    } catch { /* blocked */ }
     try { step(world, game, dt); } catch (e) { report(e); }
   };
   // The graphics card can go away under a running game: a driver update, sleep, another program crashing it. The world
@@ -956,7 +962,8 @@ function showError(message) {
 
 // ---------------- sound ----------------
 // ---------------- input + HUD ----------------
-function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 1 }) {
+function createUi(world, frameActive = () => true, comfort = { sound: 1, look: 1 }) {
+  const inputEnabled = () => frameActive() && !world.ui?.open;
   const input = world.input;
   const canvas = document.getElementById('view');
   const layer = document.getElementById('hud');
@@ -1367,6 +1374,8 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     }
   }
 
+  const gameUI = world.ui && createGameUIView(world.ui, { enabled: frameActive, report: (e) => window.__genie?.report(e),
+    release: () => { releaseInput(); try { if (document.pointerLockElement) document.exitPointerLock?.(); } catch { /* optional permission */ } } });
   let toastSig = '';
   let watched = false;
   let arrowsFailed = false;
@@ -1385,6 +1394,8 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
     else node.setAttribute('aria-hidden', 'true');
   };
   return {
+    dispose() { gameUI?.dispose(); },
+    readMenuPad(pad) { return gameUI?.readPad(pad) ?? false; },
     releaseInput,
     applySound: audio.applySound,
     disposeAudio: audio.dispose,
@@ -1402,6 +1413,8 @@ function createUi(world, inputEnabled = () => true, comfort = { sound: 1, look: 
         watchLine.hidden = !offer.line;
         if (offer.line && watchLine.textContent !== offer.line) watchLine.textContent = offer.line;
       }
+
+      gameUI?.render();
       for (const [key, item] of world.hud.items) renderItem(key, item);
       for (const [key, entry] of made) {
         if (!world.hud.items.has(key)) {

@@ -79,13 +79,18 @@ export const GAMEPLAY_PROBE = `(() => {
     if (!w) return '';
     const p = w.me?.pos;
     const position = p && [p.x,p.y,p.z].every(finite) ? '[' + num(p.x) + ',' + num(p.y) + ',' + num(p.z) + ']' : 'null';
-    const hud = w.hud?.items, shared = w.shared;
+    const hud = w.hud?.items, shared = w.shared, ui = field(field(w,'ui'),'fields');
     let hs = '', ss = '';
     const addH = (k, item) => { const v = itemValue(item); if (typeof k === 'string' && primitive(v)) hs += (hs ? ',' : '') + pair(k,v); };
     const addS = (k, v) => { if (typeof k === 'string' && primitive(v)) ss += (ss ? ',' : '') + pair(k,v); };
     // Explicit fields come first, so a large game HUD cannot hide its own asserted field.
+    if (hud || ui) {
+      for (let i = 0; i < wanted.hud.length && i < 4; i++) {
+        const k=wanted.hud[i], source=['ui:menu','ui:objective','ui:section','ui:stat:0','ui:stat:1','ui:stat:2','ui:notice'].includes(k)?ui:hud;
+        if(source) addH(k,apply(mapGet,source,[k]));
+      }
+    }
     if (hud) {
-      for (let i = 0; i < wanted.hud.length && i < 4; i++) { const k=wanted.hud[i]; addH(k,apply(mapGet,hud,[k])); }
       const iter=apply(entries,hud,[]);
       for(let i=0;i<12;i++) { const n=apply(next,iter,[]); if(n.done) break; addH(n.value[0],n.value[1]); }
     }

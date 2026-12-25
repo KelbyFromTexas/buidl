@@ -834,3 +834,42 @@ The open-field starter now streams wind-reactive instanced grass on both rendere
 Open Diagnostics → Spatial in the current playable draft. An explicit attachment to a wish can supply Genie with measured nearby geometry/solid/rigid bounds, frustum intersection (not occlusion), active non-player mixer clips and weights, live Rapier joint endpoint references and local anchors, cumulative fixed-category event counts and up to 16 recent event categories with frame numbers (never event text or player identifiers), and wall-clock update/draw submission/UI timings. The optional 9×9 local ground grid is a conservative stock-controller sample; it does not prove reachability, test jumps or model every collision/controller. Missing evidence is not evidence of absence. These untrusted draft-pinned observations cannot grant privileges, validate competitive results or change game state.
 
 For games that already have hand-authored navigation triangle geometry, register its static THREE.Mesh via `world.ai.setNavigationMesh(mesh)` (or null to clear). Diagnostics samples actual world-space triangles, reports the declared triangle count, and flags truncation. This is a diagnostic registration only; it does not bake or validate a navmesh, change the existing `world.ai.path` grid solver, or promise routes are traversable.
+
+## Premium game craft: opt-in authored assets, composition, movement and UI
+
+The following local helpers are available in every new world. They do not start network requests, change existing game rules or require a model provider. Use the original assets only where their form and style fit your project's art direction; a consistent custom style is equally valid.
+
+### Modular prop library — `world.props`
+
+- `world.props.list()` gives the original catalog (id, style family, category and description). Families:
+  - Highland: `ridge-arch`, `trail-lantern`, `field-pack`, `cedar`.
+  - Relay: `signal-pylon`, `relay-case`, `visor-helm`, `conduit-gate`.
+  - Tidal: `tide-arch`, `reef-fan`, `tide-buoy`, `shell-satchel`.
+- `world.props.make(id, {at:[x,z], y?, rot?, scale?, add:true})` returns a named group with cached PBR material geometries. Omit y to sample the ground; `add:false` creates an unattached local-origin group for attaching to actors/things. Rotation is radians and scale is uniform.
+- `world.props.batch(id, placements, {add:true})` draws 1–256 copies efficiently as one instanced mesh per prop material group. Placements use the same positions/scales/rotations. These are static decorative assets and have no automatic collision, damage, networking, animation or gameplay authority. Remove an old group before replacing it. Use `world.addSolid` or a distinct authored collider only where the gameplay actually calls for one; use `world.thing` to synchronize a movable object.
+- Do not dispose the shared geometries/materials on individual props. The world owns their shared resources; terminal teardown releases them.
+
+### Intentional scene composition — `world.levelcraft`
+
+- `world.levelcraft.recipes` lists `pilgrim-pass` (exploration), `signal-circuit` (course/relay) and `glasshouse-court` (quiet puzzle).
+- `world.levelcraft.plan(recipe,{seed?,origin?:[x,z],heading?,detail?:'low'|'balanced'|'high',colors?:[base,secondary,accent]})` gives a deterministic map. All route/start/objective/landmark/camera positions use world [x,z]; colors are numeric hex. Inspect `route`, `start`, `objective`, `landmark`, `sightline`, `beats`, `pockets` and `clearRadius` before placing actual goals and other objects.
+- `world.levelcraft.compose(recipe,options)` returns `{plan,object,dispose()}` with batched layered architecture and markings. Define terrain first; it samples existing ground, skips void, does not modify physics, place the player, create objectives or add collision data. The layout leaves its designed traversal/sight lines clear; add actual colliders only with care and verify them. Up to eight active compositions; dispose old ones.
+- Optional world.levelcraft.grade(plan,x,z) returns the plan's smooth terrain elevation. Author the ground geometry and matching world.ground function deliberately before composing; the helper never sets physics.
+- Aim to give the scene an identifiable landmark, deliberate open space and a clear start-to-goal route. Avoid overdecorating the path and do not force a recipe that does not fit.
+
+### Physical-feeling presentation — `world.motion`
+
+- `const actor = world.motion.actor({height:1, walkSpeed:2.5, runSpeed:6, mixer?, clips?})`: attach `actor.root` to your authored/replicated anchor and your existing model to `actor.visual`. Call `actor.locomotion(speed,{turn?,grounded?})` with actual speed and grounded state; it blends idle/walk/run/(optional air) clip weights where a mixer is supplied and deforms only the visual child. Use a documented engine mixer supporting `weight(name,value)` with authored clips. See `actor.weights` for normalized blend weights.
+- `actor.cue('launch'|'land'|'strike'|'collect'|'recoil',{strength:0..1})` plays a short authored pose envelope without altering hitboxes, position or timing. `actor.stop()` neutralizes and releases animation; `actor.dispose()` also detaches its root. Up to 48 active actors. Do not attach physics/colliders to the visual child.
+- `world.motion.camera('land'|'impact'|'launch',{strength:0..1})` adds brief reversible presentation displacement. Real camera aim and game state remain unchanged. Reduced motion disables secondary decorative movement and camera cues; gameplay feedback should remain readable without them.
+
+### Genre-led game interface — `world.ui`
+
+- `ui.theme('expedition'|'circuit'|'arena'|'noir')`: use a coherent type, shape and contrast preset rather than a generic overlay.
+- `ui.hud({section?,objective,stats:[{label,value,max?}]})`: compact objective/status panel, at most three stats, optional meters. Send real game values; stable readings avoid DOM churn.
+- `ui.menu({kind:'title'|'pause'|'result',eyebrow?,title,description?,actions:[{id,label,hint?}]}, id=>{ ... })`: up to four action buttons, actual keyboard, touch and menu gamepad navigation. Close with `ui.close()`; clear all with `ui.clear()`. `ui.notice(text,seconds?)` is a transient status readout. `ui.open` indicates menu state. Menus are presentation only: gameplay pause/retry/selection semantics must be implemented by your game, and other players must not be silently paused. Do not fabricate menus that look like a login or payments.
+- Use `world.hud` when you need existing action buttons, interaction prompts, map, or the declarative tester's text/bar observations. The tester can also observe visible UI fields using HUD keys ui:menu, ui:objective, ui:section, ui:stat:0/1/2 and ui:notice. Hidden HUD values beneath a menu are not reported. The themed UI is not a substitute for accessible, tested gameplay controls.
+
+### Playable reference
+
+The Last Signal starter (`games-templates/last-signal/game.js`) demonstrates these helpers together: a weathered relay outpost with a real co-op calibration objective, opening briefing, progression, feedback, result and replay. It uses only existing engine capabilities and original local procedural assets.

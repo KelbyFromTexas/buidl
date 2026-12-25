@@ -7,6 +7,11 @@ import { createLightingRig } from './lighting-rig.js';
 import { createAtmospherics } from './atmospherics.js';
 import { createDecals } from './decals.js';
 import { createMaterials, describe } from './materials.js';
+
+import { createPremiumAssets } from './premium-assets.js';
+import { createLevelcraft } from './levelcraft.js';
+import { installMotion } from './motion-polish.js';
+import { createGameUI } from './game-ui.js';
 import { gaitOf } from './rig.js';
 import { createAvatarReach } from './avatar-reach.js';
 import { avatarStyleName } from './avatar-style.js';
@@ -1871,6 +1876,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
    * on activation. Keep fresh inbound room data and regenerate replication
    * from the candidate's restored state instead. */
   world.resetHandoffReplication = ({ restoreSave = false } = {}) => {
+    motionDriver.clearCamera();
     net.queue.length = 0;
     net.echoes.length = 0;
     net.acts.clear();
@@ -1899,6 +1905,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   /** Project state visually without advancing simulation, processing inputs,
    * executing game updates, running physics or emitting any network messages. */
   world.projectHandoffVisuals = ({ preserveCamera = false } = {}) => {
+    motionDriver.clearCamera();
     world.holding = null;
     for (const thing of world.things.values()) {
       thing.seen = false;
@@ -1939,6 +1946,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
     timing?.lap('movement');
     camera.position.sub(shakeOffset);
     shakeOffset.set(0, 0, 0);
+    motionDriver.beforeStep();
 
     const c = world.controller;
     if (world.spectating) c.mode = 'spectator';
@@ -2002,6 +2010,7 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
         if (first && controls.frameUp(first.pos, me.yaw)) framing = false;
       }
       placeCamera(dt);
+      motionDriver.afterStep(dt);
       if (shake > 0.001) {
         // asked for less motion on this device: the shake runs its course, but the picture stays still
         const drawnShake = world.graphics?.reducedMotion ? 0 : shake;
@@ -2075,7 +2084,13 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.disposeVisualExtensions = () => {
     try { world.decals?.dispose(); } finally {
       try { world.atmospherics.dispose(); } finally {
-        try { world.lighting.dispose(); } finally { try { world.destruction?.dispose(); } finally { world.ai?.disposeNpcSocieties?.(); } }
+        try { world.lighting.dispose(); } finally {
+          try { world.destruction?.dispose(); } finally {
+            try { world.ai?.disposeNpcSocieties?.(); } finally {
+              try { world.motion?.dispose(); } finally { try { world.levelcraft?.dispose(); } finally { world.props?.dispose(); } }
+            }
+          }
+        }
       }
     }
   };
@@ -2083,6 +2098,11 @@ export function createWorld({ THREE, headless = false, player, transport, isHost
   world.interiorLighting = createInteriorLighting(world);
   world.kit = createKit(world);
   world.destruction = installDestruction(world, report);
+
+  world.props = createPremiumAssets(world);
+  world.levelcraft = createLevelcraft(world);
+  const motionDriver = installMotion(world);
+  world.ui = createGameUI(world);
   const stepCore = installCore(world, report);
   world.mods = createGenreMods(world, report);
   world.fx = createFx(world);

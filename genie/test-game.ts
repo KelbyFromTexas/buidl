@@ -679,7 +679,11 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
 
     // a small edit gets a shorter run
     const pace = opts.quick ? 0.4 : 1;
-    if (touch) return playByTouch(pace);
+    if (touch) {
+      await playByTouch(pace);
+      if ((probe as Probe)?.status === 'running' && !steps?.some(s => s.stage === 'progress')) await captureFrame('progress');
+      return;
+    }
     // Play a little: move, jump, look around, click, press the usual action keys.
     await sleep(500 * pace);
     await page.mouse.click(viewport.width / 2, viewport.height / 2);
@@ -776,7 +780,10 @@ async function run(browser: Browser, code: string, frameHtml: string, opts: Opti
     await sample();
     await scripted();
     if ((probe as Probe)?.status === 'running') await autonomous();
-    if ((probe as Probe)?.status === 'running') await wander(opts.bot!);
+    if ((probe as Probe)?.status === 'running') {
+      await wander(opts.bot!);
+      if ((probe as Probe)?.status === 'running' && !steps?.some(s => s.stage === 'progress')) await captureFrame('progress');
+    }
   } : null;
 
   let froze = false;
