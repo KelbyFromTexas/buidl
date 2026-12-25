@@ -1,16 +1,16 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { ProveWallet } from './WalletDesk.tsx';
 import { Cubes } from './Cubes.tsx';
 import { auth, cancelSignIn, guestSignIn, randomName, startPrivyLogin } from './auth.ts';
 import { Modal } from './modal.tsx';
+import { copyHelp } from './release-words.ts';
 import './sitewide-account.css';
 
 export function SignInDialog({ privy }: { privy: boolean }) {
-  const { privyError } = auth.use();
+  const { privyError, privyOpen } = auth.use();
   const [name, setName] = useState(randomName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [providerHandoff, setProviderHandoff] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -22,13 +22,13 @@ export function SignInDialog({ privy }: { privy: boolean }) {
       setBusy(false);
     }
   };
-  // An email provider mounts its own portal under document.body. Release our
+  // The sign-in provider mounts its own portal under document.body. Release our
   // native top-layer dialog during that handoff; otherwise the provider's
-  // controls would be behind an inert background. If it is dismissed, a
-  // visible return action preserves the original waiter's sign-in flow.
-  if (providerHandoff && !privyError) return <div className="provider-handoff account-provider-handoff" role="status">
-    <p>Continue in the email sign-in window.</p>
-    <button onClick={() => setProviderHandoff(false)}>Return to guest sign-in</button>
+  // controls would be behind an inert background. Closing it brings
+  // this dialog back; the return action is for when it never appears.
+  if (privyOpen && !privyError) return <div className="provider-handoff account-provider-handoff" role="status">
+    <p>Continue in the sign-in window.</p>
+    <button onClick={() => auth.set({ privyOpen: false })}>Return to guest sign-in</button>
     <button className="quiet" onClick={cancelSignIn}>Cancel sign-in</button>
   </div>;
   return (
@@ -45,12 +45,12 @@ export function SignInDialog({ privy }: { privy: boolean }) {
         </label>
         <p className="muted">A guest's games are remembered in this browser only.</p>
         {(error || privyError) && <p className="bad" role="alert">{error || privyError}</p>}
-        <button className="primary" disabled={busy || !name.trim()}>
+        <button className="primary" data-tour="guest" disabled={busy || !name.trim()}>
           Play as guest
         </button>
         {privy && (
-          <button type="button" onClick={() => { setProviderHandoff(true); startPrivyLogin(); }}>
-            Sign in with email
+          <button type="button" onClick={startPrivyLogin}>
+            Sign in with Google or email
           </button>
         )}
         <p className="muted account-dialog-divider">Or sign in with a Solana wallet:</p>
@@ -63,25 +63,36 @@ export function SignInDialog({ privy }: { privy: boolean }) {
   );
 }
 
+// Said to screen readers only. Kept in the page while empty, or the first words are not announced.
+const unseen: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
+
 export function ShareLink({ path }: { path: string }) {
   const url = location.origin + path;
-  const [copied, setCopied] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const [said, setSaid] = useState<'' | 'copied' | 'blocked'>('');
   const share = async () => {
+    const touch = matchMedia('(pointer: coarse)').matches;
+    setSaid('');
     try {
-      if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ url });
+      if (navigator.share && touch) await navigator.share({ url });
       else {
         await navigator.clipboard.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        setSaid('copied');
+        setTimeout(() => setSaid((s) => s === 'copied' ? '' : s), 1500);
       }
-    } catch {
-      // Dismissed or blocked: the link stays selectable in the field.
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return; // the share window was closed
+      field.current?.focus();
+      field.current?.select();
+      setSaid('blocked');
     }
   };
+  // The field gives way first; where even that is not enough, the button takes its own row.
   return (
-    <div className="share">
-      <input readOnly value={url} aria-label="Link for friends" onFocus={(e) => e.target.select()} />
-      <button onClick={share}>{copied ? 'Copied' : 'Share'}</button>
+    <div className="share" style={{ flexWrap: 'wrap', position: 'relative' }}>
+      <input ref={field} readOnly value={url} aria-label="Link for friends" style={{ flex: '1 1 160px', minWidth: 0 }} onFocus={(e) => e.target.select()} />
+      <button onClick={share} style={{ flex: 'none', whiteSpace: 'nowrap', minWidth: '6em' }}>{said === 'copied' ? 'Copied' : 'Share'}</button>
+      <small aria-live="polite" style={said === 'blocked' ? { flexBasis: '100%' } : unseen}>{said === 'copied' ? 'Copied' : said === 'blocked' ? copyHelp(matchMedia('(pointer: coarse)').matches) : ''}</small>
     </div>
   );
 }

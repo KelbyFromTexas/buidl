@@ -45,6 +45,10 @@ test('real API pins tested source, checks passing receipt and owner, rejects sta
         });
       }
       if(spec?.seed===999)throw Error('Browser unavailable');
+      if(spec?.seed===101)return {ok:false,errors:['Autonomous QA probe "Jump" did not pass (unverified).'],autonomousQA:{version:1,contract:true,samples:1,actions:0,checks:[{name:'Jump',status:'unverified',detail:'Start not observed.'}]}};
+      if(spec?.seed===102)return {ok:true,errors:[],sync:{status:'unverified',samples:1,detail:'No stable replica pair.'}};
+      if(spec?.seed===103)return {ok:false,errors:['Autonomous QA failure'],autonomousQA:{version:1,contract:true,samples:10,actions:2,checks:[{name:'Jump',status:'failed',detail:'Required height not reached.'}]}};
+
       return {ok:spec?.seed!==666,errors:spec?.seed===666?['script error']:[],stats:{seconds:1,fps:60,calls:4,triangles:20},
         ...(spec?.mode==='duo'?{}:{gameplay:{contract:spec?.mode==='solo',samples:3,checks:[{name:'Score',status:'passed' as const,detail:'Observed score change.'}]}})};
     },
@@ -80,13 +84,20 @@ test('real API pins tested source, checks passing receipt and owner, rejects sta
   assert.equal(failed.gameplay.contract,false);
   const skipped=(await call(p+'/quality-test',own,{version:2,mode:'solo',seed:999})).body;assert.equal(skipped.status,'skipped');
   assert.equal((await call(p+'/publish',own,{version:2,verifiedDigest:v2.digest})).status,409);
+  const unseen=(await call(p+'/quality-test',own,{version:2,mode:'solo',seed:101})).body;
+  assert.equal(unseen.status,'skipped');assert.equal(unseen.ok,false);assert.equal(unseen.autonomousQA.checks[0].status,'unverified');
+  const unsynced=(await call(p+'/quality-test',own,{version:2,mode:'duo',seed:102})).body;
+  assert.equal(unsynced.status,'skipped');assert.equal(unsynced.ok,false);assert.equal(unsynced.sync.status,'unverified');
+  const proven=(await call(p+'/quality-test',own,{version:2,mode:'solo',seed:103})).body;
+  assert.equal(proven.status,'failed');assert.equal(proven.autonomousQA.checks[0].status,'failed');
+  assert.equal((await call(p+'/publish',own,{version:2,verifiedDigest:v2.digest})).status,409);
   const c=new AbortController();
   const pending=call(p+'/quality-test',own,{version:2,mode:'duo',seed:1234},undefined,c.signal);
   for(let i=0;i<100&&!waiting;i++)await new Promise(r=>setTimeout(r,5));
   assert.ok(waiting);c.abort();await assert.rejects(pending);
   for(let i=0;i<100&&!aborted;i++)await new Promise(r=>setTimeout(r,5));assert.ok(aborted,'aborted transport cancelled runner');
   assert.ok(!(await call(p+'/quality',own)).body.receipts.some((r:any)=>r.seed===1234));
-  for(const mode of ['solo','mobile'])assert.equal((await call(p+'/quality-test',own,{version:2,mode,seed:17})).body.status,'passed');
+  for(const mode of ['solo','mobile','duo'])assert.equal((await call(p+'/quality-test',own,{version:2,mode,seed:17})).body.status,'passed');
   assert.equal((await call(p+'/publish',own,{version:2,verifiedDigest:v2.digest})).status,200);
   assert.equal((await call(p+'/quality-version?version=1',outsider)).status,403);
   assert.equal((await call(p+'/quality-restore',own,{version:1,base:1})).status,409);

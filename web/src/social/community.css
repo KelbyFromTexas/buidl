@@ -9,3 +9,7 @@
 .community-landing-link p{margin:0;color:var(--muted,#b4bdc6)}
 .community-landing-link .button{flex:none}
 @media(max-width:620px){.community-nav{padding:.45rem .7rem;gap:.2rem}.community-nav__label{display:none}.community-nav a{padding:.5rem .7rem}.community-landing-link{align-items:flex-start;flex-direction:column}.community-landing-link .button{width:100%}}
+/* The community subnav is a direct child of the app's flex layout. On
+   narrow phones its intrinsic links must not expand the entire document. */
+.community-nav{width:min(100%,1200px);min-width:0;box-sizing:border-box}
+@media(max-width:420px){.community-nav{flex-wrap:wrap;justify-content:center;overflow:visible}.community-nav a{flex:1 1 auto;min-width:0;white-space:normal}}

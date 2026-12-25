@@ -14,6 +14,7 @@ import { applyEdit, extractCode } from '../genie/code.ts';
 import { genieMode, grantWish } from '../genie/index.ts';
 import { systemPrompt, wishPrompt } from '../genie/prompt.ts';
 import { safeFile, testGame } from '../genie/test-game.ts';
+import { refusal } from '../genie/types.ts';
 import type { GenieEvent, Tester, WishInput } from '../genie/types.ts';
 import { errorWish } from '../web/src/protocol.ts';
 
@@ -134,6 +135,22 @@ test('api: edits, tests, and reports the last words as the summary', async () =>
   assert.equal(result.content[1].type, 'image');
 });
 
+test('api: a failed test with a picture is not marked as an error, which may hold nothing but text', async () => {
+  const requests: any[] = [];
+  const client = fakeClient([
+    { stop: 'tool_use', content: [use('write_game', { code: 'export default { v: 1 }' })] },
+    { stop: 'tool_use', content: [use('test_game')] },
+    { stop: 'tool_use', content: [use('test_game', { profile: 'odd' })] },
+    { stop: 'end_turn', content: [say('Hm.')] },
+  ], requests);
+  await runApiWish(wish(), { client, test: async () => ({ ok: false, errors: ['boom'], screenshot: Buffer.from('png') }) }).catch(() => {});
+  const seen = requests.at(-1).messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((b: any) => b.type === 'tool_result');
+  const shown = seen.find((b: any) => Array.isArray(b.content) && b.content.some((c: any) => c.type === 'image'));
+  assert.match(shown.content[0].text, /FAILED:\nboom/);
+  assert.equal(shown.is_error, false);
+  assert.ok(seen.some((b: any) => typeof b.content === 'string' && b.is_error), 'plain trouble still is one');
+});
+
 test('api: untested broken code is never returned', async () => {
   const requests: any[] = [];
   const client = fakeClient([
@@ -171,7 +188,9 @@ test('api: when the budget runs out, a version that passed is kept', async () =>
 test('api: stop reasons', async () => {
   const run = (turns: Turn[]) => runApiWish(wish(), { client: fakeClient(turns), test: fakeTester() });
   const write = use('write_game', { code: 'export default { n: 2 }' });
-  await assert.rejects(run([{ stop: 'refusal', content: [write] }]), /will not grant/);
+  await assert.rejects(run([{ stop: 'refusal', content: [write] }]), /will not grant.*safety check.*not changed/);
+  assert.match(refusal({ category: 'cyber' }).message, /because it looked like a request for hacking/);
+  assert.match(refusal({ category: 'constructor' }).message, /safety check/);
   await assert.rejects(run([{ stop: 'model_context_window_exceeded', content: [] }]), /too large/);
   await assert.rejects(run([{ stop: 'schema_enforcement_failed', content: [write] }]), /unexpectedly/);
   await assert.rejects(run(Array.from({ length: 3 }, () => ({ stop: 'max_tokens', content: [write] }))), /too big/);
@@ -250,11 +269,10 @@ test('cli: an @path in a wish does not read the file', { skip: !haveCli && 'clau
     fake.close();
     await rm(dir, { recursive: true, force: true });
   });
-  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   delete process.env.ANTHROPIC_AUTH_TOKEN;
   Object.assign(process.env, {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
-    ANTHROPIC_API_KEY: 'sk-ant-fake', CLAUDE_CONFIG_DIR: path.join(dir, 'config'),
+    CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-fake', CLAUDE_CONFIG_DIR: path.join(dir, 'config'),
     DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1',
     HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost',
   });

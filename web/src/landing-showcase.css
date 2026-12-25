@@ -261,3 +261,6 @@
   .landing-feature__media:hover img,
   .landing-starter:hover img { transform: none; }
 }
+.landing-open-field { display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);align-items:center;overflow:hidden; }
+.landing-open-field .landing-starter__art.open-world-preview { background:linear-gradient(180deg,#509bce 0%,#d8ead0 53%,#8cae63 54%,#52794a 100%); }
+@media(max-width:720px){.landing-open-field{grid-template-columns:1fr;}}

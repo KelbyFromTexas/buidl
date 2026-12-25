@@ -21,7 +21,7 @@ The shared shell uses the home page's navigation treatment on each route and a c
 | `/dev` | Metrics dashboard and unavailable state; existing server gating unchanged |
 | `/me` | Account, character, connections, friends and achievements |
 | `/join/:id` | Builder invitation, making the existing permission scope legible |
-| `/g/:id` | Compact Simple/Maker Studio chrome and existing editing, Genie, inspector and panel surfaces |
+| `/g/:id` | Full-screen game, one typing line, a tools menu, and existing editing, Genie, inspector and panel surfaces |
 | `/p/:id`, `/play/:slug` | Player chrome, game view, controls and existing room/availability states |
 | Missing route, route loader, connection/error boundary | Branded, accessible, actionable feedback |
 

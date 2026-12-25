@@ -292,7 +292,7 @@ export function createStage(world) {
     },
     /** Play is about to start: deleted shared things leave the room for good. */
     finish() {
-      for (const item of originals) if (item.thing && claimed.get(item.key)?.gone) item.back ??= world.removeThing(item.thing.id);
+      for (const item of originals) if (item.thing && claimed.get(item.key)?.gone) item.back ??= world.retireThing(item.thing.id);
     },
     items() {
       return [

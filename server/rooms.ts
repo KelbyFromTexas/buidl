@@ -11,6 +11,10 @@ import { clientIp } from './limits.ts';
 import { hostingOf } from './hosting.ts';
 import { cleanAvatar, loadWorld, storeWorld } from './players.ts';
 import { cleanText, getGame, resolveVersion } from './store.ts';
+import { createTypedRelay } from '../engine/typed-fields.js';
+import { OBSERVE_EVERY_MS, roomObservation } from '../engine/room-observation.js';
+import { createCompetitive, createReceiptSigner } from './competitive.ts';
+import { createRoomBudget, ROOM_WINDOW_MS } from './room-budget.ts';
 
 export const MAX_MESSAGE = 8 * 1024;
 export const RATE = 40; // messages per second per socket
@@ -26,24 +30,36 @@ const MAX_SESSIONS = 5000;
 const CODE = /^[a-z0-9]{4,12}$/;
 const HANDOFF_NONCE = /^[A-Za-z0-9_-]{1,64}$/;
 const RESYNC_MS = 250; // full room snapshots are larger than ordinary state messages
+const AWAY_WAIT_MS = 3_000; // how long a newcomer waits for an away host to hand over the things in the world
 
-type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown };
-type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; reserved: Set<string>; shared: unknown; kept: unknown };
+/** `away`: their page is hidden. `wait`: runs while they are too new to take over from an away host. */
+type Player = { ws: WebSocket; id: string; name: string; avatar: object; state: unknown; away: boolean; wait?: ReturnType<typeof setTimeout> };
+/** `host`: the player who runs the shared world, or '' in a room without players. */
+type Room = { sockets: Set<WebSocket>; watchers: Set<WebSocket>; players: Map<string, Player>; host: string; reserved: Set<string>; shared: unknown; kept: unknown; typed: ReturnType<typeof createTypedRelay>; budget: ReturnType<typeof createRoomBudget>; competitive?: ReturnType<typeof createCompetitive> };
 /** Where a room's kept world lives, and what was there when this player arrived. */
 type World = { game: string; key: string; revision: number | 'draft'; kept: unknown };
 type Session = { base: string; key: string; id: string; expires: number; state: unknown; timer?: ReturnType<typeof setTimeout> };
-type Want = { resume: string | null; watch: boolean; seat: number; cap: number; resumeOnly: boolean; retainSeat: boolean };
+type Want = { resume: string | null; watch: boolean; seat: number; cap: number; resumeOnly: boolean; retainSeat: boolean; managed?: boolean };
 /** Traffic for one game since the server started. */
 export type Stats = { messages: number; bytes: number; peak: number; since: number };
 
 export function createRooms(o: {
   allowedOrigins: Set<string>; helloTimeoutMs?: number; idleTimeoutMs?: number; resumeTimeoutMs?: number;
   socketsPerIp?: number; socketsPerIpPerRoom?: number; trustProxy?: boolean;
+  competitiveGames?: ReadonlySet<string>; competitiveReceiptSecret?: string;
   checkDraftKey(gameId: string, key: string | null): boolean;
   mayPlay(gameId: string, key: string | null): Promise<boolean>;
+  /** Operator-only dedicated relay admission. Not a replacement for existing game authorization. */
+  managedAdmission?(req: IncomingMessage, game: string, revision: number): Promise<{ worldKey: string; cap: number; release(): void } | null>;
 }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const rooms = new Map<string, Room>();
+  const socketRooms = new WeakMap<WebSocket, Room>();
+  const receiptSigner = createReceiptSigner(o.competitiveReceiptSecret);
+  const budgetStatuses = new WeakMap<Room,string>();
+  const budgetAlerts: {at:number;gameId:string;revision:number|'draft';seat:number|null;private:boolean;status:string;reasons:string[]}[]=[];
+  const budgetTimer=setInterval(()=>sampleBudgets(),ROOM_WINDOW_MS);
+  budgetTimer.unref();
   const sessions = new Map<string, Session>(); // resume token -> who it was
   const pendingResumes = new Set<string>();
   let pending = 0;
@@ -65,7 +81,7 @@ export function createRooms(o: {
   };
 
   function retireRoom(key: string, room: Room) {
-    if (!room.sockets.size && !room.watchers.size && !room.reserved.size && rooms.get(key) === room) rooms.delete(key);
+    if (!room.sockets.size && !room.watchers.size && !room.reserved.size && rooms.get(key) === room) { room.competitive?.close(); rooms.delete(key); }
   }
   function releaseSession(token: string) {
     const session = sessions.get(token);
@@ -94,18 +110,37 @@ export function createRooms(o: {
   }, 30_000);
   heartbeat.unref();
 
-  function send(ws: WebSocket, text: string): void {
+  function send(ws: WebSocket, text: string, bytes?: number): void {
     if (ws.readyState !== ws.OPEN) return;
-    if (ws.bufferedAmount > MAX_BUFFERED) ws.terminate();
-    else ws.send(text);
+    const budget=socketRooms.get(ws)?.budget;
+    if (ws.bufferedAmount > MAX_BUFFERED) { budget?.record({backpressure:1}); ws.terminate(); }
+    else { budget?.record({sent:1,sentBytes:bytes??Buffer.byteLength(text)}); ws.send(text); }
   }
   function broadcast(room: Room, msg: unknown, except?: string): void {
-    const text = JSON.stringify(msg);
-    for (const p of room.players.values()) if (p.id !== except) send(p.ws, text);
-    for (const ws of room.watchers) send(ws, text);
+    const text = JSON.stringify(msg), bytes=Buffer.byteLength(text);
+    for (const p of room.players.values()) if (p.id !== except) send(p.ws, text, bytes);
+    for (const ws of room.watchers) send(ws, text, bytes);
   }
-  // Map keeps insertion order, so the first player is the earliest one still here.
-  const hostId = (room: Room) => room.players.keys().next().value as string | undefined;
+  function endWait(player: Player): void {
+    clearTimeout(player.wait);
+    player.wait = undefined;
+  }
+  /** The host stays while they are here and looking. Otherwise the earliest player who is looking takes over;
+   * a hidden page stops running the game. Map keeps insertion order, so "earliest" is the first found. */
+  function elect(room: Room): void {
+    const current = room.players.get(room.host);
+    const players = [...room.players.values()];
+    if (!current?.away) players.forEach(endWait); // the host is back or gone: nobody has to wait any more
+    if (current && !current.away) return;
+    // With everyone away an away host stays; a host who left is still replaced.
+    const next = players.find((p) => !p.away && !p.wait) ?? current ?? players[0];
+    const id = next?.id ?? '';
+    if (id === room.host) return;
+    room.host = id;
+    room.typed.reset(); // revisions belong to one current host epoch
+    players.forEach(endWait);
+    broadcast(room, { t: 'host', hostId: id });
+  }
 
   /** A dropped player goes back where they were; others fill the busiest public room that has space. */
   function place(base: string, isPublic: boolean, want: Want, back: Session | undefined): string {
@@ -137,7 +172,11 @@ export function createRooms(o: {
     const key = place(base, isPublic, want, back);
     occupied(key); // retire expired reservations before acquiring the room
     let room = rooms.get(key);
-    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), reserved: new Set(), shared: {}, kept: world?.kept ?? null }));
+    if (!room) rooms.set(key, (room = { sockets: new Set(), watchers: new Set(), players: new Map(), host: '', reserved: new Set(), shared: {}, kept: world?.kept ?? null, typed: createTypedRelay(), budget: createRoomBudget() }));
+    if (!room.competitive && isPublic && o.competitiveGames?.has(base)) {
+      const target=room; room.competitive=createCompetitive({scope:base,signer:receiptSigner,
+        present:id=>target.players.has(id),send:(id,msg)=>{const p=target.players.get(id);if(p)send(p.ws,JSON.stringify(msg));}});
+    }
     const seats = want.watch ? room.watchers : room.sockets;
     const reclaim = !!back && (room.players.has(back.id) || room.reserved.has(want.resume!));
     if (want.watch ? seats.size >= WATCH_CAP : occupied(key) - Number(reclaim) >= want.cap) {
@@ -146,6 +185,7 @@ export function createRooms(o: {
     }
     const r = room;
     seats.add(ws);
+    socketRooms.set(ws,r);
     // Keep the incumbent present until the replacement actually says hello.
     if (want.resume && back) pendingResumes.add(want.resume);
     let watching = false;
@@ -156,6 +196,9 @@ export function createRooms(o: {
     let dropped = 0;
     let rejected = false;
     let lastResync = -Infinity;
+    let lastObservation = -Infinity;
+    let lastCompetitive = -Infinity;
+    let joinedAt = 0;
     const helloTimer = setTimeout(() => ws.close(4001, 'No hello'), o.helloTimeoutMs ?? 10_000);
     // Pings are answered by the browser itself; only messages count as being there.
     const idleTimer = setTimeout(() => ws.close(4002, 'Idle'), o.idleTimeoutMs ?? IDLE_MS);
@@ -168,9 +211,12 @@ export function createRooms(o: {
     ws.on('message', (raw: RawData, binary: boolean) => {
       idleTimer.refresh();
       const now = Date.now();
+      const began=performance.now();
+      r.budget.record({received:1,receivedBytes:(raw as Buffer).length},began);
       tokens = Math.min(RATE, tokens + ((now - last) / 1000) * RATE);
       last = now;
       if (tokens < 1) {
+        r.budget.record({dropped:1});
         if (++dropped > RATE * 10) { rejected = true; ws.close(1008, 'Too many messages'); }
         return;
       }
@@ -183,7 +229,7 @@ export function createRooms(o: {
         handle(JSON.parse(raw.toString()));
       } catch {
         // Bad JSON (or nesting too deep to re-encode) is dropped.
-      }
+      } finally { r.budget.record({handlerMs:performance.now()-began}); }
     });
 
     const others = () => [...r.players.values()].filter((p) => p !== me)
@@ -200,25 +246,32 @@ export function createRooms(o: {
           watching = true;
           clearTimeout(idleTimer);
           return send(ws, JSON.stringify({
-            t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: hostId(r) ?? '', watching: true,
+            t: 'welcome', id: `w${randomBytes(6).toString('hex')}`, hostId: r.host, watching: true,
             players: others(), shared: r.shared, kept: r.kept, seat: isPublic ? Number(key.split('#')[1] ?? 0) + 1 : 0,
           }));
         }
         if (back && (back.expires <= Date.now() || sessions.get(want.resume!) !== back)) return ws.close(4004, 'Resume expired');
         const old = back ? r.players.get(back.id) : undefined;
         const id = back?.id ?? randomBytes(6).toString('hex');
-        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: old?.state ?? back?.state ?? null };
+        joinedAt = performance.now();
+        me = { ws, id, name: cleanText(m.name, 24) || 'Guest', avatar: cleanAvatar(m.avatar), state: old?.state ?? back?.state ?? null, away: false };
         r.players.set(me.id, me); // replacing an active id retains host order
+        if (!r.players.has(r.host)) { r.host = me.id; r.typed.reset(); }
+        else if (!back && r.players.get(r.host)!.away) {
+          const joined = me;
+          joined.wait = setTimeout(() => { endWait(joined); elect(r); }, AWAY_WAIT_MS);
+          joined.wait.unref();
+        }
         if (old) { r.sockets.delete(old.ws); old.ws.terminate(); }
         const game = base.slice(0, base.indexOf(':'));
         statsOf(game).peak = Math.max(statsOf(game).peak, online(game));
         if (want.resume && back) { releaseSession(want.resume); pendingResumes.delete(want.resume); }
-        if (sessions.size < MAX_SESSIONS) {
+        if (!want.managed && sessions.size < MAX_SESSIONS) {
           token = randomBytes(18).toString('base64url');
           sessions.set(token, { base, key, id, expires: Infinity, state: null });
         }
         send(ws, JSON.stringify({
-          t: 'welcome', id: me.id, hostId: hostId(r), resume: token || undefined,
+          t: 'welcome', id: me.id, hostId: r.host, resume: token || undefined,
           players: others(),
           shared: r.shared, kept: r.kept,
           resumed: !!back, seat: isPublic ? Number(key.split('#')[1] ?? 0) + 1 : 0,
@@ -226,8 +279,21 @@ export function createRooms(o: {
         if (!old) broadcast(r, { t: 'join', player: { id: me.id, name: me.name, avatar: me.avatar, state: me.state } }, me.id);
         // Watchers can be here before the first player, including after everybody left.
         if (!old && r.players.size === 1 && r.watchers.size) broadcast(r, { t: 'host', hostId: me.id }, me.id);
+        elect(r); // a resumed player is looking again, and may be the only one who is
       } else if (r.players.get(me.id) !== me) return;
-      else if (m.t === 'resync') {
+      else if (m.t === 'competitive') {
+        const now=performance.now();
+        if(now-lastCompetitive<125)return;lastCompetitive=now;
+        if (r.competitive) r.competitive.handle(me.id,m);
+        else if (m.action==='join' && Object.keys(m).length===2) send(ws,JSON.stringify({t:'competitive-status',rule:'circles-v1',status:'unavailable'}));
+      } else if (m.t === 'room-observe') {
+        // Only an admitted player can request their own connection facts. No
+        // game-provided time, player id, score, achievement or payout input.
+        const now=performance.now();
+        if (Object.keys(m).length!==1 || now-lastObservation<OBSERVE_EVERY_MS) return;
+        lastObservation=now;
+        return send(ws,JSON.stringify(roomObservation({id:me.id,joinedAt,now,players:r.players.size})));
+      } else if (m.t === 'resync') {
         // A handoff rehydrates the next iframe while the owning parent retains
         // this joined draft socket. Treat the nonce as a correlation ID, not
         // a credential. Never issue a new resume credential or notify peers.
@@ -240,18 +306,21 @@ export function createRooms(o: {
           || now - lastResync < RESYNC_MS) return;
         lastResync = now;
         send(ws, JSON.stringify({
-          t: 'welcome', handoff: m.nonce, id: me.id, hostId: hostId(r),
+          t: 'welcome', handoff: m.nonce, id: me.id, hostId: r.host,
           players: others(), shared: r.shared, kept: r.kept,
         }));
+      } else if (m.t === 'away' && typeof m.on === 'boolean' && Object.keys(m).length === 2) {
+        me.away = m.on;
+        elect(r);
       } else if (m.t === 'state' && m.s !== undefined) {
         me.state = m.s;
         broadcast(r, { t: 'state', id: me.id, s: m.s }, me.id);
       } else if (m.t === 'shared' && m.s !== undefined) {
-        if (hostId(r) !== me.id) return;
+        if (r.host !== me.id) return;
         r.shared = m.s;
         broadcast(r, { t: 'shared', s: m.s }, me.id);
       } else if (m.t === 'keep' && m.s !== undefined) {
-        if (hostId(r) !== me.id || Buffer.byteLength(JSON.stringify(m.s)) > 6 * 1024) return;
+        if (r.host !== me.id || Buffer.byteLength(JSON.stringify(m.s)) > 6 * 1024) return;
         r.kept = m.s;
         broadcast(r, { t: 'kept', s: m.s }, me.id);
         // overflow rooms ("#2") never write, so they cannot overwrite the main world
@@ -263,8 +332,17 @@ export function createRooms(o: {
               await storeWorld(world.game, world.key, m.s);
           }).catch((err) => console.error(err));
         }
-      } else if (m.t === 'event' && typeof m.name === 'string' && m.name.length <= 64) {
-        const out = { t: 'event', name: m.name, data: m.data, from: me.id };
+      } else if (m.t === 'event' && typeof m.name === 'string' && m.name.length <= 64 && m.name !== 'room-observation' && m.name !== 'competitive-status') {
+        // Shared entity updates are reserved for the elected host. The server
+        // also validates opt-in field schemas and revision chains; it never
+        // grants a client extra authority because of a declaration.
+        let data = m.data;
+        if (m.name === '#things') {
+          if (r.host !== me.id) return;
+          data = r.typed.filter(data, { targeted: m.to !== undefined && m.to !== null });
+          if (!data.length) return;
+        }
+        const out = { t: 'event', name: m.name, data, from: me.id };
         if (m.to === undefined || m.to === null) broadcast(r, out, me.id);
         else {
           const target = typeof m.to === 'string' ? r.players.get(m.to) : undefined;
@@ -292,12 +370,12 @@ export function createRooms(o: {
           session.timer.unref();
         } else releaseSession(token);
       }
+      if (me) endWait(me);
       if (me && r.players.get(me.id) === me) {
-        const wasHost = hostId(r) === me.id;
+        r.competitive?.disconnected(me.id);
         r.players.delete(me.id);
         broadcast(r, { t: 'leave', id: me.id });
-        const next = hostId(r);
-        if (wasHost) broadcast(r, { t: 'host', hostId: next ?? '' });
+        elect(r);
       }
       retireRoom(key, r);
     });
@@ -346,7 +424,9 @@ export function createRooms(o: {
     if ((v === 'draft' && !o.checkDraftKey(g, draftKey)) || (resumeOnly &&
       (!previous || previous.base !== key || previous.expires <= Date.now() || pendingResumes.has(resume!) || !rooms.has(previous.key))))
       return reject(socket, '403 Forbidden');
-    const want = { resume, watch, seat, cap: maxPlayers, resumeOnly: resumeOnly || !!headerResume && !watch, retainSeat: protocols.includes('genie.room.v1') };
+    if (o.managedAdmission && (v === 'draft' || obsolete || code !== null || watch || resume || seat > 1 || access !== 'open'))
+      return reject(socket, '403 Forbidden');
+    const want = { resume, watch, seat, cap: maxPlayers, resumeOnly: resumeOnly || !!headerResume && !watch, retainSeat: protocols.includes('genie.room.v1'), managed: !!o.managedAdmission };
     const ip = clientIp(req, o.trustProxy ?? false);
     const inRoom = `${ip} ${key}`;
     if (closing || wss.clients.size + pending >= MAX_SOCKETS) return reject(socket, '503 Service Unavailable');
@@ -361,9 +441,18 @@ export function createRooms(o: {
     socket.once('close', () => { add(ip, -1); add(inRoom, -1); });
     pending++;
     try {
-      const world = keep ? { game: g, key: keep, revision: v === 'draft' ? 'draft' as const : n, kept: await loadWorld(g, keep) } : null;
+      let worldKey = keep;
+      if (o.managedAdmission) {
+        const grant = await o.managedAdmission(req, g, n as number);
+        if (!grant) return reject(socket, '403 Forbidden');
+        if (socket.destroyed) { grant.release(); return; }
+        socket.once('close', grant.release);
+        worldKey = grant.worldKey;
+        want.cap = Math.min(want.cap, grant.cap);
+      }
+      const world = worldKey ? { game: g, key: worldKey, revision: v === 'draft' ? 'draft' as const : n, kept: await loadWorld(g, worldKey) } : null;
       if (closing) socket.destroy();
-      else if (!socket.destroyed) wss.handleUpgrade(req, socket, head, (ws) => join(key, !code && v !== 'draft', want, world, ws));
+      else if (!socket.destroyed) wss.handleUpgrade(req, socket, head, (ws) => join(key, !o.managedAdmission && !code && v !== 'draft', want, world, ws));
     } finally { pending--; }
   }
 
@@ -407,14 +496,61 @@ export function createRooms(o: {
     }
     return activity;
   }
+  /** Players in public rooms right now, by game and then version. Drafts, private rooms, watchers and held seats are left out. */
+  function playing(): Map<string, Record<number, number>> {
+    const found = new Map<string, Record<number, number>>();
+    for (const [key, room] of rooms) {
+      if (!room.players.size || key.includes(':p:')) continue;
+      const [game, version] = key.split('#')[0]!.split(':') as [string, string];
+      const n = Number(version); // "draft" is not a number
+      if (!Number.isInteger(n)) continue;
+      const by = found.get(game) ?? {};
+      by[n] = (by[n] ?? 0) + room.players.size;
+      found.set(game, by);
+    }
+    return found;
+  }
+
+  /** Internal, advisory relay budgets. Never expose private room keys or route from this alone. */
+  function budgetWindow(key:string,room:Room,now:number) {
+    const [gameId,ver]=key.split(':');
+    const privateRoom=key.includes(':p:')||ver==='draft';
+    const revision=ver==='draft'?'draft' as const:Number(ver.split('#')[0]);
+    return {gameId,revision,seat:privateRoom?null:Number(key.split('#')[1]??0)+1,private:privateRoom,
+      players:room.players.size,...room.budget.snapshot(room.players.size,now)};
+  }
+  function sampleBudgets() {
+    const now=performance.now();
+    for(const [key,room] of rooms) {
+      const row=budgetWindow(key,room,now),prior=budgetStatuses.get(room)??'healthy';
+      budgetStatuses.set(room,row.status);
+      if(row.status==='healthy'||row.status===prior)continue;
+      // Bounded operator alerts, no room code, resume token or player details.
+      const {gameId,revision,seat,private:privateRoom,status,reasons}=row;
+      budgetAlerts.push({at:Date.now(),gameId,revision,seat,private:privateRoom,status,reasons:[...reasons]});
+      if(budgetAlerts.length>32)budgetAlerts.shift();
+    }
+  }
+  function performanceBudget() {
+    sampleBudgets();
+    const now=performance.now(),windows=[...rooms].map(([key,room])=>budgetWindow(key,room,now));
+    return {windows,scaleRecommended:windows.filter(x=>x.scaleRecommended).length,
+      recentAlerts:budgetAlerts.map(a=>({...a,reasons:[...a.reasons]}))};
+  }
+
   return {
     upgrade,
+    performanceBudget,
+    verifyCompetitiveReceipt: receiptSigner.verify,
     snapshot,
     publicActivity,
+    playing,
     close(): void {
       closing = true;
       clearInterval(heartbeat);
+      clearInterval(budgetTimer);
       for (const token of sessions.keys()) releaseSession(token);
+      for (const room of rooms.values()) { room.competitive?.close(); room.players.forEach(endWait); }
       for (const ws of wss.clients) ws.terminate();
       wss.close();
     },

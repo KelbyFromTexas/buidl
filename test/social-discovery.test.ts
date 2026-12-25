@@ -22,7 +22,7 @@ function fixture(games:Game[],live=new Map<string,{players:number;rooms:number}>
 test('discovery ranks real public current-version players before social engagement, hides draft/unlisted and private telemetry',async t=>{
   const games=[game('active',{likes:1,title:'Relay racing',discovery:{genre:'racing',modes:['coop']}}),
     game('social',{likes:1}),game('quiet',{likes:999}),game('private',{hosting:{maxPlayers:8,access:'invite'},likes:3}),
-    game('old',{cover:2}),game('hidden',{unlisted:true}),game('draft',{live:null})];
+    game('old',{cover:2,picture:'0123456789abcdef.png'}),game('hidden',{unlisted:true}),game('draft',{live:null})];
   const publicCounts=new Map([['active:2',{players:3,rooms:1}],['social:2',{players:1,rooms:1}],
     ['quiet:2',{players:1,rooms:1}],['hidden:2',{players:100,rooms:4}],['draft:12',{players:100,rooms:4}],
     ['old:1',{players:99,rooms:4}],['private:2',{players:30,rooms:3}]]);
@@ -34,6 +34,7 @@ test('discovery ranks real public current-version players before social engageme
   assert.deepEqual(result.games.map(g=>g.recentAccounts),[2,5,0,1,0]);
   assert.equal(result.games[0]!.cover,undefined,'never expose unpublished version cover');
   assert.equal(result.games.find(g=>g.id==='old')!.cover,2);
+  assert.equal(result.games.find(g=>g.id==='old')!.picture,'0123456789abcdef.png');
   const keys=Object.keys(result.games[0]!);
   for(const name of ['draft','ownerId','unlisted','privatePlayers','privateRooms','watching','plays','uses','roomId'])assert.ok(!keys.includes(name),name);
   assert.equal(f.maps(),1);

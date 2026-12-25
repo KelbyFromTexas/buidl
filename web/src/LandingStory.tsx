@@ -56,7 +56,7 @@ export function LandingStory() {
         <div className="landing-story-step-label"><span>01</span><span>IMAGINE</span></div>
         <PromptDiagram />
         <h3>Describe what you want.</h3>
-        <p>Ask Genie for a game, choose a playable starter, or begin with a blank world. Your AI-generated build can be a starting point, not the final word.</p>
+        <p>Every game begins in the same open field. Ask Genie to shape it or build it by hand. Your AI-generated build can be a starting point, not the final word.</p>
       </li>
       <li className="landing-story-step">
         <div className="landing-story-step-label"><span>02</span><span>BUILD &amp; PLAY</span></div>
@@ -95,7 +95,7 @@ export function LandingFooter() {
     </div>
     <div className="landing-footer-bottom">
       <div><Link className="landing-footer-brand" href="/">BUIDL<span aria-hidden="true">.</span></Link><p>AI-assisted game creation.</p></div>
-      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/">Discover</Link><Link href="/packs">Packs</Link><Link href="/docs">Learning library</Link></nav>
+      <nav aria-label="BUIDL footer"><Link href="/create">Create</Link><Link href="/games">My Games</Link><Link href="/discover">Discover</Link><Link href="/packs">Packs</Link><Link href="/docs">Learning library</Link><a href="https://x.com/PumpGameEngine" target="_blank" rel="noreferrer" aria-label="@PumpGameEngine on X"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ marginRight: 7 }}><path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.67l7.73-8.84L1.25 2.25h6.83l4.71 6.23zm-1.16 17.52h1.83L7.08 4.13H5.12z" /></svg>@PumpGameEngine</a></nav>
     </div>
   </footer>;
 }

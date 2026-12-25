@@ -1,0 +1,35 @@
+/* The room on the front page. The page on the monitor keeps its own styles. */
+.desk { position: relative; flex: 1 1 480px; min-height: 480px; overflow: hidden; background: #16302f; }
+.desk-stage, .desk-layer { position: absolute !important; inset: 0; }
+.desk-stage { isolation: isolate; opacity: 0; transition: opacity .5s; }
+.desk-stage[data-ready] { opacity: 1; }
+.desk-page-layer { pointer-events: none; }
+button.desk-name:hover:not(:disabled) { background: none; }
+.desk-canvas { touch-action: pan-y; outline: none; }
+.desk-page { overflow: hidden; background: var(--background-primary); backface-visibility: hidden; }
+.desk-page * { animation: none !important; transition: none !important; }
+
+/* Darker at the bottom, so the line there can be read over the floor. */
+.desk::after { content: ''; position: absolute; inset: auto 0 0; height: 130px; background: linear-gradient(transparent, rgba(6,18,20,.72)); pointer-events: none; }
+.desk-intro, .desk-said { z-index: 1; }
+
+.desk-names { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; overflow: hidden; transition: opacity .2s; }
+/* Each link stands where its thing is. The name shows when somebody points to it or reaches it with the keyboard. */
+button.desk-name, a.desk-name { position: absolute; left: -16px; top: -4px; width: 32px; height: 32px; min-height: 0; padding: 0; pointer-events: auto; touch-action: pan-y; border: 0; background: none; outline: none; transition: none; color: inherit; }
+.desk-name span { position: absolute; left: 16px; bottom: 34px; transform: translate(-50%, 5px); pointer-events: none; padding: 6px 12px; border-radius: var(--radius-md); background: #fbf7ea; color: #17324a; font: 600 .95rem/1.25 'Geist', system-ui, sans-serif; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.35); opacity: 0; transition: opacity .13s, transform .13s; }
+.desk-name.is-on span, .desk-name:focus-visible span { opacity: 1; transform: translate(-50%, 0); }
+.desk-name:focus-visible span { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+
+.desk-intro { position: absolute; left: clamp(20px, 4vw, 60px); bottom: clamp(20px, 4vh, 44px); right: clamp(20px, 4vw, 60px); display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 16px; text-shadow: 0 1px 3px rgba(8,20,20,.9), 0 1px 16px rgba(8,20,20,.9); transition: opacity .25s; pointer-events: none; }
+/* The headline is on the monitor already; this one is for screen readers. */
+.desk-intro h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.desk-intro p { margin: 0; color: #fff; font-weight: 500; }
+.desk-touch { display: none; }
+@media (hover: none) { .desk-touch { display: inline; } }
+.desk-intro button { flex: none; white-space: nowrap; pointer-events: auto; text-shadow: none; }
+.desk.is-leaving .desk-intro, .desk.is-leaving .desk-names { opacity: 0; }
+.desk-said { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); margin: 0; padding: 10px 16px; border-radius: var(--radius-md); background: #fbf7ea; color: #17324a; font-weight: 600; max-width: 90vw; overflow-wrap: anywhere; }
+.desk-said:empty { display: none; }
+
+.desk-back { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 7; box-shadow: 0 8px 24px var(--surface-shadow); }
+@media (prefers-reduced-motion: reduce) { .desk-stage, .desk-intro, .desk-names, .desk-name span { transition: none; } }

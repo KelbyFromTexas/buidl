@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ART_MARKER, artReference, artReferencePrompt, readArtDirection } from '../genie/art-direction.ts';
+import { ART_MARKER, artReference, artReferencePrompt, readArtDirection, curatedCatalogGuidance } from '../genie/art-direction.ts';
 import { systemPrompt, wishPrompt } from '../genie/prompt.ts';
 import { planSteps } from '../genie/plan.ts';
 
@@ -94,4 +94,11 @@ test('planner sequences coherent art across playable slices without claiming uns
   assert.match(system,/same style/);
   assert.match(system,/Never turn a mechanical fix into an art overhaul/);
   assert.match(system,/Return only the JSON step list/);
+});
+
+test('Genie sees all expanded curated models and exact reviewed mannequin clip names',()=>{
+  const catalog=curatedCatalogGuidance();
+  for(const id of ['rock-07','fern-02','rollershutter-door','street-lamp-02','quaternius-mannequin','winter-snow-ao'])
+    assert.ok(catalog.includes('"'+id+'"'),id);
+  assert.match(catalog,/Idle_Loop/);assert.match(catalog,/Walk_Loop/);assert.match(catalog,/Jump_Land/);
 });

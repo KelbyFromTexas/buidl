@@ -32,7 +32,7 @@ export type StudioRoadmapDeps = {
   getReceipt(gameId:string,ownerId:string,runId:string):RunReceipt|null|Promise<RunReceipt|null>;
   busy?(gameId:string):boolean|Promise<boolean>;
 };
-type Options={file?:string;now?:()=>number;tickMs?:number;concurrency?:number;closeMs?:number};
+type Options={file?:string;now?:()=>number;tickMs?:number;concurrency?:number;closeMs?:number;deferStart?:boolean};
 type Stored={roadmap:StudioRoadmap;queued:boolean;ip:string|null;activeRun:string|null};
 const MAX_STAGES=12, MAX_DRAFTS=8, MAX_HISTORY=20, MAX_QUEUE_SCAN=64;
 const MIN_CREDIT=20_000; // 2¢ in integer millionths, matching the detached daily ledger hold
@@ -109,15 +109,15 @@ export function createStudioRoadmaps(deps:StudioRoadmapDeps,options:Options={}){
   const file=options.file??path.join(dataDir(),'studio-roadmaps.sqlite');
   if(file!==':memory:')mkdirSync(path.dirname(file),{recursive:true});
   const db=new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+  try { db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS studio_roadmaps (
       id TEXT PRIMARY KEY, game TEXT NOT NULL, owner TEXT NOT NULL, status TEXT NOT NULL,
       revision INTEGER NOT NULL, updated INTEGER NOT NULL, queued INTEGER NOT NULL,
       ip TEXT, budget_day TEXT, active_run TEXT, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS studio_by_owner ON studio_roadmaps(game,owner,updated);
     CREATE INDEX IF NOT EXISTS studio_queue ON studio_roadmaps(status,queued,budget_day,updated);
-    CREATE INDEX IF NOT EXISTS studio_active ON studio_roadmaps(active_run) WHERE active_run IS NOT NULL;`);
-  let stopped=false,closed=false,ticking:Promise<void>|null=null,closing:Promise<void>|null=null;
+    CREATE INDEX IF NOT EXISTS studio_active ON studio_roadmaps(active_run) WHERE active_run IS NOT NULL;`); } catch(error) { db.close(); throw error; }
+  let started=!options.deferStart,stopped=false,closed=false,ticking:Promise<void>|null=null,closing:Promise<void>|null=null;
   const jobs=new Map<string,Promise<void>>();
   const now=options.now??Date.now;
   const concurrency=Math.max(1,Math.min(4,Math.floor(Number.isFinite(options.concurrency)?options.concurrency!:2)));
@@ -178,7 +178,7 @@ export function createStudioRoadmaps(deps:StudioRoadmapDeps,options:Options={}){
     db.prepare("DELETE FROM studio_roadmaps WHERE id IN (SELECT id FROM studio_roadmaps WHERE game=? AND owner=? AND status IN ('done','cancelled') AND active_run IS NULL ORDER BY updated DESC LIMIT -1 OFFSET ?)").run(game,owner,MAX_HISTORY);
     return r;
   }
-  function kick(){if(!stopped&&!closed)queueMicrotask(()=>{void tick().catch(e=>console.error('Roadmap scheduler:',safeMessage(e)));});}
+  function kick(){if(started&&!stopped&&!closed)queueMicrotask(()=>{void tick().catch(e=>console.error('Roadmap scheduler:',safeMessage(e)));});}
   async function action(game:string,owner:string,id:string,revision:number,what:StudioRoadmapAction,ip?:string):Promise<StudioRoadmap>{
     canAcceptApi();
     if(!Number.isSafeInteger(revision)||!actions.has(what))throw bad('Invalid roadmap action');
@@ -369,15 +369,23 @@ export function createStudioRoadmaps(deps:StudioRoadmapDeps,options:Options={}){
     }
   }
   function tick():Promise<void>{
-    if(stopped||closed)return Promise.resolve();
+    if(!started||stopped||closed)return Promise.resolve();
     if(ticking)return ticking;
     const promise=pass().finally(()=>{if(ticking===promise)ticking=null;});
     ticking=promise;return promise;
   }
-  const interval=options.tickMs===0?null:setInterval(()=>void tick().catch(e=>console.error('Roadmap scheduler:',safeMessage(e))),Math.max(250,Math.min(60_000,Number.isFinite(options.tickMs)?options.tickMs!:2500)));
-  interval?.unref();
-  if(interval)kick();
-  function stop(){stopped=true;if(interval)clearInterval(interval);}
+  let interval:ReturnType<typeof setInterval>|null=null;
+  // Defer recovery/paid dispatch until the application's listeners, provider,
+  // social service and other dependencies have fully initialized.
+  function start(){
+    if(stopped||closed||interval)return;
+    started=true;
+    if(options.tickMs===0)return;
+    interval=setInterval(()=>void tick().catch(e=>console.error('Roadmap scheduler:',safeMessage(e))),Math.max(250,Math.min(60_000,Number.isFinite(options.tickMs)?options.tickMs!:2500)));
+    interval.unref();kick();
+  }
+  if(!options.deferStart)start();
+  function stop(){stopped=true;if(interval)clearInterval(interval);interval=null;}
   function close():Promise<void>{
     if(closing)return closing;
     stop();
@@ -392,6 +400,6 @@ export function createStudioRoadmaps(deps:StudioRoadmapDeps,options:Options={}){
     })();
     return closing;
   }
-  return {list,get:(game:string,owner:string,id:string)=>getStored(game,owner,id).roadmap,create,action,tick,stop,close};
+  return {list,get:(game:string,owner:string,id:string)=>getStored(game,owner,id).roadmap,create,action,tick,start,stop,close};
 }
 export type StudioRoadmaps=ReturnType<typeof createStudioRoadmaps>;

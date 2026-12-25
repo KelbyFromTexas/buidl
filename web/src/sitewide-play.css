@@ -60,6 +60,15 @@
   text-overflow: ellipsis;
 }
 .sitewide-play .play-identity h1 strong { max-width: none; font: inherit; }
+/* The maker's name sits beside the title only if there is room for some of it: otherwise it drops to a second line,
+   out of sight. The title is given its room first. The row is as tall as the title alone, name or no name. */
+.play-identity__name { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
+.play-identity__name:has(.play-maker) { height: calc(1.14 * clamp(1rem, 1.7vw, 1.4rem)); overflow: hidden; }
+.sitewide-play .play-identity__name h1 { flex: 0 0 auto; width: auto; max-width: 100%; }
+.play-maker { flex: 1 1 11ch; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; line-height: 1.2; }
+/* A right-to-left name is cut at its own end, on the left: cut with "by" it would lose its beginning. */
+.play-maker.is-rtl { display: flex; column-gap: .25em; }
+.play-maker.is-rtl bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .play-identity__details { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; margin-top: 4px; min-width: 0; }
 .play-room-state { display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 500; color: var(--text-secondary); white-space: nowrap; line-height: 1.4; }
 .play-room-state .play-icon { width: 12px; height: 12px; }
@@ -113,6 +122,53 @@
   color: var(--brand-highlight);
   background: var(--background-interactive);
 }
+.sitewide-play .play-toolbar .play-control-group button.primary { background: var(--brand-primary); border-color: var(--brand-primary); color: var(--on-brand); font-weight: 600; }
+/* Off a phone the buttons keep their own width and the name of the game takes what is left. */
+.sitewide-play .play-toolbar:not(.play-toolbar--compact) .play-identity { flex: 1 1 0; min-width: 80px; max-width: none; }
+.sitewide-play .play-toolbar:not(.play-toolbar--compact) .play-identity__title { flex: 1 1 0; }
+.sitewide-play .play-toolbar:not(.play-toolbar--compact) .play-toolbar__controls { flex: 0 1 auto; margin-left: auto; }
+.play-you { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* The greeting lies over the line it stands in for, which keeps its place, so nothing moves. */
+.play-identity__second, .play-toolbar--compact .play-identity__title { position: relative; }
+.play-welcome {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--brand-highlight);
+  font-size: .8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.play-welcome--unseen { width: 1px; height: 1px; clip-path: inset(50%); }
+/* Unseen rather than hidden, so screen readers still have the name of the game. */
+.is-greeting > :not(.play-welcome) { opacity: 0; }
+.play-you.is-new { color: var(--brand-highlight); background: var(--background-interactive); box-shadow: 0 0 0 2px var(--border-active); border-radius: 3px; }
+/* On a phone there is little width and a whole row of height: two lines. */
+.sitewide-play .play-toolbar--compact .play-identity__title.is-greeting { overflow: visible; }
+.play-toolbar--compact .play-welcome:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.play-identity__details .play-empty { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--brand-gold-light); }
+.play-identity__details .play-empty:empty { position: absolute; }
+/* Just past the narrow layout the sentence needs the room the little picture takes. */
+@media (max-width: 1120px) { .play-identity:has(.play-empty:not(:empty)) .play-identity__mark { display: none; } }
+.play-empty-strip { flex: 0 0 auto; padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); background: var(--background-secondary); color: var(--brand-gold-light); font-size: .75rem; line-height: 1.35; text-align: center; }
+.play-empty-strip:empty { padding: 0; border: 0; }
+/* The frame's own notes mean the room is not there: still loading, lost, or stopped. */
+.sitewide-play:has(.play-stage :is(.frame-note, .frame-badge:not(.award))) .play-empty { display: none; }
+/* The More sheet, on any screen that has one. */
+.play-more { display: grid; gap: 12px; }
+.play-more__status { margin: 0; overflow-wrap: anywhere; }
+.play-more .play-control-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.play-more .play-control-group:first-of-type { margin: 0; }
+.play-more .play-control-group:empty { display: none; }
+.sitewide-play .play-more .play-control-group :is(button, .button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.play-more .graphics-quality-control { grid-column: 1 / -1; min-height: 44px; }
+.play-more .graphics-quality-control select { min-height: 44px; }
 .play-icon { display: block; flex-shrink: 0; }
 .sitewide-play .play-like[aria-pressed="true"] .play-icon { fill: color-mix(in srgb, var(--brand-primary) 33%, transparent); }
 .sitewide-play .play-token-control { color: var(--brand-gold-light); }
@@ -220,12 +276,14 @@
 .play-panel__content { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
 .play-panel__content > * { flex: 0 0 auto; min-width: 0; max-width: 100%; }
 .play-panel__world,
-.play-panel__share { display: grid; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border-subtle); background: var(--background-secondary); border-radius: var(--radius-md); }
+.play-panel__share { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border-subtle); background: var(--background-secondary); border-radius: var(--radius-md); }
 .play-panel__world h3,
 .play-panel__share h3 { margin: 0; overflow-wrap: anywhere; }
 .play-panel__world p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.play-panel__world .play-panel__maker { margin-top: calc(-1 * var(--space-2)); font-size: .85rem; }
 .play-panel__metadata { display: flex; flex-wrap: wrap; gap: 6px; }
 .play-panel__metadata span { font-size: .75rem; padding: 3px 7px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--text-secondary); background: var(--background-elevated); }
+.play-panel__metadata .play-panel__origin { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .play-panel__hint { font-size: .8rem; }
 .sitewide-play .play-panel__share .share { min-width: 0; max-width: 100%; width: 100%; flex-wrap: wrap; }
 .sitewide-play .play-panel__share .share input { flex: 1 1 120px; min-width: 0; max-width: 100%; }
@@ -234,6 +292,16 @@
 @media (max-width: 1120px) {
   .play-key-hint { display: none; }
   .play-identity { max-width: 235px; }
+}
+/* Where the full toolbar only just fits, the name of the game matters more than the trimmings. */
+@media (max-width: 1700px) {
+  .sitewide-play .play-toolbar:not(.play-toolbar--medium, .play-toolbar--compact) :is(.play-identity__mark, .play-key-hint) { display: none; }
+  .sitewide-play .play-toolbar:not(.play-toolbar--medium, .play-toolbar--compact) .play-control-group :is(button, .button) { padding-inline: 7px; }
+  .sitewide-play .play-toolbar:not(.play-toolbar--medium, .play-toolbar--compact) .play-toolbar__controls { gap: 6px; }
+  .sitewide-play .play-toolbar:not(.play-toolbar--medium, .play-toolbar--compact) .play-control-group:not(:last-child) { padding-right: 6px; }
+}
+@media (max-width: 900px) {
+  .play-toolbar--medium .play-identity__mark { display: none; }
 }
 @media (max-width: 700px) {
   .sitewide-play .play-toolbar { flex-wrap: wrap; gap: 5px; padding: 6px 9px; }
@@ -277,13 +345,60 @@
   .sitewide-play button, .sitewide-play .button, .play-opening button, .play-opening .button { transition: none; }
   .sitewide-play button:active:not(:disabled), .sitewide-play .button:active { transform: none; }
 }
+/* A phone or tablet with no mouse has no Shift+Tab to be told about. A laptop with a touch screen keeps it. */
+@media (pointer: coarse) and (hover: none) {
+  .play-key-hint, .play-panel__hint { display: none; }
+}
 .play-release-notice {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 16px; background: var(--background-elevated); border-bottom: 1px solid var(--border-subtle);
   font-size: .85rem; color: var(--text-secondary);
 }
+.play-release-notice__words { display: grid; gap: 4px; flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .play-release-notice strong { color: var(--text-primary); }
-.play-release-notice button { flex: 0 0 auto; }
+.play-release-notice strong:empty { position: absolute; }
+.play-release-notice button { flex: 0 0 auto; max-width: 100%; min-height: 40px; white-space: normal; }
+.play-release-notice.is-asked button { outline: 2px solid var(--brand-highlight); outline-offset: 2px; }
+.play-release-notice button[aria-disabled="true"],
+.sitewide-play .play-control-group button[aria-disabled="true"],
+.sitewide-play .play-panel button[aria-disabled="true"] { border-style: dashed; border-color: var(--border-control); color: var(--text-secondary); }
+@media (pointer: coarse) {
+  .sitewide-play .play-release-notice button { min-height: 44px; }
+}
 @media (max-width: 600px) {
-  .play-release-notice { flex-wrap: wrap; padding: 8px; }
+  .play-release-notice { padding: 8px; }
+}
+
+/* A small screen gives the game the screen: one row above it, everything else under More, and no site menu.
+   Only the loaded player page does this; the opening and error pages keep the menu. #root already keeps
+   clear of the safe areas at the sides and the bottom. PlayMore.tsx asks the same question. */
+@media (max-width: 700px), (max-height: 520px) and (pointer: coarse) {
+  #root:has(> main.sitewide-play) > header.shell { display: none; }
+  .sitewide-play .play-toolbar.play-toolbar--compact { flex-wrap: nowrap; align-items: center; gap: 6px; padding: max(5px, env(safe-area-inset-top)) 8px 5px; }
+  .sitewide-play .play-toolbar--compact .play-identity__title { flex: 1 1 0; }
+  .sitewide-play .play-toolbar--compact h1 { margin: 0; font: 600 1rem/1.2 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sitewide-play .play-toolbar--compact h1 strong { display: block; max-width: none; font: inherit; }
+  .play-toolbar--compact > .play-room-state { flex: 0 0 auto; }
+  .sitewide-play .play-toolbar.play-toolbar--compact :is(button, .button) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; height: 44px; min-height: 44px; padding: 0 10px; }
+  .sitewide-play .play-toolbar.play-toolbar--compact .play-home { flex: 0 0 44px; padding: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-primary); background: var(--background-elevated); }
+  .play-toolbar--compact .play-control-group { border: 0; padding: 0; }
+  .play-toolbar--compact .play-control-group:first-child { margin: 0; }
+  .sitewide-play .play-stage { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .play-copy-confirmation { top: calc(max(5px, env(safe-area-inset-top)) + 58px); right: 8px; }
+  .play-release-notice { gap: 6px; padding: 6px 8px; font-size: .78rem; }
+  .sitewide-play .play-release-notice button { min-height: 44px; }
+}
+@media (max-height: 520px) and (pointer: coarse) {
+  .sitewide-play .play-toolbar.play-toolbar--compact { padding-top: max(1px, env(safe-area-inset-top)); padding-bottom: 1px; }
+}
+@media (max-width: 700px) and (min-height: 521px) {
+  .sitewide-play .play-panel.play-panel--more { max-height: 85%; }
+}
+@media (max-width: 360px) {
+  .play-toolbar--compact .play-control-group .play-icon { display: none; }
+}
+/* In full screen the page itself already keeps clear of the top. */
+.sitewide-play.sitewide-play:fullscreen .play-toolbar--compact { padding-top: 5px; }
+@media (max-height: 520px) and (pointer: coarse) {
+  .sitewide-play.sitewide-play:fullscreen .play-toolbar--compact { padding-top: 1px; }
 }

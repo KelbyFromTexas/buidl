@@ -7,7 +7,7 @@ import * as k from '@solana/kit';
 import * as t from '@solana-program/token';
 import { createChain, units } from '../server/chain.ts';
 import { createLauncher, divideDollars, dividePump, retire } from '../server/launch.ts';
-import { openLedger } from '../server/ledger.ts';
+import { openLedger, POOL } from '../server/ledger.ts';
 import { ataOf, PUMP_ON, T22 } from '../server/pump.ts';
 import { rewardKey } from '../server/tokens.ts';
 import { challenge, prove } from '../server/wallets.ts';
@@ -145,6 +145,56 @@ test('a pump.fun coin is launched, traded and shared out, on the curve and after
   await trade(game, { side: 'buy', amount: '50000' });
   assert.notEqual((await desk.collect(game)).collected, null);
   await check();
+  books.close();
+});
+
+test('of the main token everything becomes free wishes', { skip }, async () => {
+  const [owner, boss, keeper] = await Promise.all([1, 2, 3].map(() => k.generateKeyPairSigner(true)));
+  const raw = async (key: CryptoKey, format: 'pkcs8' | 'raw') => [...new Uint8Array(await crypto.subtle.exportKey(format, key))].slice(-32);
+  const feeKeyFile = path.join(tmp, 'boss2.json'), game = 'maingame01';
+  await writeFile(feeKeyFile, JSON.stringify([...await raw(boss!.keyPair.privateKey, 'pkcs8'), ...await raw(boss!.keyPair.publicKey, 'raw')]));
+  const networks = [{ id: 'mainnet', name: 'Real', url: v.url, test: false, sends: false, launches: true }];
+  const books = openLedger({ file: ':memory:', testCredits: false, pool: { job: 1, day: 1 } }), chain = createChain({ networks });
+  const desk = createLauncher({ chain, ledger: books, networks, feeKeyFile, feesTo: keeper!.address, mainGame: game }), vault = (await desk.poolWallet())!;
+  assert.ok(![owner!.address, boss!.address, keeper!.address].includes(vault as never), 'a wallet of its own');
+  await Promise.all([owner!, ann, boss!].map((x) => v.fund(x.address, 2)));
+  const c = challenge('https://site.example', owner!.address, null);
+  const me = await prove(c.nonce, Buffer.from(await k.signBytes(owner!.keyPair.privateKey, new TextEncoder().encode(c.text))).toString('base64'), null);
+  const sign = async (who: k.KeyPairSigner, tx: string) => k.getBase64EncodedWireTransaction(await k.partiallySignTransaction([who.keyPair], k.getTransactionDecoder().decode(Buffer.from(tx, 'base64'))) as never) as string;
+  const held = async (who: string, mint: string, program?: k.Address) => (await chain.held('mainnet', await ataOf(who, mint, program))) ?? 0n;
+  const until = async (is: (b: any) => boolean) => { for (let i = 0; i < 80; i++) { const b = await desk.view(game, true); if (is(b)) return b as any; await new Promise((r) => setTimeout(r, 250)); } throw new Error('never came'); };
+
+  assert.equal(await desk.mainCoin(), null);
+  const p = await desk.prepare(me, game, { network: 'mainnet', name: 'Pump Engine', symbol: 'pENGINE', from: owner!.address });
+  await desk.send(game, await sign(owner!, p.tx));
+  const born = await until((b) => b.launch?.status === 'done');
+  assert.deepEqual([born.launch.main, await desk.mainCoin()], [true, { game, mint: born.launch.mint, symbol: 'pENGINE' }]);
+  const r = await desk.trade(game, { from: ann.address, side: 'buy', amount: '100000' });
+  await v.landed((await chain.send('mainnet', await sign(ann, r.prepared.tx))).signature);
+  const { fees } = await until((b) => b.fees.waiting !== '0'), start = await held(owner!.address, PUMP, T22);
+  assert.equal((await desk.collect(game)).collected, fees.waiting);
+  const got = await held(vault, USDC), pool = books.poolView();
+  assert.ok(Math.abs(Number(got) / 1e6 / fees.waitingDollars - 1) < 0.05, `all of it was sold: ${got} of ${fees.waitingDollars}`);
+  assert.equal(units(pool.left, 6), got, 'the pool holds what the wallet holds');
+  assert.equal(books.view(game).balance, '0');
+  assert.deepEqual([await held(owner!.address, PUMP, T22) - start, await held(keeper!.address, USDC), await held(keeper!.address, PUMP, T22), await held((await rewardKey(game)).address, USDC), await held(boss!.address, USDC)], [0n, 0n, 0n, 0n, 0n], 'nobody else gets any');
+  assert.deepEqual(await desk.collect(game), { collected: null }, 'nothing twice');
+
+  // what wishes use goes on to the site's wallet, and only that
+  assert.equal(await desk.forwardUsed(), null, 'nothing used yet');
+  const work = (who: string, dollars: number) => { const w = books.hold(POOL, 'wish', 'x', undefined, books.poolSpender(who)!)!; w.spend(dollars); w.end(); };
+  work('ann', 0.6);
+  assert.equal(await desk.forwardUsed(), null, 'under a dollar waits');
+  work('bob', 0.7);
+  const sent = await Promise.all([1, 2, 3].map(() => desk.forwardUsed()));
+  assert.deepEqual(sent.filter(Boolean), ['1.3'], 'asked three times at once, sent once');
+  assert.deepEqual([await held(keeper!.address, USDC), await held(vault, USDC)], [1_300_000n, got - 1_300_000n]);
+  assert.equal(units(books.poolView().left, 6), await held(vault, USDC), 'the wallet still holds what the pool has left');
+  // one that never arrived is sent again; one that may still arrive is not
+  work('cat', 1);
+  books.forwardSent({ sig: k.getBase58Decoder().decode(crypto.getRandomValues(new Uint8Array(64))), network: 'mainnet', amount: 1_000_000n, valid: '1' });
+  for (let i = 0; i < 10 && (await held(keeper!.address, USDC)) < 2_300_000n; i++) await desk.forwardUsed();
+  assert.deepEqual([await held(keeper!.address, USDC), books.poolDue()], [2_300_000n, 0n]);
   books.close();
 });
 

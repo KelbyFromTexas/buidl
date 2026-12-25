@@ -77,7 +77,7 @@ export function SocialParties(){
           <small>Following requires normal game access, including any token requirements. Rooms are not reserved; live room capacity still applies. Selecting a new destination does not move anyone automatically.</small>
         </section>
       </div>
-      <section className="party-card party-invitations"><h2>Invitations</h2>{state.invites.length===0?<p>No pending invitations.</p>:state.invites.map(i=><article key={i.id}><div><strong>{i.leaderName} invited you</strong><small>Expires {new Date(i.expires).toLocaleString()}</small></div><div className="party-actions"><button className="primary" disabled={busy||!!p} onClick={()=>void act('accept',{inviteId:i.id})}>Accept</button><button disabled={busy} onClick={()=>void act('decline',{inviteId:i.id})}>Decline</button></div></article>)}</section>
+      <section className="party-card party-invitations"><h2>Invitations</h2><p className="party-meta">Turning off contact in your profile cancels pending invitations.</p>{state.invites.length===0?<p>No pending invitations.</p>:state.invites.map(i=><article key={i.id}><div><strong>{i.leaderName} invited you</strong><small>Expires {new Date(i.expires).toLocaleString()}</small></div><div className="party-actions"><button className="primary" disabled={busy||!!p} onClick={()=>void act('accept',{inviteId:i.id})}>Accept</button><button disabled={busy} onClick={()=>void act('decline',{inviteId:i.id})}>Decline</button></div></article>)}</section>
     </>}
     {error&&<p role="alert" className="party-warning">{error}</p>}
     <footer><Link href="/games">Explore games</Link></footer>

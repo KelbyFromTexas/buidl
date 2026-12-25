@@ -1,4 +1,5 @@
 // A game's budget: money is held, charged once, never below zero, and only the owner can see or change it.
+import { pick } from './studio-menu.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -205,7 +206,7 @@ test('the Budget page', { skip: site ? false : 'needs the built site' }, async (
     const g = (await api('games', session.token, { title: 'Till' })).json.id;
     await page.addInitScript((v) => { if (top === self) localStorage.setItem('genie.session', v); }, JSON.stringify({ mode: 'guest', ...session }));
     await page.goto(`${s.appOrigin}/g/${g}`);
-    await page.getByLabel('Project tools').selectOption('budget');
+    await pick(page, 'Budget');
     await page.getByText('$0 free to spend').waitFor();
     await page.getByRole('button', { name: 'Add test credits' }).click();
     await page.getByText('$5 free to spend').waitFor();
@@ -215,7 +216,7 @@ test('the Budget page', { skip: site ? false : 'needs the built site' }, async (
     await page.getByText('Saved.').waitFor();
     await api(`games/${g}/wish`, session.token, { text: 'a red barn' });
     await page.reload();
-    await page.getByLabel('Project tools').selectOption('budget');
+    await pick(page, 'Budget');
     await page.getByText('$4.94 free to spend').waitFor();
     await page.getByText('wish: a red barn').waitFor();
     assert.equal(await page.getByLabel('Most for one job').inputValue(), '0.5');

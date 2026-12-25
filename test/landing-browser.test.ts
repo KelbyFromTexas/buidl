@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
+import WebSocket from 'ws';
 import { launchChrome } from '../genie/browser.ts';
 import { startServers } from '../server/app.ts';
 import { setCover } from '../server/store.ts';
+import { pick } from './studio-menu.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const dist = path.join(root, 'web/dist');
@@ -43,6 +45,12 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
     const res = await fetch(s.appOrigin + '/api/' + route, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await res.json(); assert.ok(res.ok, `${route}: ${JSON.stringify(data)}`); return data;
   };
+  const bare = await browser.newPage();
+  await bare.goto(s.appOrigin);
+  await bare.locator('#worlds .landing-empty').waitFor();
+  assert.equal(await bare.locator('.landing-hero a[href="#worlds"]').count(), 1, 'Explore worlds is shown without published games');
+  assert.equal(await bare.locator('.landing-hero').getByRole('link', { name: /^Play now/ }).count(), 0);
+  await bare.close();
   const owner = await api('guest', 'POST', { name: 'Landing owner' });
   const peer = await api('guest', 'POST', { name: 'Landing peer' });
   const create = (title: string, token: string) => api('games', 'POST', { title, template: 'blank' }, token);
@@ -101,8 +109,22 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
     await publicCard(page, puzzle).waitFor();
     assert.equal(await publicCard(page, hidden).count(), 0, 'unlisted game leaked into public world cards');
     assert.equal(await publicCard(page, draft).count(), 0, 'draft leaked into public world cards');
-    assert.equal(await hero(page).locator('a[href="/create"]').count(), 1, 'one genuine create CTA belongs to brand hero');
-    assert.equal(await hero(page).locator('a[href="#worlds"]').count(), 1, 'explore CTA must target actual discovery controls');
+    assert.equal(await make(page).count(), 1, 'one genuine create CTA belongs to brand hero');
+    await hero(page).getByRole('link', { name: /^Play now/ }).waitFor();
+    assert.equal(await hero(page).locator('a[href="#worlds"]').count(), 0, 'Play now takes the explore link\'s place');
+  };
+  const make = (page: Page) => hero(page).getByRole('button', { name: /^Make my game/ });
+  const idea = (page: Page) => hero(page).getByRole('textbox', { name: 'What game do you want to make?' });
+  const firstScreen = async (page: Page, label: string) => {
+    await page.evaluate(() => document.fonts.ready);
+    const height = page.viewportSize()!.height;
+    for (const target of [hero(page).getByRole('heading', { level: 1 }), idea(page), make(page), hero(page).getByRole('link', { name: /^(Play now|Explore worlds)/ })]) {
+      const box = await target.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= height, `${label}: not on the first screen (${JSON.stringify(box)} of ${height})`);
+      // Nor under the tour's offer, which a newcomer sees at the bottom of the screen.
+      assert.ok(await target.evaluate(el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), `${label}: something covers a main control`);
+    }
+    assert.ok(await idea(page).evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize) >= 16), `${label}: a phone would zoom into the field`);
   };
   const fits = async (page: Page, width: number, label: string) => {
     const measured = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
@@ -148,10 +170,16 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
     await desktop.evaluate(() => window.scrollTo(0, 0));
     await screenshot(desktop, 'desktop-home'); await screenshot(desktop, 'desktop-full', true);
 
-    // Actual keyboard navigation, hash target, and server-backed filters.
-    const explore = hero(desktop).locator('a[href="#worlds"]');
-    await explore.focus(); await desktop.keyboard.press('Enter');
-    await desktop.waitForURL(/#worlds$/);
+    // Actual keyboard navigation and server-backed filters.
+    await desktop.setViewportSize({ width: 1280, height: 720 });
+    await firstScreen(desktop, 'desktop');
+    await desktop.setViewportSize({ width: 1280, height: 800 });
+    const playable = hero(desktop).getByRole('link', { name: /^Play now/ });
+    assert.equal(await playable.getAttribute('href'), publicHref(race), 'the covered game is the one to play');
+    await hero(desktop).getByText('Play “Amber racing world” in your browser. No account needed.').waitFor();
+    await playable.focus(); await desktop.keyboard.press('Enter');
+    await desktop.waitForURL(u => u.pathname === publicHref(race));
+    await desktop.goto(s.appOrigin); await readyHome(desktop);
     const search = worlds(desktop).getByRole('searchbox', { name: 'Search worlds' });
     await search.focus(); await desktop.keyboard.type('Amber');
     await publicCard(desktop, race).waitFor(); await publicCard(desktop, puzzle).waitFor({ state: 'detached' });
@@ -166,14 +194,29 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
     assert.equal(await publicCard(desktop, race).count(), 0);
     await worlds(desktop).getByRole('button', { name: 'Reset filters' }).click();
     await publicCard(desktop, race).waitFor(); await publicCard(desktop, puzzle).waitFor();
-    const createLink = hero(desktop).locator('a[href="/create"]');
-    await createLink.focus(); await desktop.keyboard.press('Enter');
+    // An example fills the box, but never takes over words of the visitor's own.
+    const example = hero(desktop).getByRole('button', { name: 'Neon checkpoint race' });
+    await example.click();
+    assert.match(await idea(desktop).inputValue(), /night-time racing game/);
+    await idea(desktop).fill('A race between paper boats');
+    assert.equal(await example.isDisabled(), true);
+    await idea(desktop).press('Shift+Enter');
+    assert.equal(await idea(desktop).inputValue(), 'A race between paper boats\n');
+    await idea(desktop).press('Backspace');
+    await idea(desktop).press('Enter');
     await desktop.waitForURL(/\/create$/); await desktop.locator('main.create h1').waitFor();
+    // These servers have AI off: the words must still be there.
+    assert.equal(await desktop.getByRole('textbox', { name: 'Describe your game' }).inputValue(), 'A race between paper boats');
+    await desktop.goto(s.appOrigin); await readyHome(desktop);
+    assert.equal(await idea(desktop).inputValue(), 'A race between paper boats', 'a returning visitor sees the kept idea');
+    await idea(desktop).fill('');
+    await make(desktop).click(); await desktop.waitForURL(/\/create$/);
+    assert.equal(await desktop.getByRole('textbox', { name: 'Describe your game' }).inputValue(), 'A race between paper boats', 'an empty box wiped the kept idea');
     assert.deepEqual(browserWrites, [], 'opening Create must not create games, start generation or incur a charge');
 
     // Template links and logged-in project links still enter the original routes.
     await desktop.goto(s.appOrigin); await readyHome(desktop);
-    const template = desktop.locator('.landing-starters a[href^="/create?template="]').first();
+    const template = desktop.locator('.landing-starters a[href^="/create?mode=manual"]').first();
     await template.waitFor(); const templateHref = await template.getAttribute('href'); assert.ok(templateHref);
     await template.click(); await desktop.waitForURL(u => u.pathname + u.search === templateHref); await desktop.locator('main.create').waitFor();
     await desktop.evaluate(session => localStorage.setItem('genie.session', JSON.stringify(session)), { mode: 'guest', token: owner.token, user: owner.user });
@@ -185,24 +228,113 @@ test('public BUIDL landing: permanent brand hero, real discovery, keyboard and p
 
     const phone = await context(390, 844, true);
     await phone.goto(s.appOrigin); await readyHome(phone); await fits(phone, 390, '390px touch');
-    const phoneCreate = hero(phone).locator('a[href="/create"]');
-    const phoneExplore = hero(phone).locator('a[href="#worlds"]');
-    for (const target of [phoneCreate, phoneExplore]) {
+    await firstScreen(phone, 'phone');
+    const phoneCreate = make(phone);
+    const phonePlay = hero(phone).getByRole('link', { name: /^Play now/ });
+    for (const target of [phoneCreate, phonePlay]) {
       const bounds = await target.boundingBox(); assert.ok(bounds && bounds.height >= 43.5 && bounds.width >= 43.5, 'touch CTA target must be at least 44px');
     }
     await screenshot(phone, 'phone-home'); await screenshot(phone, 'phone-full', true);
-    await phoneExplore.tap(); await phone.waitForURL(/#worlds$/);
     await worlds(phone).getByLabel('Genre').selectOption('puzzle');
     await publicCard(phone, puzzle).waitFor(); await publicCard(phone, race).waitFor({ state: 'detached' });
     await worlds(phone).getByRole('button', { name: 'Reset filters' }).tap();
     await publicCard(phone, race).waitFor(); await publicCard(phone, puzzle).waitFor();
+    await idea(phone).fill('Lanterns over a quiet lake');
     await phoneCreate.tap(); await phone.waitForURL(/\/create$/); await phone.locator('main.create h1').waitFor();
+    assert.equal(await phone.getByRole('textbox', { name: 'Describe your game' }).inputValue(), 'Lanterns over a quiet lake');
     await phone.setViewportSize({ width: 320, height: 640 });
     await phone.goto(s.appOrigin); await readyHome(phone); await fits(phone, 320, '320px touch reflow');
     await screenshot(phone, 'phone-320');
     assert.deepEqual(providerInvocations, [], 'AI provider was invoked');
     assert.deepEqual(browserWrites, [], 'landing navigation made unexpected write calls');
     assert.deepEqual(externalRequests, [], 'landing tried to contact an external service');
+    assert.deepEqual(errors, [], 'uncaught browser or console errors');
+    // Who is playing is what the rooms say at that moment, and the list follows without a jump.
+    const players: WebSocket[] = [];
+    const sit = (id: string) => new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${s.appOrigin.replace('http', 'ws')}/ws?g=${id}&v=live`);
+      players.push(ws);
+      ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', name: 'P' })));
+      ws.on('message', () => resolve()); ws.on('error', reject);
+    });
+    try {
+      await phone.getByRole('button', { name: 'Playing now' }).click();
+      await phone.waitForURL(/sort=playing/);
+      await worlds(phone).getByText('Nobody is playing right now. These are the most liked worlds.').waitFor();
+      await fits(phone, 320, '320px with three sort buttons');
+      const live = await context(1366, 680);
+      await live.clock.install();
+      await sit(race.id);
+      await live.goto(`${s.appOrigin}/?sort=playing`);
+      await publicCard(live, race).getByText('1 playing now').waitFor();
+      assert.equal(await worlds(live).getByText(/^Nobody is playing/).count(), 0);
+      assert.equal(await publicCard(live, puzzle).getByText(/playing now/).count(), 0);
+      await publicCard(live, race).focus();
+      await sit(puzzle.id); await sit(puzzle.id); // it moves ahead of the focused card
+      await live.clock.fastForward(31_000);
+      await publicCard(live, puzzle).getByText('2 playing now').waitFor();
+      assert.equal(await worlds(live).locator('a.card').first().getAttribute('href'), publicHref(puzzle));
+      assert.equal(await live.evaluate(() => document.activeElement?.getAttribute('href')), publicHref(race), 'the refresh lost focus');
+      assert.equal(await worlds(live).locator('.landing-skeletons').count(), 0);
+    } finally { for (const ws of players) ws.terminate(); }
+    assert.deepEqual(errors, [], 'uncaught browser or console errors');
+
+    // Deleting in the studio leads to an undo on the first screen, which a reload keeps.
+    await desktop.setViewportSize({ width: 1366, height: 680 });
+    await desktop.goto(`${s.appOrigin}/g/${draft.id}`);
+    await pick(desktop, 'Details');
+    await desktop.getByRole('button', { name: 'Delete this game' }).click();
+    await desktop.getByRole('button', { name: 'Delete it' }).click();
+    await desktop.waitForURL(s.appOrigin + '/');
+    const bar = (page: Page) => page.locator('.landing-undo');
+    const undo = (page: Page) => bar(page).getByRole('button', { name: 'Undo' });
+    const inFirstScreen = async (page: Page, label: string) => {
+      const height = page.viewportSize()!.height;
+      for (const target of [bar(page).getByText('Deleted Owner draft project.'), undo(page), bar(page).getByRole('button', { name: 'Dismiss' })]) {
+        const box = await target.boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height <= height, `${label}: undo is not on the first screen (${JSON.stringify(box)})`);
+      }
+      assert.equal(await page.evaluate(() => window.scrollY), 0, `${label}: the page had to scroll`);
+    };
+    await undo(desktop).waitFor();
+    await desktop.waitForFunction(() => document.activeElement?.textContent === 'Undo');
+    await inFirstScreen(desktop, 'desktop after delete');
+    await screenshot(desktop, 'desktop-undo');
+    errors.length = 0; // the studio was asked about a game that had just gone: that 404 is expected
+    await desktop.reload();
+    await undo(desktop).waitFor();
+    await inFirstScreen(desktop, 'desktop after reload');
+    await desktop.setViewportSize({ width: 390, height: 844 });
+    await inFirstScreen(desktop, 'phone width');
+    assert.deepEqual(errors, [], 'uncaught browser or console errors');
+
+    // A restore that fails says why and can be tried again.
+    await desktop.route('**/restore', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is busy"}' }));
+    await undo(desktop).click();
+    await bar(desktop).getByText('Could not restore it: The disk is busy').waitFor();
+    assert.equal(await undo(desktop).isEnabled(), true);
+    await desktop.unroute('**/restore');
+    errors.length = 0; // the browser reports the refused request itself
+    await undo(desktop).click();
+    await bar(desktop).getByText('Owner draft project is back.').waitFor();
+    assert.equal(await bar(desktop).getByRole('link').getAttribute('href'), `/g/${draft.id}`);
+    await desktop.locator(`.landing-continue a[href="/g/${draft.id}"]`).waitFor();
+    assert.equal(await desktop.locator(`.landing-continue a[href="/g/${draft.id}"]`).count(), 1);
+    await desktop.reload();
+    await desktop.locator(`.landing-continue a[href="/g/${draft.id}"]`).waitFor();
+    assert.equal(await bar(desktop).count(), 0, 'the note outlived the restore');
+
+    // Another account in the same tab is not told what was deleted; Dismiss leaves the keyboard on the page.
+    await desktop.evaluate(([id]) => sessionStorage.setItem('buidl.creator.v1.deleted', JSON.stringify({ id, title: 'Somebody else', by: 'g_somebody00' })), [draft.id]);
+    await desktop.reload();
+    await desktop.locator(`.landing-continue a[href="/g/${draft.id}"]`).waitFor();
+    assert.equal(await bar(desktop).count(), 0, 'the note was shown to another account');
+    await desktop.evaluate(([id]) => sessionStorage.setItem('buidl.creator.v1.deleted', JSON.stringify({ id, title: 'Owner draft project' })), [draft.id]);
+    await desktop.reload();
+    await bar(desktop).getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await bar(desktop).count(), 0);
+    assert.equal(await desktop.evaluate(() => document.activeElement?.id), 'main-content');
+    assert.equal(await desktop.evaluate(() => sessionStorage.getItem('buidl.creator.v1.deleted')), null);
     assert.deepEqual(errors, [], 'uncaught browser or console errors');
     t.diagnostic('Verified real covered/unlisted/draft discovery, permanent hero, keyboard and touch CTA/filter paths, private signed-in projects, 1280/390/320 CSS-pixel reflow, reduced motion and no paid/provider or external calls.');
   } finally { await Promise.all(contexts.map(c => c.close())); }

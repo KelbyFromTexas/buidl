@@ -1,0 +1,19 @@
+.pv2-teams{display:grid;gap:.85rem;min-width:0;padding:clamp(.8rem,2vw,1.3rem);border:1px solid #36505c;border-radius:.8rem;background:#152731;color:#e5f0f5;overflow-wrap:anywhere}
+.pv2-teams-header{display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap;min-width:0}
+.pv2-teams-header h2{margin:0;font-size:clamp(1.25rem,3vw,1.55rem)}
+.pv2-teams-eyebrow{margin:0 0 .25rem!important;color:#9ae0cf!important;font-size:.72rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.pv2-teams .pv2-teams-note{margin:0;font-size:.84rem;color:#b9cdd6;line-height:1.5}
+.pv2-teams-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;margin:0}
+.pv2-teams-counts>div{display:flex;flex-direction:column;gap:.2rem;min-width:0;padding:.65rem;background:#0d1d27;border:1px solid #304b55;border-radius:.55rem}
+.pv2-teams-counts dt{font-size:.72rem;line-height:1.3;color:#b1c6cf}
+.pv2-teams-counts dd{margin:0;font-size:1.35rem;font-weight:750;color:#a9dfcf;line-height:1.1}
+.pv2-teams-list{list-style:none;display:grid;gap:.45rem;padding:0!important;margin:0!important}
+.pv2-teams-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.65rem;align-items:center;padding:.65rem;border:1px solid #36505b;border-radius:.55rem;background:#10202b}
+.pv2-teams-project{display:grid;gap:.15rem;min-width:0}
+.pv2-teams-status{font-size:.75rem;color:#b4c9d3}
+.pv2-teams-role{padding:.3rem .6rem;border:1px solid #52796d;border-radius:999px;background:#1e413c;color:#bdf4db;font-size:.76rem;font-weight:650}
+.pv2-teams-action{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:#a5e5d2;font-weight:650;font-size:.86rem}
+.pv2-teams-action:hover{text-decoration:underline}
+.pv2-teams-action:focus-visible{outline:2px solid #94e5cf;outline-offset:3px}
+.pv2-teams-empty{margin:0!important;padding:.85rem;color:#c5d7df;background:#10202b;border:1px dashed #48616a;border-radius:.55rem}
+@media(max-width:420px){.pv2-teams-list li{grid-template-columns:minmax(0,1fr) auto;gap:.35rem}.pv2-teams-list .pv2-teams-action{grid-column:1/-1;justify-content:flex-end}.pv2-teams-counts>div{padding:.4rem}}

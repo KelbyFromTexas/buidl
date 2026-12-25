@@ -1,5 +1,6 @@
 // Decorative effects only. These never advance the gameplay RNG or register colliders.
 // Continuous emitters use one point draw each; all contact rings share one transient mesh.
+import { describe } from './materials.js';
 const PRESETS = {
   fire:    [0xff8a2a, 60, .9, 2.2, .5, -1.5, .35, true],
   smoke:   [0x9a9aa6, 14, 3, 1.2, .4, -.3, .9, false],
@@ -12,7 +13,7 @@ const PRESETS = {
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const number = (v, fallback, min, max) => clamp(Number.isFinite(Number(v)) ? Number(v) : fallback, min, max);
 const smooth = t => { t = clamp(t, 0, 1); return t*t*(3-2*t); };
-const MAX_POINTS = 4800, MAX_EMITTERS = 48, RING_LIMIT = 16, SEGMENTS = 32, RAYS = 6;
+const MAX_POINTS = 4800, MAX_MANY = 120_000, MAX_EMITTERS = 48, RING_LIMIT = 16, SEGMENTS = 32, RAYS = 6;
 
 // White mask and straight alpha. Linear filtering prevents the little procedural sprites
 // from becoming pixel squares. No external textures, special blend passes or WebGL hooks.
@@ -46,7 +47,7 @@ function stamp(THREE, kind) {
 
 export function createParticleFx(world, vec) {
   const {THREE} = world, stamps = new Map(), stops = new Set();
-  let allocated = 0, pool = null;
+  let allocated = 0, many = 0, pool = null;
   const density = () => world.graphics?.reducedMotion ? .2 : world.graphics?.tier === 'low' ? .46 : world.graphics?.tier === 'balanced' ? .74 : 1;
   function retain(kind) {
     let entry = stamps.get(kind);
@@ -63,28 +64,44 @@ export function createParticleFx(world, vec) {
     if (!Object.hasOwn(PRESETS, kind)) kind = 'sparkle';
     const [c, r, l, s, sp, g, sz, gl] = PRESETS[kind];
     const at = vec(options.at);
-    const rate = number(options.rate,r,1,400), life = number(options.life,l,.05,30);
+    const collider=typeof options.collider?.blocksSegment==='function'?options.collider:null;
+    const gpu = world.renderer?.isWebGPURenderer === true, lots = gpu && !collider && options.many === true;
+    const rate = number(options.rate,r,1,lots ? 40_000 : 400), life = number(options.life,l,.05,30);
     const speed = number(options.speed,s,-100,100), spread = number(options.spread,sp,0,200);
     const gravity = number(options.gravity,g,-100,100), size = number(options.size,sz,.005,40);
-    const count = Math.min(600, Math.ceil(rate*life), MAX_POINTS-allocated);
-    const geo = new THREE.BufferGeometry();
+    const count = lots ? Math.min(60_000, Math.ceil(rate*life)+1, MAX_MANY-many) : Math.min(600, Math.ceil(rate*life), MAX_POINTS-allocated);
     let stopped = false;
     if (!count || stops.size >= MAX_EMITTERS) {
       // No scheduler, texture, typed arrays or scene node when the world budget is full.
-      const object = new THREE.Points(geo);
+      const geo = new THREE.BufferGeometry(), object = new THREE.Points(geo);
       return { at, object, stop() { if (!stopped) { stopped=true; geo.dispose(); object.material.dispose(); } } };
     }
-    allocated += count;
+    if (lots) many += count; else allocated += count;
+    const smoke = kind==='mist'||kind==='smoke', fire = kind==='fire'||kind==='embers';
+    const pointSize = kind === 'rain' ? size*3.4 : size;
+    const free = () => { if (lots) many -= count; else allocated -= count; };
+    if (gpu && !collider) return onCard();
     const pos = new Float32Array(count*3), rgba = new Float32Array(count*4);
     const velocity = new Float32Array(count*3), age = new Float32Array(count);
-    const position = new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage);
-    const color = new THREE.BufferAttribute(rgba,4).setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', position); geo.setAttribute('color',color); geo.setDrawRange(0,0);
-    const mat = new THREE.PointsMaterial({ size:kind === 'rain' ? size*3.4 : size, map:retain(kind),
-      color:options.color ?? c, vertexColors:true, transparent:true, opacity:.85, depthWrite:false,
+    // WebGPU has no sized points: there each particle is one instance of a square (see webgpu.js)
+    const Attribute = gpu ? THREE.InstancedBufferAttribute : THREE.BufferAttribute;
+    const position = new Attribute(pos,3).setUsage(THREE.DynamicDrawUsage);
+    const color = new Attribute(rgba,4).setUsage(THREE.DynamicDrawUsage);
+    const geo = gpu ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
+    if (gpu) {
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0],3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0, 1,0, 1,1, 0,1],2));
+      geo.setIndex([0,1,2, 0,2,3]);
+    }
+    geo.setAttribute(gpu ? 'pointAt' : 'position', position); geo.setAttribute(gpu ? 'pointColor' : 'color',color);
+    const show = n => { if (gpu) geo.instanceCount = n; else geo.setDrawRange(0,n); };
+    show(0);
+    const mat = new THREE[gpu ? 'MeshBasicMaterial' : 'PointsMaterial']({ ...(gpu ? {} : { size:pointSize, vertexColors:true }), map:retain(kind),
+      color:options.color ?? c, transparent:true, opacity:.85, depthWrite:false,
       blending:(options.glow ?? gl) ? THREE.AdditiveBlending : THREE.NormalBlending });
-    const object = new THREE.Points(geo,mat); object.frustumCulled = false;
-    const smoke = kind==='mist'||kind==='smoke', fire = kind==='fire'||kind==='embers';
+    if (gpu) describe(mat, 'pointsCPU', { size:{ value:pointSize } });
+    const object = gpu ? new THREE.Mesh(geo,mat) : new THREE.Points(geo,mat); object.frustumCulled = false;
+    if (gpu) object.raycast = () => {};
     let owed=0, next=0, used=0, last=world.time;
     const cancel = world.every(.05, () => {
       const dt = clamp(world.time-last,0,.1); last=world.time;
@@ -111,10 +128,16 @@ export function createParticleFx(world, vec) {
           }
           continue;
         }
+        const previous=collider?[pos[j],pos[j+1],pos[j+2]]:null;
         const sway = !reduced && (smoke || kind==='snow' || kind==='embers') ? Math.sin(world.time*1.8 + i*2.39)*.35 : 0;
         velocity[j+1] -= gravity*dt*(reduced ? .18:1);
         pos[j] += (velocity[j]+sway+(kind==='rain' ? .5:0))*dt;
         pos[j+1] += velocity[j+1]*dt; pos[j+2] += velocity[j+2]*dt;
+        if(collider&&collider.blocksSegment(previous,[pos[j],pos[j+1],pos[j+2]])){
+          --used;
+          if(i<used){pos.copyWithin(j,used*3,used*3+3);velocity.copyWithin(j,used*3,used*3+3);age[i]=age[used];i--;}
+          continue;
+        }
         const heat = fire ? (1-t)*(1-t)*.74 : 0;
         // Relative intensities preserve the original, live-editable material.color.
         // A warm core cools to the requested tint without requiring a second draw.
@@ -124,7 +147,7 @@ export function createParticleFx(world, vec) {
         const fade = smooth(t*(smoke?6:16))*(1-smooth((t-.48)/.52));
         rgba[k+3] = fade * (kind==='mist' ? .26:smoke ? .57:1) * (reduced ? .72:1);
       }
-      geo.setDrawRange(0,used);
+      show(used);
       if (used) {
         position.clearUpdateRanges(); position.addUpdateRange(0,used*3);
         color.clearUpdateRanges(); color.addUpdateRange(0,used*4);
@@ -134,10 +157,56 @@ export function createParticleFx(world, vec) {
     function stop() {
       if (stopped) return;
       stopped=true; cancel(); world.remove(object); geo.dispose(); mat.dispose(); release(kind);
-      allocated -= count; stops.delete(stop);
+      free(); stops.delete(stop);
     }
     world.add(object); stops.add(stop);
     return {at, object, stop};
+
+    /** Each particle is written once, when it begins: where, when and how it leaves. The rest follows from its age. */
+    function onCard() {
+      const from = new THREE.InstancedBufferAttribute(new Float32Array(count*4),4), way = new THREE.InstancedBufferAttribute(new Float32Array(count*4),4);
+      from.array.fill(-1e6); // a birth long ago: not alive
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0],3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0, 1,0, 1,1, 0,1],2));
+      geo.setIndex([0,1,2, 0,2,3]);
+      geo.setAttribute('pointFrom', from); geo.setAttribute('pointWay', way); geo.instanceCount = 0;
+      const mat = new THREE.MeshBasicMaterial({ map:retain(kind), color:options.color ?? c, transparent:true, opacity:.85, depthWrite:false,
+        blending:(options.glow ?? gl) ? THREE.AdditiveBlending : THREE.NormalBlending });
+      const time = { value:0 }, start = world.time;
+      describe(mat, 'points', { size:{ value:pointSize }, time,
+        path:{ value:new THREE.Vector4(life, gravity, smoke || kind==='snow' || kind==='embers' ? .35 : 0, kind==='rain' ? .5 : 0) },
+        look:{ value:new THREE.Vector4(fire ? .74 : 0, smoke ? 6 : 16, kind==='mist' ? .26 : smoke ? .57 : 1, 0) } });
+      const object = new THREE.Mesh(geo,mat); object.frustumCulled = false; object.raycast = () => {};
+      object.onBeforeRender = () => { time.value = world.time-start; };
+      let owed=0, next=0, last=world.time, stopped=false;
+      const cancel = world.every(.05, () => {
+        const dt = clamp(world.time-last,0,.1); last=world.time;
+        const still = world.graphics?.reducedMotion ? .35 : 1, n = Math.min(count, Math.floor(owed += rate*dt*density()));
+        owed -= Math.floor(owed);
+        if (!n) return;
+        const first = next;
+        for (let k=0; k<n; k++, next=(next+1)%count) {
+          const j = next*4;
+          from.array[j] = at.x + (Math.random()-.5)*spread; from.array[j+1] = at.y+(spread>5?10:0); from.array[j+2] = at.z + (Math.random()-.5)*spread;
+          from.array[j+3] = world.time-start-dt*(n-1-k)/n; // spread over the time since the last look, or many would come in puffs
+          way.array[j] = (Math.random()-.5)*speed*still; way.array[j+1] = speed*(.5+Math.random())*still; way.array[j+2] = (Math.random()-.5)*speed*still;
+          way.array[j+3] = still<1 ? 1 : 0;
+        }
+        geo.instanceCount = Math.max(geo.instanceCount, Math.min(count, first+n));
+        for (const a of [from,way]) {
+          a.clearUpdateRanges(); a.addUpdateRange(first*4,Math.min(n,count-first)*4);
+          if (first+n>count) a.addUpdateRange(0,(first+n-count)*4);
+          a.needsUpdate = true;
+        }
+      });
+      function stop() {
+        if (stopped) return;
+        stopped=true; cancel(); world.remove(object); geo.dispose(); mat.dispose(); release(kind); free(); stops.delete(stop);
+      }
+      world.add(object); stops.add(stop);
+      return {at, object, stop};
+    }
   }
 
   // Expanding thin contact ripple and tapered radial sparks at the supplied floor height.

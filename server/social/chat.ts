@@ -10,6 +10,7 @@ import {is,me,ok,publicGame,ownedGame,text,missing} from './util.ts';
 
 const MESSAGE_TTL=30*24*3600_000;
 const REPORT_TTL=90*24*3600_000;
+export const CHAT_RETENTION_SWEEP_MS=60_000;
 const MAX_SCOPE_MESSAGES=250, MAX_MESSAGES=50_000, MAX_REPORTS=10_000, MAX_OWN_REPORTS=100;
 const MAX_RESPONSE=100, MAX_CONVERSATIONS=100, MAX_RATE_EVENTS=100_000;
 const RATE_WINDOW=60_000;
@@ -34,7 +35,7 @@ const exact=(body:Record<string,unknown>,fields:readonly string[])=>{
   if(Object.keys(body).length!==fields.length||!fields.every(k=>Object.hasOwn(body,k)))throw new HttpError(400,'Invalid request fields');
 };
 
-export function createChat(deps:SocialDeps):SocialService {
+export function createChat(deps:SocialDeps):SocialService & {pruneExpired():void} {
   const db=deps.db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS social_chat_messages (
@@ -72,9 +73,24 @@ export function createChat(deps:SocialDeps):SocialService {
     db.exec('BEGIN IMMEDIATE');
     try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}
   };
+  const deleteMessagesBefore=db.prepare('DELETE FROM social_chat_messages WHERE at<=?');
+  const deleteReportsBefore=db.prepare('DELETE FROM social_chat_reports WHERE at<=?');
+  const deleteRatesBefore=db.prepare('DELETE FROM social_chat_rates WHERE at<?');
+  // Expire each store independently: a report is a separate moderation receipt
+  // and can retain its message snapshot for up to 90 days from the report.
+  // Startup and idle sweeps do not depend on subsequent chat/report writes.
+  function pruneExpired(){
+    const now=Date.now();
+    tx(()=>{
+      deleteMessagesBefore.run(now-MESSAGE_TTL);
+      deleteReportsBefore.run(now-REPORT_TTL);
+      deleteRatesBefore.run(now-RATE_WINDOW);
+    });
+  }
+  pruneExpired();
   const rateCount=db.prepare('SELECT COUNT(*) n FROM social_chat_rates WHERE account=? AND kind=? AND at>=?');
   function takeRate(account:string,kind:'message'|'report',now:number){
-    db.prepare('DELETE FROM social_chat_rates WHERE at<?').run(now-RATE_WINDOW);
+    deleteRatesBefore.run(now-RATE_WINDOW);
     const total=Number(db.prepare('SELECT COUNT(*) n FROM social_chat_rates').get()?.n??0);
     const minute=Number(rateCount.get(account,kind,now-RATE_WINDOW)?.n??0);
     const short=Number(rateCount.get(account,kind,now-5000)?.n??0);
@@ -86,10 +102,10 @@ export function createChat(deps:SocialDeps):SocialService {
   const getMessage=db.prepare('SELECT * FROM social_chat_messages WHERE id=?');
   function recentMessage(id:string):MessageRow{
     const row=getMessage.get(id) as MessageRow|undefined;
-    if(!row||row.at<Date.now()-MESSAGE_TTL||row.hidden)throw new HttpError(404,'No such message');
+    if(!row||row.at<=Date.now()-MESSAGE_TTL||row.hidden)throw new HttpError(404,'No such message');
     return row;
   }
-  const scopedHistory=db.prepare('SELECT * FROM social_chat_messages WHERE kind=? AND scope=? AND hidden=0 AND at>=? ORDER BY seq DESC LIMIT ?');
+  const scopedHistory=db.prepare('SELECT * FROM social_chat_messages WHERE kind=? AND scope=? AND hidden=0 AND at>? ORDER BY seq DESC LIMIT ?');
   function history(kind:'game'|'private',scope:string,viewer:string){
     const rows=scopedHistory.all(kind,scope,Date.now()-MESSAGE_TTL,MAX_SCOPE_MESSAGES) as MessageRow[];
     return rows.filter(row=>row.sender===viewer||!deps.blocked(viewer,row.sender)).slice(0,MAX_RESPONSE).reverse().map(row=>pubMessage(row,viewer));
@@ -102,14 +118,14 @@ export function createChat(deps:SocialDeps):SocialService {
       const result=db.prepare('INSERT INTO social_chat_messages(id,kind,scope,game,sender,recipient,name,content,at) VALUES(?,?,?,?,?,?,?,?,?)')
         .run(id,kind,scope,game,u.id,peer,name,content,now);
       const seq=Number(result.lastInsertRowid);
-      db.prepare('DELETE FROM social_chat_messages WHERE at<? OR seq<=?').run(now-MESSAGE_TTL,seq-MAX_MESSAGES);
+      db.prepare('DELETE FROM social_chat_messages WHERE at<=? OR seq<=?').run(now-MESSAGE_TTL,seq-MAX_MESSAGES);
       db.prepare('DELETE FROM social_chat_messages WHERE kind=? AND scope=? AND seq<=COALESCE((SELECT seq FROM social_chat_messages WHERE kind=? AND scope=? ORDER BY seq DESC LIMIT 1 OFFSET ?),0)')
         .run(kind,scope,kind,scope,MAX_SCOPE_MESSAGES);
       return {seq,id,kind,scope,game,sender:u.id,recipient:peer,name,content,at:now,hidden:0} as MessageRow;
     });
   }
   function existingPair(a:string,b:string){
-    return !!db.prepare("SELECT 1 FROM social_chat_messages WHERE kind='private' AND scope=? AND at>=? LIMIT 1")
+    return !!db.prepare("SELECT 1 FROM social_chat_messages WHERE kind='private' AND scope=? AND at>? LIMIT 1")
       .get(pairKey(a,b),Date.now()-MESSAGE_TTL);
   }
   function ensurePrivate(viewer:string,peer:string,write:boolean,profileExists:boolean){
@@ -123,11 +139,11 @@ export function createChat(deps:SocialDeps):SocialService {
 
   const recentPeers=db.prepare(`
     SELECT peer, MAX(at) AS at, MAX(seq) AS newest FROM
-      (SELECT recipient AS peer, at,seq FROM social_chat_messages WHERE kind='private' AND sender=? AND at>=?
-       UNION ALL SELECT sender AS peer, at,seq FROM social_chat_messages WHERE kind='private' AND recipient=? AND at>=?)
+      (SELECT recipient AS peer, at,seq FROM social_chat_messages WHERE kind='private' AND sender=? AND at>?
+       UNION ALL SELECT sender AS peer, at,seq FROM social_chat_messages WHERE kind='private' AND recipient=? AND at>?)
     GROUP BY peer ORDER BY newest DESC LIMIT 250
   `);
-  const peerName=db.prepare("SELECT name FROM social_chat_messages WHERE kind='private' AND scope=? AND sender=? AND at>=? ORDER BY seq DESC LIMIT 1");
+  const peerName=db.prepare("SELECT name FROM social_chat_messages WHERE kind='private' AND scope=? AND sender=? AND at>? ORDER BY seq DESC LIMIT 1");
   function conversations(viewer:string){
     const cutoff=Date.now()-MESSAGE_TTL;
     const peers=recentPeers.all(viewer,cutoff,viewer,cutoff) as {peer:string;at:number;newest:number}[];
@@ -139,22 +155,25 @@ export function createChat(deps:SocialDeps):SocialService {
   function addReport(row:MessageRow,reporter:string,reason:Reason){
     const now=Date.now();
     return tx(()=>{
+      // A public-game check may have awaited storage between message lookup
+      // and this write. Never create a report from a newly expired/hidden row.
+      row=recentMessage(row.id);
       const existing=db.prepare('SELECT * FROM social_chat_reports WHERE message_id=? AND reporter=?').get(row.id,reporter) as ReportRow|undefined;
-      if(existing&&existing.at>=now-REPORT_TTL)return pubReport(existing);
+      if(existing&&existing.at>now-REPORT_TTL)return pubReport(existing);
       if(existing)db.prepare('DELETE FROM social_chat_reports WHERE id=?').run(existing.id);
       takeRate(reporter,'report',now);
       const id=randomUUID(),status=row.kind==='game'?'open':'recorded';
       const result=db.prepare('INSERT INTO social_chat_reports(id,message_id,kind,game,reporter,sender,name,content,reason,at,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
         .run(id,row.id,row.kind,row.game,reporter,row.sender,row.name,row.content,reason,now,status);
       const seq=Number(result.lastInsertRowid);
-      db.prepare('DELETE FROM social_chat_reports WHERE at<? OR seq<=?').run(now-REPORT_TTL,seq-MAX_REPORTS);
+      db.prepare('DELETE FROM social_chat_reports WHERE at<=? OR seq<=?').run(now-REPORT_TTL,seq-MAX_REPORTS);
       db.prepare('DELETE FROM social_chat_reports WHERE reporter=? AND seq<=COALESCE((SELECT seq FROM social_chat_reports WHERE reporter=? ORDER BY seq DESC LIMIT 1 OFFSET ?),0)')
         .run(reporter,reporter,MAX_OWN_REPORTS);
       return pubReport({seq,id,message_id:row.id,kind:row.kind,game:row.game,reporter,sender:row.sender,name:row.name,content:row.content,reason,at:now,status});
     });
   }
-  const ownReports=db.prepare('SELECT * FROM social_chat_reports WHERE reporter=? AND at>=? ORDER BY seq DESC LIMIT 50');
-  const openReports=db.prepare("SELECT * FROM social_chat_reports WHERE game=? AND kind='game' AND status='open' AND at>=? ORDER BY seq DESC LIMIT 100");
+  const ownReports=db.prepare('SELECT * FROM social_chat_reports WHERE reporter=? AND at>? ORDER BY seq DESC LIMIT 50');
+  const openReports=db.prepare("SELECT * FROM social_chat_reports WHERE game=? AND kind='game' AND status='open' AND at>? ORDER BY seq DESC LIMIT 100");
   function moderation(gameId:string){
     return (openReports.all(gameId,Date.now()-REPORT_TTL) as ReportRow[]).map(row=>({
       ...pubReport(row),message:{id:row.message_id,author:{id:row.sender,name:row.name},text:row.content},
@@ -163,7 +182,7 @@ export function createChat(deps:SocialDeps):SocialService {
   function moderate(gameId:string,reportId:string,action:'hide'|'dismiss'){
     return tx(()=>{
       const row=db.prepare("SELECT * FROM social_chat_reports WHERE id=? AND game=? AND kind='game'").get(reportId,gameId) as ReportRow|undefined;
-      if(!row||row.at<Date.now()-REPORT_TTL)throw new HttpError(404,'No such report');
+      if(!row||row.at<=Date.now()-REPORT_TTL)throw new HttpError(404,'No such report');
       if(row.status!=='open')return pubReport(row);
       const status=action==='hide'?'hidden':'dismissed';
       if(action==='hide'){
@@ -175,6 +194,7 @@ export function createChat(deps:SocialDeps):SocialService {
   }
 
   return {
+    pruneExpired,
     async handle(req){
       const u=me(req);playerCode(u.id);
       if(is(req,'GET','game/:')||is(req,'POST','game/:')){

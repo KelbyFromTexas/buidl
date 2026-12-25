@@ -2,9 +2,11 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { api } from './api.ts';
 import { auth, become, initAuth, privyFailed, remembered, requireUser, signOut, type Config } from './auth.ts';
 import { CommandPalette } from './CommandPalette.tsx';
+import './player-settings.ts'; // every page with a game in it answers the game with the player's sound and look speed
 import { Cubes } from './Cubes.tsx';
 import { Link, usePath } from './router.tsx';
 import { Notice, SignInDialog } from './ui.tsx';
+import { offersTour, tour } from './tour-state.ts';
 import { startWallets } from './wallet.ts';
 import { WalletDesk } from './WalletDesk.tsx';
 import './creator.css';
@@ -12,6 +14,7 @@ import './landing-shell.css';
 import './sitewide.css';
 import './social/community.css';
 
+const Tour = lazy(() => import('./Tour.tsx'));
 const PrivyBridge = lazy(() => import('./PrivyBridge.tsx'));
 // Download the current route only. The creator's edit/hosting/token panels
 // are not dependencies of someone browsing or playing a public world.
@@ -27,6 +30,7 @@ const PlayNamed = lazy(() => import('./pages/Play.tsx').then(m => ({ default: m.
 const Profile = lazy(() => import('./pages/Profile.tsx').then(m => ({ default: m.Profile })));
 const Studio = lazy(() => import('./pages/Studio.tsx').then(m => ({ default: m.Studio })));
 const Tools = lazy(() => import('./pages/Tools.tsx').then(m => ({ default: m.Tools })));
+const Forge = lazy(() => import('./pages/Forge.tsx').then(m => ({ default: m.Forge })));
 const Docs = lazy(() => import('./pages/Docs.tsx').then(m => ({ default: m.Docs })));
 const SocialDiscovery = lazy(()=>import('./social/Discovery.tsx').then(m=>({default:m.SocialDiscovery})));
 const SocialProfiles = lazy(()=>import('./social/Profiles.tsx').then(m=>({default:m.SocialProfiles})));
@@ -42,6 +46,13 @@ class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean
   render() {
     return this.state.failed ? <main className="center sitewide-state"><div className="sitewide-state-card"><Cubes size={62} state="sad" /><p className="sitewide-kicker">Page unavailable</p><h1>Try again.</h1><Notice bad>This page could not load. Your saved games are still on the server.</Notice><button className="primary" onClick={() => location.reload()}>Reload page</button></div></main> : this.props.children;
   }
+}
+
+/** The tour is a helper: if it breaks, the page goes on without it. */
+class TourBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? null : this.props.children; }
 }
 
 class PrivyBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -113,7 +124,7 @@ const start = () =>
     return config;
   }));
 
-const NAV = [['/discover', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
+const NAV = [['/discover', 'Discover'], ['/games', 'My Games'], ['/create', 'Create'], ['/forge', 'Forge'], ['/packs', 'Packs'], ['/docs', 'Docs']] as const;
 
 export function App() {
   const path = usePath();
@@ -121,7 +132,25 @@ export function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
   const [palette, setPalette] = useState(false);
+  const guide = tour.use();
   const prevPath = useRef(path);
+  const links = useRef<HTMLElement>(null);
+  // In a narrow one-row header the links may scroll in their own strip: keep the current page's link in view.
+  useEffect(() => {
+    const strip = links.current!;
+    const show = () => {
+      const link = strip.querySelector('[aria-current]');
+      if (!link) return;
+      const s = strip.getBoundingClientRect(), l = link.getBoundingClientRect();
+      if (l.left < s.left) strip.scrollLeft += l.left - s.left - 4;
+      else if (l.right > s.right) strip.scrollLeft += l.right - s.right + 4;
+    };
+    const resized = new ResizeObserver(show);
+    // the links too: when the site's font arrives they change width, and the strip may not
+    for (const el of [strip, ...strip.children]) resized.observe(el);
+    show();
+    return () => resized.disconnect();
+  }, [path]);
   useEffect(() => {
     // Focus only after a deliberate route change, never on first load or on query-only edits.
     const changed = prevPath.current !== path;
@@ -162,13 +191,14 @@ export function App() {
           <Cubes size={34} />
           BUIDL
         </Link>
-        <nav aria-label="Main">
+        <nav aria-label="Main" ref={links}>
           {NAV.map(([to, label]) => (
-            <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined}>{label}</Link>
+            <Link key={to} href={to} aria-current={active === to ? (path === to ? 'page' : 'location') : undefined} className={to === '/create' ? 'create-nav' : undefined} data-tour={to === '/create' ? 'create' : undefined}>{label}</Link>
           ))}
         </nav>
         <span className="spacer" />
-        <button className="finder" aria-label="Open command palette" onClick={() => setPalette(true)}>
+        <button className="finder" aria-label="Find anything" onClick={() => setPalette(true)}>
+          <svg className="finder-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
           <span>Find anything</span>
           <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
@@ -177,7 +207,7 @@ export function App() {
             <Link className="who" href="/me" aria-current={path === '/me' ? 'page' : undefined}>{user.name}</Link>
             <button
               className="quiet"
-              onClick={() => confirm('Sign out? Without a wallet or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
+              onClick={() => confirm('Sign out? Without a wallet, Google or email on your account, a guest cannot get their games back afterwards.') && void signOut()}
             >
               Sign out
             </button>
@@ -219,6 +249,9 @@ export function App() {
         <Mods />
       ) : path === '/packs' ? (
         <Packs key={session} gameOrigin={config.gameOrigin} />
+      ) : path === '/forge' ? (
+        // not keyed by session: signing in halfway must not throw an unsaved model away
+        <Forge config={config} />
       ) : path === '/docs' ? (
         <Docs />
       ) : path === '/tools' ? (
@@ -242,6 +275,7 @@ export function App() {
       )}
       </Suspense></RouteBoundary>
       {config && <CommandPalette open={palette} onOpen={setPalette} context={inStudio || path === '/games' || path === '/create' ? 'creator' : 'discover'} />}
+      {config && !restoring && (guide.status === 'on' || offersTour(guide, path, user?.id)) && <TourBoundary><Suspense fallback={null}><Tour config={config} /></Suspense></TourBoundary>}
       <WalletDesk />
       {asking && <SignInDialog privy={!!config?.privyAppId} />}
       {privyWanted && config?.privyAppId && (

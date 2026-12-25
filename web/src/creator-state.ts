@@ -1,9 +1,9 @@
+import { OPEN_WORLD_TEMPLATE } from '../../sdk/starting-world.ts';
 import type { Game } from './api.ts';
 import { discoveryParams, matchesDiscovery, noDiscoveryFilters, parseDiscoveryFilters, type DiscoveryFilters } from '../../sdk/discovery.ts';
 
 /** Creator route shared values, independent of lazily loaded page modules. */
-export const justDeleted: { current: { id: string; title: string } | null } = { current: null };
-export const TEMPLATE_ART: Record<string, string> = { blank: '/art/skyship.webp', colossus: '/art/maker.webp', field: '/art/isles.webp' };
+export const TEMPLATE_ART: Record<string, string> = { [OPEN_WORLD_TEMPLATE]: '/art/open-field-preview.png' }; // new worlds share one actual terrain preview
 
 export type ProjectStatus = 'draft' | 'changes' | 'unlisted' | 'published';
 export const projectStatus = (g: Game): ProjectStatus => g.live === null ? 'draft' : g.live !== g.draft ? 'changes' : g.unlisted ? 'unlisted' : 'published';
@@ -18,6 +18,56 @@ function session(): StorageLike | undefined { try { return globalThis.sessionSto
 function load(storage: StorageLike | undefined, k: string): unknown { try { return JSON.parse(storage?.getItem(k) ?? 'null'); } catch { return null; } }
 function save(storage: StorageLike | undefined, k: string, value: unknown) { try { storage?.setItem(k, JSON.stringify(value)); } catch { /* private or full storage */ } }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+
+export type DeletedNote = { id: string; title: string; by?: string }; // by: the account it is shown to
+const deletedKey = 'buidl.creator.v1.deleted';
+function deletedFrom(v: unknown): DeletedNote | null {
+  const { id, title, by } = object(v);
+  if (typeof id !== 'string' || !/^[a-z0-9]{10}$/.test(id) || typeof title !== 'string' || !title || title.length > 100) return null;
+  return typeof by === 'string' && by.length <= 100 ? { id, title, by } : { id, title };
+}
+/** The last game deleted in this tab, so the front page can offer the undo, also after a reload.
+ * It is kept in memory too, for when storage is blocked or full. */
+export function deletedNote(storage: () => StorageLike | undefined = session) {
+  let memory: DeletedNote | null = null;
+  let unsaved = false; // the last write was refused, so what is stored is older than memory
+  let fresh = false;
+  const write = (v: DeletedNote | null) => {
+    memory = v;
+    try {
+      if (v) storage()?.setItem(deletedKey, JSON.stringify(v));
+      else storage()?.removeItem(deletedKey);
+      unsaved = false;
+    } catch { unsaved = true; }
+  };
+  return {
+    get current(): DeletedNote | null {
+      let raw: string | null;
+      try {
+        const s = storage();
+        if (!s || unsaved) return memory;
+        raw = s.getItem(deletedKey);
+      } catch { return memory; }
+      try { return deletedFrom(JSON.parse(raw ?? 'null')); } catch { return null; }
+    },
+    set current(v: DeletedNote | null) {
+      fresh = !!v;
+      write(v);
+    },
+    /** Whether this account may see the note. The first to be shown it keeps it, so that another
+     * account signing in on the same tab does not read the name of a game that is not theirs. */
+    claim(note: DeletedNote, user: string): boolean {
+      if (!note.by) {
+        note.by = user;
+        if (this.current?.id === note.id) write(note);
+      }
+      return note.by === user;
+    },
+    /** True once after a delete on this page, and never after a reload: the time to move focus to Undo. */
+    takeFresh() { const was = fresh; fresh = false; return was; },
+  };
+}
+export const justDeleted = deletedNote();
 export function readView(user: string, storage = local()): ViewPreferences {
   const x = object(load(storage, key(user, 'projects')));
   return { q: typeof x.q === 'string' ? x.q.slice(0, 100) : '', sort: ['newest','name','plays','recent'].includes(String(x.sort)) ? x.sort as ViewPreferences['sort'] : 'recent', show: ['all','draft','changes','unlisted','published'].includes(String(x.show)) ? x.show as ViewPreferences['show'] : 'all', scope: ['all','owned','shared'].includes(String(x.scope)) ? x.scope as ViewPreferences['scope'] : 'all', list: x.list === true };
@@ -41,10 +91,10 @@ export function filterProjects(games: Game[], user: string, view: ViewPreference
   });
 }
 
-export type DiscoverFilter = DiscoveryFilters & { q: string; sort: 'new'|'top' };
+export type DiscoverFilter = DiscoveryFilters & { q: string; sort: 'new'|'top'|'playing' };
 export function discoverFrom(search: string): DiscoverFilter {
   const p = new URLSearchParams(search);
-  return { q: (p.get('q') ?? '').slice(0, 100), sort: p.get('sort') === 'top' ? 'top' : 'new', ...parseDiscoveryFilters(p) };
+  return { q: (p.get('q') ?? '').slice(0, 100), sort: p.get('sort') === 'top' ? 'top' : p.get('sort') === 'playing' ? 'playing' : 'new', ...parseDiscoveryFilters(p) };
 }
 export function discoverPath(v: DiscoverFilter) {
   const p = new URLSearchParams(discoveryParams(v)); p.delete('q');p.delete('sort');if(v.q)p.set('q',v.q);if(v.sort!=='new')p.set('sort',v.sort);
@@ -59,23 +109,19 @@ export type LaunchMode = 'prompt' | 'template' | 'manual';
 export type LaunchDraft = { mode: LaunchMode; template: string; title: string; text: string };
 export function readLaunch(user: string, storage = session()): LaunchDraft {
   const v = object(load(storage,key(user,'launch')));
-  return { mode: v.mode === 'template' || v.mode === 'manual' ? v.mode : 'prompt', template: typeof v.template === 'string' && /^[a-z0-9-]{1,40}$/.test(v.template) ? v.template : 'blank', title: typeof v.title === 'string' ? v.title.slice(0,60) : '', text: typeof v.text === 'string' ? v.text.slice(0,2000) : '' };
+  return { mode: v.mode === 'template' || v.mode === 'manual' ? 'manual' : 'prompt', template: OPEN_WORLD_TEMPLATE, title: typeof v.title === 'string' ? v.title.slice(0,60) : '', text: typeof v.text === 'string' ? v.text.slice(0,2000) : '' };
 }
-/** Explicit entry links override only the method/world, never someone's saved idea.
- * A freshly opened form without AI starts on a playable starter, not a blocked button. */
+/** Old starter links remain useful as direct open-field entry links; never
+ * resurrect an old area selection or overwrite a creator's saved idea. */
 export function launchEntry(user: string, search: string, off: boolean, storage = session()): LaunchDraft {
-  const saved = load(storage, key(user,'launch'));
-  const hasDraft = !!saved && typeof saved === 'object' && !Array.isArray(saved);
-  const draft = hasDraft
-    ? readLaunch(user, storage)
-    : { mode: off ? 'template' as const : 'prompt' as const, template: off ? 'field' : 'blank', title:'', text:'' };
-  const query = new URLSearchParams(search);
-  const selected = query.get('template');
-  if (selected && /^[a-z0-9-]{1,40}$/.test(selected)) return { ...draft, mode:'template', template:selected };
-  if (query.get('mods')) return { ...draft, mode:off?'template':'prompt' };
-  const mode = query.get('mode');
-  if (mode === 'prompt' || mode === 'template' || mode === 'manual') return { ...draft, mode, template: mode==='template'&&!hasDraft?'field':draft.template };
-  return off&&draft.mode==='prompt'?{...draft,mode:'template'}:draft;
+  const draft=readLaunch(user,storage);
+  const query=new URLSearchParams(search);
+  const selected=query.get('template');
+  const requested=query.get('mode');
+  if(query.get('mods'))return {...draft,mode:off?'manual':'prompt'};
+  if(requested==='prompt')return {...draft,mode:'prompt'};
+  if(requested==='template'||requested==='manual'||(selected&&/^[a-z0-9-]{1,40}$/.test(selected)))return {...draft,mode:'manual'};
+  return off&&draft.mode==='prompt'?{...draft,mode:'manual'}:draft;
 }
 /** Tracked launch runs also work on non-secure HTTP hosts, where randomUUID
  * can be unavailable but cryptographic random bytes are still supported. */
@@ -88,10 +134,10 @@ export function launchRunId(random: Crypto = globalThis.crypto): string {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 export const launchIdeas = [
-  { title:'Neon checkpoint race', template:'field', text:'Create a night-time racing game on a neon track. Players race through eight numbered checkpoints in order, with a timer, best time and restart button. Use simple steering, visible arrows and a satisfying finish.' },
-  { title:'Floating island treasure hunt', template:'blank', text:'Create a floating-island platforming adventure. Players jump and climb to collect five visible treasures, unlock a final gate and return to a safe spawn if they fall. Include clear controls, collectible feedback and a win screen.' },
-  { title:'Co-op colossus', template:'colossus', text:'Build a cooperative giant boss encounter. Players dodge clearly telegraphed attacks, climb to reach a glowing weak point, and defeat the boss together. Show shared boss health, readable warnings, a victory state and a replay option.' },
-  { title:'Firefly forest', template:'field', text:'Build a twilight exploration game in a magical forest. Find ten fireflies before sunrise, with a readable count and timer, gentle sound cues, paths back home, and clear success or retry screens. Use a cohesive warm-gold and deep-blue palette.' },
+  { title:'Neon checkpoint race', template:OPEN_WORLD_TEMPLATE, text:'Create a night-time racing game on a neon track. Players race through eight numbered checkpoints in order, with a timer, best time and restart button. Use simple steering, visible arrows and a satisfying finish.' },
+  { title:'Floating island treasure hunt', template:OPEN_WORLD_TEMPLATE, text:'Create a floating-island platforming adventure. Players jump and climb to collect five visible treasures, unlock a final gate and return to a safe spawn if they fall. Include clear controls, collectible feedback and a win screen.' },
+  { title:'Co-op colossus', template:OPEN_WORLD_TEMPLATE, text:'Build a cooperative giant boss encounter. Players dodge clearly telegraphed attacks, climb to reach a glowing weak point, and defeat the boss together. Show shared boss health, readable warnings, a victory state and a replay option.' },
+  { title:'Firefly forest', template:OPEN_WORLD_TEMPLATE, text:'Build a twilight exploration game in a magical forest. Find ten fireflies before sunrise, with a readable count and timer, gentle sound cues, paths back home, and clear success or retry screens. Use a cohesive warm-gold and deep-blue palette.' },
 ] as const;
 export function writeLaunch(user: string, draft: LaunchDraft, storage = session()) { save(storage,key(user,'launch'),draft); }
 export function clearLaunch(user: string, storage = session()) { try { storage?.removeItem(key(user,'launch')); } catch {} }

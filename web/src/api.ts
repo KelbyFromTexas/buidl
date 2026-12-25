@@ -1,4 +1,5 @@
 import { auth, getToken, signOut, type Config, type User } from './auth.ts';
+import type { ShownGame } from './profile-words.ts';
 import { sseParser, type GenieEvent } from './protocol.ts';
 import type { CandidateReview, RunReceipt, WishRequest } from '../../genie/run-contract.ts';
 import type { StudioBrief, StudioRoadmap, StudioRoadmapAction, StudioRoadmapDraft } from '../../genie/studio-contract.ts';
@@ -15,16 +16,22 @@ export type Game = {
   live: number | null;
   slug?: string;
   blurb?: string;
+  by?: string; // the maker's chosen name, on published games only
   discovery?: DiscoveryMetadata;
   unlisted?: boolean;
   cover?: number;
+  picture?: string; // the owner's own, shown instead of the cover
   likes?: number;
   plays?: number;
+  problems?: number; // on your own list: how many different problems players had in the published version
+  playing?: number; // people in its public rooms when the list was asked for
   hosting?: { maxPlayers: number; access: 'open' | 'invite' };
   uses?: { pack: string; title: string; by: string; license: string; share: number }[];
 };
+/** A game in the trash, which its owner can bring back. */
+export type DeletedGame = { id: string; title: string; deletedAt: number; published: boolean };
 /** Where friends play it. */
-export const playPath = (g: Game) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
+export const playPath = (g: Pick<Game, 'id' | 'slug'>) => (g.slug ? `/play/${g.slug}` : `/p/${g.id}`);
 export type Hosting = NonNullable<Game['hosting']>;
 export type Multiplayer = {
   manifest: Hosting & Record<string, unknown>;
@@ -35,6 +42,8 @@ export type Multiplayer = {
 export type Template = { name: string; title: string; blurb: string };
 export type GenreMod = {id:string; title:string; summary:string; genre:string; version:1; defaults:Record<string,unknown>; requires:string[]; incompatible:string[]; commands:Record<string,string>};
 export type GenreCatalog = {version:1;genres:Record<string,string>;recipes:Record<string,string[]>;mods:GenreMod[]};
+/** What broke for players in the published version, for the people who build it. */
+export type PlayerProblems = { version: number | null; others: number; canFix: boolean; problems: { message: string; count: number; first: number; last: number }[] };
 export type Version = { n: number; note: string; at: number; by?: string };
 /** Who builds a game together. `me` is this visitor's entry, `room` the live room's secret name (null: none). */
 export type Team = { rev: number; me: string; most: number; people: { id: string; name: string }[]; inviteEnds?: number | null; room: string | null;
@@ -46,11 +55,11 @@ export type News = {
 };
 export type Wish = {
   id: string;
-  userId: string;
   name: string;
   text: string;
   votes: number;
   voted: boolean;
+  canVote: boolean;
   grantedVersion?: number;
 };
 
@@ -61,6 +70,7 @@ export type Me = {
   avatar: Avatar;
   friends: { id: string; name: string; achievements: number }[];
   achievements: Record<string, Record<string, { title: string; at: number }>>;
+  games?: Record<string, ShownGame>; // where they were earned; an older server does not say
 };
 
 export type Metrics = {
@@ -75,6 +85,8 @@ export type Playtest = {
   ok: boolean; errors: string[]; screenshot?: string;
   stats?: { seconds: number; fps: number; calls: number; triangles: number };
   gameplay?: { contract: boolean; samples: number; checks: {name: string; status: 'passed'|'failed'|'unverified'; detail: string}[] };
+  autonomousQA?:{version:1;contract:boolean;samples:number;actions:number;checks:{name:string;status:'passed'|'failed'|'unverified';detail:string}[]};
+  sync?:{status:'passed'|'failed'|'unverified';detail:string;samples:number};
 };
 
 export type Network = { id: string; name: string; test: boolean; sends: boolean; sponsored: boolean };
@@ -86,7 +98,9 @@ export type Coin = 'PUMP' | 'USDC';
 /** The token a game launched itself, and how it is doing. `fees` is for its owner only. */
 export type Launched = {
   networks: { id: string; name: string; coin: Coin }[];
-  launch: null | { network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin: Coin };
+  /** This game's token is the site's main one: all it earns pays for free wishes. */
+  main?: boolean;
+  launch: null | { main?: boolean; network: string; mint: string; name: string; symbol: string; status: 'sent' | 'done'; coin: Coin };
   market?: { price: number; value: number; raised: number; goal: number; stage: 'curve' | 'moving' | 'open' };
   /** For a pump.fun coin `waiting` counts $PUMP, and `creatorCoins` is what its creator was paid in it. */
   fees?: { waiting: string; waitingDollars?: number; creatorCoins: string; times: number; total: string; inference: string; rewards: string; creator: string; platform: string };
@@ -103,6 +117,10 @@ export type TokenSettings = {
 export type Shop = Omit<TokenSettings, 'door' | 'rewardsPerDay'> & { owned: Record<string, number>; open: Record<string, boolean> };
 export type TokenDesk = { settings: TokenSettings | null; rewardKey: string; totals: { sold: number; burned: number; rewards: number } };
 
+/** What the site's main token earned for free wishes, in dollars. `day` is what one person may use of it in a day, `mine` what the visitor has used today. */
+/** `all`: everybody may wish here, whether or not the pool has anything in it. */
+export type Pool = { all: boolean; open: boolean; left: string; filled: string; used: string; wishes: number; day: string; mine: string | null; coin: { game: string; mint: string; symbol: string } | null; wallet: string | null };
+
 export type Budget = {
   on: boolean; test: boolean; canAdd: boolean; balance: string; held: string; free: string; usedToday: string; dayLimit: string; jobLimit: string; usualWish: string | null;
   /** USDC that was sent and has not landed yet, and the networks it can be sent on. */
@@ -110,15 +128,15 @@ export type Budget = {
   offers: Offer[]; lines: { n: number; kind: string; amount: string; note: string; at: number; after: string }[];
 };
 
-export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
+export type Asset = { id: string; name: string; kind: 'model' | 'picture' | 'sound'; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string; metres?: [number, number, number]; bones?: number; skeleton?: string; turn?: number; lies?: true; notes?: string[] };
 export type Pack = {
   id: string; title: string; blurb: string; by: string; license: string; share: number; version: number; gets: number; mine: boolean;
   assets: Asset[]; addons: { name: string; title: string }[];
 };
 /** dayLimit and usedToday are dollars of game budgets. */
 export type Key = { id: string; name: string; scopes: string[]; at: number; ends: number; used?: number; dayLimit: string; usedToday: string };
-export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound';
-export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[] };
+export type Make = 'picture' | 'effect' | 'tidy' | 'model' | 'rig' | 'voice' | 'music' | 'sound' | 'concept' | 'texture' | 'sculpt' | 'adjust' | 'motion';
+export type AssetJob = { id: string; kind: Make; name: string; status: 'working' | 'done' | 'failed'; note: string; at: number; assets: string[]; result?: Record<string, any> };
 export type Library = { assets: Asset[]; jobs: AssetJob[]; can: Record<Make, boolean>; offers: Offer[] };
 /** Something a paid service can make here, and the most it costs in dollars. */
 export type Offer = { kind: Make; service: string; name: string; price: number; fromPicture: number };
@@ -161,6 +179,7 @@ const g = (id: string) => `/api/games/${encodeURIComponent(id)}`;
 
 export const api = {
   config: () => get<Config>('/api/config'),
+  pool: () => get<Pool | null>('/api/pool'),
   moveCode: () => post<{ code: string }>('/api/move/code', {}),
   move: (code: string) => post<{ token: string; user: User }>('/api/move', { code }),
   me: () => get<Me>('/api/me'),
@@ -186,9 +205,12 @@ export const api = {
     (await send(`${g(id)}/layout`, { layout, base }, 'PUT')).json() as Promise<{ version: number; tweaks: Record<string, unknown>; layout: Record<string, unknown>; sameCode: boolean }>,
   remove: (id: string) => send(g(id), undefined, 'DELETE'),
   restore: (id: string) => post<Game>(`${g(id)}/restore`),
+  deleted: () => get<DeletedGame[]>('/api/games?deleted=1'),
   library: () => get<Library>('/api/assets'),
   upload: async (file: File) => (await send(`/api/assets?name=${encodeURIComponent(file.name)}`, file)).json() as Promise<Asset>,
-  make: (kind: Make, o: { prompt?: string; from?: string; game?: string; service?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  make: (kind: Make, o: { prompt?: string; from?: string; game?: string; service?: string; options?: Record<string, unknown>; recipe?: unknown; select?: string[]; model?: unknown; rig?: string }) => post<AssetJob>('/api/assets/make', { kind, ...o }),
+  /** What that would cost at most, in dollars. Starts nothing. */
+  quote: (kind: Make, o: { prompt?: string; from?: string; options?: Record<string, unknown> }) => post<{ price: number; service: string | null }>('/api/assets/make', { kind, ...o, quote: true }),
   renameAsset: (id: string, name: string) => send(`/api/assets/${id}`, { name }, 'PATCH'),
   removeAsset: (id: string) => send(`/api/assets/${id}`, undefined, 'DELETE'),
   addons: () => get<{ name: string; title: string }[]>('/api/addons'),
@@ -248,14 +270,23 @@ export const api = {
   draftKey: (id: string) => get<{ key: string }>(`${g(id)}/key`),
   versions: (id: string) => get<Version[]>(`${g(id)}/versions`),
   undo: (id: string, version: number) => post<Game>(`${g(id)}/undo`, { version }),
+  /** Saves an older revision as the new draft. Refused with 409 if the draft is not `base` any more. */
+  restoreRevision: (id: string, want: { version: number; base: number }) => post<Game>(`${g(id)}/quality-restore`, want),
   publish: (id: string, version?: number) => post<Game>(`${g(id)}/publish`, { version }),
   unpublish: (id: string) => post<Game>(`${g(id)}/unpublish`),
   details: async (id: string, d: Partial<Game>) => (await send(g(id), d, 'PATCH')).json() as Promise<Game>,
+  setPicture: async (id: string, picture: Blob) => (await send(`${g(id)}/cover`, picture, 'PUT')).json() as Promise<Game>,
+  removePicture: async (id: string) => (await send(`${g(id)}/cover`, undefined, 'DELETE')).json() as Promise<Game>,
   discover: (q: string, sort: string, filters?:DiscoveryFilters) => get<Game[]>(`/api/games?${new URLSearchParams({ q, sort,...(filters?discoveryParams(filters):{}) })}`),
   bySlug: (slug: string) => get<Game>(`/api/play/${encodeURIComponent(slug)}`),
   liked: (id: string) => get<{ liked: boolean }>(`${g(id)}/like`),
   like: (id: string, on: boolean) => post<{ liked: boolean; likes: number }>(`${g(id)}/like`, { on }),
   played: (id: string) => post(`${g(id)}/played`),
+  /** Sent without a sign-in: it says nothing about the player, and can never sign them out. */
+  playerProblem: (id: string, problem: { version: number; message: string }) =>
+    fetch(`${g(id)}/problems`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(problem) }),
+  problems: (id: string) => get<PlayerProblems>(`${g(id)}/problems`),
+  clearProblems: (id: string) => send(`${g(id)}/problems`, undefined, 'DELETE'),
   playtest: (id: string) => post<Playtest>(`${g(id)}/playtest`, {}),
   plan: (id: string, text: string) => post<{ steps: string[] }>(`${g(id)}/plan`, { text }),
   studioBrief: (id:string) => get<StudioBrief|null>(`${g(id)}/studio/brief`),

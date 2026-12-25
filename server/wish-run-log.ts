@@ -15,7 +15,7 @@ export function safeRunEvent(e: RunEvent): RunEvent {
     case 'status': case 'say': return { type: e.type, text: clean(e.text) };
     case 'route': return { type: 'route', route: clean(e.route, 80), ...(e.model ? { model: clean(e.model, 100) } : {}) };
     case 'test': return { type: 'test', ok: !!e.ok, errors: (e.errors ?? []).slice(0, 5).map((s) => clean(s, 1000)) };
-    case 'error': return { type: 'error', message: clean(e.message, 500) };
+    case 'error': return { type: 'error', message: clean(e.message, 700) };
     case 'review': return { type: 'review', summary: clean(e.summary), ...(e.partial === true ? {partial:true as const} : {}) };
     case 'done': {
       const tweaks = cleanTweaks(e.tweaks);

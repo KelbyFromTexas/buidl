@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Wish } from './api.ts';
 import { auth, Cancelled, requireUser } from './auth.ts';
 
@@ -6,34 +6,47 @@ type Props = { gameId: string; onGrant?: (wish: Wish) => void; onContext?: (wish
 
 /** Players pitch and vote; the owner (when `onGrant` is given) hands a wish to the genie. */
 export function WishBoard({ gameId, onGrant, onContext, busy, refresh }: Props) {
-  const userId = auth.use().user?.id; // reloads so "voted" reflects who is signed in
-  const [wishes, setWishes] = useState<Wish[] | null>(null);
+  const { user, session } = auth.use();
+  const key = `${gameId}:${session}:${user?.id ?? 'anonymous'}`;
+  const current = useRef({ gameId, key });
+  current.current = { gameId, key };
+  const sequence = useRef(0);
+  const [result, setResult] = useState<{ key: string; wishes: Wish[] } | null>(null);
+  const wishes = result?.key === key ? result.wishes : null;
   const [text, setText] = useState('');
   const [error, setError] = useState('');
 
-  const load = useCallback(
-    () =>
-      api
-        .wishes(gameId)
+  // A slower response for an old signed-in identity must never re-populate a
+  // board after account changes (or expose posts filtered for the new viewer).
+  const load = useCallback(async (identity = current.current.key) => {
+    const request = ++sequence.current;
+    try {
+      const w = await api.wishes(gameId);
+      if (current.current.key === identity && sequence.current === request) {
         // Already ordered by votes; granted ones sink to the bottom.
-        .then((w) => setWishes(w.sort((a, b) => Number(a.grantedVersion !== undefined) - Number(b.grantedVersion !== undefined))))
-        .catch((e) => setError(e.message)),
-    [gameId, userId],
-  );
+        setResult({ key: identity, wishes: w.sort((a, b) => Number(a.grantedVersion !== undefined) - Number(b.grantedVersion !== undefined)) });
+      }
+    } catch (e) {
+      if (current.current.key === identity && sequence.current === request) setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [gameId]);
+  useEffect(() => { setText(''); setError(''); }, [key]);
   useEffect(() => {
-    void load();
-    const timer = setInterval(() => !document.hidden && void load(), 15000);
-    return () => clearInterval(timer);
-  }, [load, refresh]);
+    void load(key);
+    const timer = setInterval(() => !document.hidden && void load(key), 15000);
+    return () => { clearInterval(timer); sequence.current++; };
+  }, [load, key, refresh]);
 
   const act = async (action: () => Promise<unknown>) => {
     setError('');
+    const startingSession = auth.get().session;
     try {
       await requireUser();
+      if (current.current.gameId !== gameId || (user && auth.get().session !== startingSession)) return;
       await action();
-      await load();
+      if (current.current.gameId === gameId) await load();
     } catch (e) {
-      if (!(e instanceof Cancelled)) setError(e instanceof Error ? e.message : String(e));
+      if (!(e instanceof Cancelled) && current.current.gameId === gameId) setError(e instanceof Error ? e.message : String(e));
     }
   };
   const pitch = (e: FormEvent) => {
@@ -57,7 +70,7 @@ export function WishBoard({ gameId, onGrant, onContext, busy, refresh }: Props) 
           const granted = w.grantedVersion !== undefined;
           return (
             <li key={w.id} className={granted ? 'granted' : ''}>
-              <button className="vote" aria-label={`Vote, ${w.votes} so far`} disabled={w.voted || granted} aria-pressed={w.voted} onClick={() => act(() => api.vote(w.id))}>
+              <button className="vote" aria-label={`Vote, ${w.votes} so far`} disabled={w.voted || granted || w.canVote === false} aria-pressed={w.voted} onClick={() => act(() => api.vote(w.id))}>
                 ▲<b>{w.votes}</b>
               </button>
               <div>

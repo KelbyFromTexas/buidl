@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { launchChrome } from '../genie/browser.ts';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { pick } from './studio-menu.ts';
 import { startServers } from '../server/app.ts';
 
 const code=`
@@ -65,7 +66,7 @@ test('isolated editor leaves original active iframe ticking; saved layout activa
   const progressed=first.getByText(/score=17 shared=29 board=7 pos=4,3 tick=/);
   await progressed.waitFor({timeout:10000});
   const before=(await progressed.innerText()).match(/tick=(\d+) player=(\S+)/)!;
-  await page.getByRole('button',{name:/^(Edit world|Edit)$/i}).first().click();
+  await pick(page,'Edit world');
   const editor=page.locator('iframe[data-game-frame="editor"]');await editor.waitFor({state:'visible',timeout:30000});
   await page.getByRole('heading',{name:/Scene explorer/}).waitFor({timeout:30000});
   assert.equal(await handle.evaluate(el=>el.isConnected&&el.getAttribute('data-game-frame')==='active'),true);
@@ -89,7 +90,7 @@ test('isolated editor leaves original active iframe ticking; saved layout activa
   assert.equal(await page.getByRole('dialog',{name:'Wallet'}).count(),0);
   // If the refreshed shell keeps edit mode open, close only the isolated
   // preview; the promoted multiplayer game stays attached.
-  if(await editor.count()) await page.getByRole('button',{name:'Play',exact:true}).first().click();
+  if(await editor.count()) await pick(page,'Play');
   assert.equal(await nextHandle.evaluate(el=>el.isConnected),true);
   await context.close();
 });

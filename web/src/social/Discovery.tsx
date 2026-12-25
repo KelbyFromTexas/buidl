@@ -18,7 +18,7 @@ function DiscoveryTile({game}: {game:DiscoveryCard}){
   const category=[game.genre&&genres[game.genre],...game.modes.map(m=>modes[m]),game.style&&styles[game.style]].filter(Boolean).join(' · ');
   return <article className="discovery-tile">
     <Link className="discovery-cover" href={playLink(game)} aria-label={'Open '+title} style={art(game.id)}>
-      {game.cover&&<img src={'/api/games/'+encodeURIComponent(game.id)+'/cover?v='+game.cover} alt="" loading="lazy"/>}
+      {(game.picture||game.cover)&&<img src={'/api/games/'+encodeURIComponent(game.id)+'/cover?v='+encodeURIComponent(game.picture??String(game.cover))} alt="" loading="lazy"/>}
       <span className={'discovery-live-badge'+(players>0?' is-live':'')}><i aria-hidden="true"/>{players>0?fmt(players)+' playing now':'No public players'}</span>
     </Link>
     <div className="discovery-card-body">
@@ -26,8 +26,8 @@ function DiscoveryTile({game}: {game:DiscoveryCard}){
       {game.blurb&&<p>{game.blurb}</p>}
       <small>{category||'Categories not specified'}</small>
       <div className="discovery-card-stat"><span>{fmt(recentAccounts)} recent social {recentAccounts===1?'account':'accounts'}</span><span>{fmt(game.likes)} {game.likes===1?'like':'likes'}</span><span>{fmt(rooms)} occupied public {rooms===1?'room':'rooms'}</span></div>
-      <p className="discovery-capacity">{game.access==='invite'?'Invitation-only game':'Up to '+fmt(game.maxPlayers)+' per room'}</p>
-      <Link className="button primary" href={playLink(game)}>{game.access==='invite'?'View game':players>0?'Join game':'Play game'} <span aria-hidden="true">↗</span></Link>
+      <p className="discovery-capacity">{game.access==='invite'?'Private rooms only · start your own room':'Up to '+fmt(game.maxPlayers)+' per room'}</p>
+      <Link className="button primary" href={playLink(game)}>{game.access==='invite'?'Play game':players>0?'Join game':'Play game'} <span aria-hidden="true">↗</span></Link>
     </div>
   </article>;
 }
@@ -69,7 +69,7 @@ export function SocialDiscovery(){
       <aside className="discovery-hero-side">
         <p className="discovery-eyebrow">HONEST SIGNALS</p>
         <h2>Real public rooms.</h2>
-        <p>Only connected players in public rooms on the current published version. Private games, private rooms, spectators and reconnect reservations are not counted.</p>
+        <p>Only connected players in public rooms on the current published version. Unlisted games, private rooms, spectators and reconnect reservations are not counted.</p>
         <small>Counts refresh about every 15 seconds while this page is visible. Recent social activity counts distinct accounts that interacted publicly over the last 24 hours.</small>
       </aside>
     </header>

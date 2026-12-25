@@ -20,3 +20,10 @@ test('large-world guidance opts in only for explicit map-scale goals',async()=>{
  let system='';await planSteps('Build an open world exploration game',async s=>(system=s,'["Local expedition","Distance travel"]'));
  assert.match(system,/Opt-in large-world construction/);
 });
+
+test('ordinary wishes preserve existing open-field streaming unless size is deliberately changed',()=>{
+ const code='export default {setup(world){world.largeWorld.build({areaSquareMiles:1000});}};';
+ const output=wishPrompt({code,history:[],wish:'Add a health bar'});
+ assert.match(output,/streamed world foundation/i);
+ assert.doesNotMatch(wishPrompt({code:'export default {};',history:[],wish:'Add a health bar'}),/streamed world foundation/i);
+});

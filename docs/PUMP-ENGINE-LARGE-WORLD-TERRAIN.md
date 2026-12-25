@@ -36,3 +36,11 @@ console.log(land.stats());
 ## Verification
 
 Terrain tests cover the exact bounded extent math, seeded deterministic distant height queries, finite boundaries, canonical fine triangle interpolation, matching edge normals and positions, multiple LODs, capped residency, disposal and identical distant revisits, primitive runtime movement across a chunk boundary and the finite edge. The default interior window is 151,040 authored terrain triangles including skirts, 88,153 vertices and at most 81 terrain meshes. This excludes regional props and all other renderer work. Browser and multiplayer evidence are separate: no 60-FPS, 1000-concurrent-player, or full-map-render claim is implied by the area capability.
+
+## Universal open field
+
+New projects created from the web start with `world.largeWorld.build({areaSquareMiles:1000,seed:1337,relief:0,baseHeight:0,appearance:"meadow",terrainBlend:{distance:120},surfaceTint:0xc2e0ae,vegetation:{rings:2,density:56,cellsPerUpdate:2},chunkMeters:256,detailStep:8,viewRings:2,chunksPerUpdate:2})`. The grid-snapped actual area is slightly below 1,000 square miles. Only 25 nearby terrain chunks can be resident with these settings. The base elevation is zero so existing editor placements, props and small game mechanics can be authored at ground level. Change relief and appearance deliberately if a design requires different terrain; legacy games keep their own stored code. The original reference templates remain for explicit developer API usage and tests, not the public creation picker.
+
+### Starter renderer compatibility
+
+The universal starter uses `world.largeWorld.openField()`: identical finite extent, analytic collision and terrain coordinates on both backends. Native WebGPU uses the shared material contract for sky and grass, while legacy WebGL enables the licensed layered terrain, atmosphere, cascades and contact-occlusion extension. Explicit shader-dependent games retain WebGL until those extensions have native ports.

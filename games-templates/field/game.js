@@ -65,14 +65,14 @@ export default {
   update(world) {
     const { pos, vel } = world.me;
     const far = Math.hypot(pos.x, pos.z);
-    if (far > EDGE) { // a soft, springy edge that says what it is
+    if (far > EDGE && !world.spectating) { // a soft, springy edge that says what it is
       const x = pos.x / far, z = pos.z / far;
       pos.x = x * EDGE;
       pos.z = z * EDGE;
       Object.assign(vel, { x: -x * 9, y: 4, z: -z * 9 });
       if (world.time - told > 5) { told = world.time; world.sound('jump'); world.hud.toast('Boing! That is the end of the field.'); }
     }
-    if (world.time > 12) world.hud.clear('hello');
+    if (world.spectating || world.time > 12) world.hud.clear('hello');
     else if (world.input.touch) world.hud.text('hello', 'Walk into the ball to kick it. Tap EMOTE to say hello', 'top');
     else world.hud.text('hello', 'Kick the ball around!  Say hello with 1-4', 'bottom');
   },

@@ -4,8 +4,9 @@ import { auth } from './auth.ts';
 import { navigate } from './router.tsx';
 import { uniqueProjects, publicWorlds } from './creator-state.ts';
 import { Modal } from './modal.tsx';
+import { startTour } from './tour-state.ts';
 
-type Command = { label: string; hint: string; to: string };
+type Command = { label: string; hint: string; to: string; tour?: boolean };
 const PAGES: Command[] = [
   { label: 'Discover games', hint: 'Live community', to: '/discover' },
   { label: 'Pump Engine home', hint: 'Page', to: '/' },
@@ -15,10 +16,12 @@ const PAGES: Command[] = [
   { label: 'Weekly jams and events', hint: 'Community', to: '/events' },
   { label: 'Create a new game', hint: 'Genie', to: '/create' },
   { label: 'Projects · My Games', hint: 'Page', to: '/games' },
+  { label: 'Forge: make 3D models, rigs and movements', hint: 'Page', to: '/forge' },
   { label: 'Built-in game mods', hint: 'Packs', to: '/packs' },
   { label: 'Packs marketplace', hint: 'Page', to: '/packs' },
   { label: 'Game development academy', hint: 'Learn', to: '/docs' },
   { label: 'Engine documentation reference', hint: 'Docs', to: '/docs?view=reference' },
+  { label: 'Show me how to make a game', hint: 'Tour', to: '/', tour: true },
   { label: 'Your profile', hint: 'Page', to: '/me' },
   { label: 'Outside tools and access keys', hint: 'Page', to: '/tools' },
 ];
@@ -80,6 +83,7 @@ export function CommandPalette({ open, onOpen, context = 'discover' }: { open: b
   const run = (c?: Command) => {
     if (!c) return;
     onOpen(false);
+    if (c.tour) startTour();
     navigate(c.to);
   };
   const onKey = (e: KeyboardEvent) => {

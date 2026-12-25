@@ -12,10 +12,32 @@ export type Wish = {
 const MAX_PER_GAME = 200;
 const MAX_OPEN_PER_USER = 20;
 
-/** A viewer may see a count and their own vote. */
-export function publicWish(w: Wish, viewer?: User | null) {
-  const { voters, ...rest } = w;
-  return { ...rest, votes: voters.length, voted: viewer ? voters.includes(viewer.id) : false };
+/** The social block predicate returns true if either account blocked the other. */
+export type FeedbackBlocked = (a: string, b: string) => boolean;
+
+/** The creator may still read and moderate suggestions, even from blocked
+ * players. Other signed-in viewers cannot see suggestions across a block.
+ * Anonymous public boards continue to display public feedback. */
+export function canSeeWish(w: Wish, viewerId: string | null, ownerId: string, blocked: FeedbackBlocked): boolean {
+  return viewerId === null || viewerId === ownerId || !blocked(viewerId, w.userId);
+}
+
+/** A block prohibits voting in either direction, including creator votes.
+ * Granted wishes are also closed to further votes. Anonymous readers can choose to sign in; the actual vote is always checked. */
+export function canVoteWish(w: Wish, viewerId: string | null, blocked: FeedbackBlocked): boolean {
+  return w.grantedVersion === undefined && (viewerId === null || !blocked(viewerId, w.userId));
+}
+
+/** Explicit public fields: never expose author account identifiers, voter
+ * lists, or internal rows. Only the legacy board gets its grant metadata. */
+export function publicWish(w: Wish, viewer: User | null, blocked: FeedbackBlocked) {
+  return { id: w.id, name: w.name, text: w.text, at: w.at, votes: w.voters.length,
+    voted: viewer ? w.voters.includes(viewer.id) : false, canVote: canVoteWish(w, viewer?.id ?? null, blocked) };
+}
+
+export function legacyWish(w: Wish, viewer: User | null, blocked: FeedbackBlocked) {
+  return { ...publicWish(w, viewer, blocked), gameId: w.gameId,
+    ...(w.grantedVersion === undefined ? {} : { grantedVersion: w.grantedVersion }) };
 }
 
 const selectWish = `SELECT w.*, (SELECT json_group_array(userId) FROM votes WHERE wish=w.id) voters FROM wishes w`;
@@ -64,8 +86,13 @@ function update(w: Wish, change: (db: DatabaseSync) => void): Wish {
   });
 }
 
-export async function vote(w: Wish, user: User): Promise<Wish> {
-  return update(w, (db) => db.prepare('INSERT INTO votes VALUES (?,?) ON CONFLICT DO NOTHING').run(w.id, user.id));
+export async function vote(w: Wish, user: User, blocked: FeedbackBlocked): Promise<Wish> {
+  // Check in the canonical mutation so callers cannot accidentally bypass the
+  // shared rule. Re-read the stored author rather than trusting caller data.
+  return update(w, (db) => {
+    if (!canVoteWish(get(db, w.id)!, user.id, blocked)) throw new HttpError(403, 'Feedback vote unavailable');
+    db.prepare('INSERT INTO votes VALUES (?,?) ON CONFLICT DO NOTHING').run(w.id, user.id);
+  });
 }
 export async function markGranted(w: Wish, version: number): Promise<Wish> {
   return update(w, (db) => db.prepare('UPDATE wishes SET grantedVersion=? WHERE id=?').run(version, w.id));

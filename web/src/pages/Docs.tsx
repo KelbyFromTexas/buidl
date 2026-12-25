@@ -1,6 +1,8 @@
 import { useEffect, useState, lazy, Suspense, type ReactNode } from 'react';
 import '../sitewide-docs-tools.css';
-import { Link, useSearch } from '../router.tsx';
+import { FreeWishes } from '../FreeWishes.tsx';
+import { Link, navigate, useSearch } from '../router.tsx';
+import { startTour } from '../tour-state.ts';
 const Academy = lazy(() => import('../learn/Academy.tsx').then(m => ({default:m.Academy})));
 import { GenreModsCatalog } from '../GenreModsCatalog.tsx';
 
@@ -12,14 +14,14 @@ const PARTS: [string, string, ReactNode][] = [
     <p>BUIDL is a place to make 3D multiplayer games in the browser. You start in an open field with a genie beside you, tell her what you want, and the game changes. Friends join with a link. Nobody installs anything.</p>
     <p>A game can also have a token. Launching one is optional. When people trade it, part of the fee goes back into the game.</p>
     <ol>
-      <li><Link href="/create">Start a game</Link> as a guest, by email or with a Solana wallet.</li>
+      <li><Link href="/create">Start a game</Link> as a guest, with Google or email, or with a Solana wallet.</li>
       <li>Shape it: ask the genie, edit the world by hand, or write code.</li>
       <li>Publish it and share the link.</li>
       <li>If you like, launch its token from the studio.</li>
     </ol>
   </>],
   ['account', 'Accounts and wallets', <>
-    <p>A guest account lives in your browser. If you sign out of it, its games cannot be recovered, so add a wallet or an email first if you want to keep them.</p>
+    <p>You can start without signing in, and make one wish; sign in to make more. A guest account lives in your browser. If you sign out of it, its games cannot be recovered, so add a wallet, Google or an email first if you want to keep them.</p>
     <p>Any Solana browser wallet can sign in. You sign a sentence that names this site; that costs nothing and moves nothing. An account can hold up to 5 wallets.</p>
     <p>BUIDL never holds your wallet’s key. Every payment, launch and trade is shown to you first, outside the game’s own window, and happens only when you approve it in your wallet.</p>
     <p><strong>Never type a seed phrase into a game.</strong> Neither BUIDL nor a game on it ever needs one.</p>
@@ -32,18 +34,20 @@ const PARTS: [string, string, ReactNode][] = [
       <li>She never signs anything, never holds money and cannot launch or trade a token.</li>
     </ul>
     <p>Her work is paid for from daily wishes or from the game’s own budget. Bigger wishes use more of a budget than small ones. Wishes are open to a limited group for now; everything you can do by hand is open to everybody.</p>
+    <FreeWishes />
   </>],
   ['genre-mods', 'Genre mod library', <><p>Find all built-in gameplay foundations in the <Link href="/packs">Packs marketplace</Link>, choose a starter bundle, and bring it into Create.</p><GenreModsCatalog/></>],
   ['realistic-graphics', 'Premium 3D graphics', <>
-    <p>Start with the <Link href="/create?template=underground-facility">underground facility</Link> to explore realistic interior materials, lighting and an actual playable objective. No AI request is needed to use a starter world.</p>
+    <p>Every new project starts in the open field. Build an underground facility with the interior material and lighting APIs; the facility reference remains available in the developer source. No AI request is needed to create a world.</p>
     <p>The built-in curated library includes openly licensed industrial models and damaged-concrete PBR maps. Game code can use <code>world.curated.list()</code> to inspect the available assets, and loads them only when they are requested. The runtime uses local, pinned asset files, not a paid asset-generation service.</p>
     <p>Use the same art direction and gameplay on every device, with adaptive rendering on weaker displays. Genie should match the requested genre and visual style rather than force photorealism into every game. New full-game builds receive a gameplay and visual QA pass; failed candidates keep the previous working game.</p>
   </>],
   ['large-worlds', 'Large playable worlds', <>
-    <p>The opt-in large-world terrain system supports up to 1,000 square miles of procedural geography. Existing compact games stay small. Play <Link href="/create?template=expedition-world">Far Meridian</Link> to travel between distant survey stations.</p>
+    <p>New projects start with up to 1,000 square miles of streamed geography. Existing compact games stay small. The Far Meridian developer reference illustrates distant survey-station travel; build your own from the <Link href="/create?mode=manual">open field</Link>.</p>
     <p>Only nearby terrain and region props stream into the scene. Coordinates remain absolute, collision is independent of graphics quality, and distant local visuals can be culled without losing room state. Large-world character movement is supported; full-map rigid-body terrain and larger multiplayer seat counts are not.</p>
   </>],
   ['studio', 'The studio', <>
+    <p>The studio is your game, on the whole screen. Type a wish on the line at the bottom (press Enter in the game to get there) and the genie answers above her head. Everything else is behind the <b>⋯</b> button beside it:</p>
     <dl>
       <dt>Edit world</dt><dd>Place, move and change things by hand.</dd>
       <dt>Library</dt><dd>Your models, pictures, sounds and features.</dd>
@@ -192,6 +196,7 @@ function DocsReference() {
           <p className="sitewide-guide-kicker"><span aria-hidden="true" /> BUIDL / Documentation</p>
           <h1>How BUIDL works</h1>
           <p className="sitewide-guide-lead">A guide to building worlds, playing together, publishing, outside tools and understanding tokens and safety.</p>
+          <p><button type="button" className="primary" onClick={() => { startTour(); navigate('/'); }}>Show me how to make a game</button></p>
           <div className="sitewide-guide-index" aria-hidden="true"><span>01 / Create</span><span>02 / Explore</span><span>03 / Understand</span></div>
         </header>
         {PARTS.map(([id, title, body], index) => (

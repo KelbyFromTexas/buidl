@@ -11,6 +11,7 @@ import { after, before, describe, test } from 'node:test';
 import { launchChrome } from '../genie/browser.ts';
 import type { Browser, Frame, Page } from 'playwright-core';
 import { NO_POINTER_LOCK } from '../genie/test-game.ts';
+import { openMenu, pick } from './studio-menu.ts';
 import { startServers } from '../server/app.ts';
 import * as store from '../server/store.ts';
 import type { GenieModule } from '../server/wish.ts';
@@ -108,14 +109,10 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     await page.getByRole('button', { name: 'Play as guest' }).click();
   };
   const publish = async (page:Page,version:number) => {
-    await page.getByRole('button',{name:'Test it',exact:true}).click();
-    await page.getByRole('button',{name:`Run v${version}`,exact:true}).click();
-    await page.getByRole('heading',{name:`Passed · v${version}`,exact:true}).waitFor();
-    await page.getByRole('button',{name:'Return to game',exact:true}).click();
-    await page.getByRole('button',{name:'Publish',exact:true}).click();
-    await page.getByLabel('I reviewed this exact playable revision.').check();
-    await page.getByRole('button',{name:`Publish v${version}`,exact:true}).click();
-    await page.getByRole('button',{name:'Published',exact:true}).waitFor();
+    await pick(page,'Publish');
+    await page.getByRole('button',{name:`Test and publish v${version}`,exact:true}).click();
+    await (await openMenu(page)).getByRole('button',{name:'Published',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
   };
 
   let owner: Page;
@@ -125,12 +122,13 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
 
   test('guest creates a colossus game and sees it in the sandboxed frame', async () => {
     owner = await open();
-    await owner.goto(s.appOrigin);
-    await owner.getByRole('link', { name: /Colossus/ }).first().click();
-    await owner.getByRole('button', { name: 'Create world', exact: true }).click();
-    await guestSignIn(owner, 'Owner');
-    await owner.waitForURL(/\/g\/[a-z0-9]{10}$/);
-    id = owner.url().split('/').pop()!;
+    // Legacy games remain supported through the developer API; the public Create
+    // flow now always starts from the open field (covered in creator-browser).
+    const guest=await fetch(s.appOrigin+'/api/guest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Owner'})}).then(r=>r.json());
+    const created=await fetch(s.appOrigin+'/api/games',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+guest.token},body:JSON.stringify({title:'Colossus',template:'colossus'})}).then(async r=>{assert.ok(r.ok);return r.json();});
+    id=created.id;
+    await owner.context().addInitScript(({origin,session})=>{if(location.origin===origin)localStorage.setItem('genie.session',JSON.stringify(session));},{origin:s.appOrigin,session:{mode:'guest',token:guest.token,user:guest.user}});
+    await owner.goto(s.appOrigin+'/g/'+id);
     const frame = await running(owner);
     assert.equal(await owner.locator('.frame iframe').getAttribute('sandbox'), 'allow-scripts allow-pointer-lock');
     await until(owner, 'boss bar', async () => (await bossPercent(frame)) === 100);
@@ -169,14 +167,18 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
 
   test('wish, undo and publish in the studio', async () => {
     await owner.getByRole('textbox', { name: 'Your wish' }).fill('a tower');
+    await pick(owner,'Wishes');
+    const review = owner.getByLabel('Review proposed code before applying');
+    assert.equal(await review.isChecked(), false, 'wishes apply directly unless the maker asks to review them');
+    await review.check();
     await owner.getByRole('button', { name: 'Wish', exact: true }).click();
-    await owner.getByRole('button',{name:'Review changes',exact:true}).click();
-    await owner.getByRole('button',{name:'Apply candidate',exact:true}).click();
+    await owner.getByRole('button',{name:'See what changes',exact:true}).click();
+    await owner.getByRole('button',{name:'Use these changes',exact:true}).click();
     await owner.getByText('done: a tower',{exact:true}).first().waitFor();
     assert.equal(await owner.evaluate(() => !!((globalThis as any).pwned || document.querySelector('.said img'))), false);
     await until(owner, 'wish visible in the game', async () => (await (await running(owner)).getByText('GRANTED a tower').count()) === 1);
 
-    await owner.getByRole('button', { name: 'History' }).click();
+    await pick(owner,'History');
     await owner.getByRole('button', { name: 'Restore as new' }).last().click();
     await owner.locator('.history li.current').getByText(/^v3 ·/).waitFor();
     assert.equal(await store.readCode(id,3),await store.readCode(id,1));
@@ -188,27 +190,51 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
   });
 
   test('wish board: pitch, vote, grant, publish', async () => {
-    await friend.getByRole('button', { name: 'Wishes' }).click();
-    await friend.getByPlaceholder('Pitch a wish for this game').fill('make it snow');
-    await friend.getByRole('button', { name: 'Pitch' }).click();
+    // a public game's players pitch on its feedback board; the same wishes reach the owner's Wish board
+    const feedback = friend.getByRole('region', { name: 'Creator and player community' });
+    const pitched = feedback.getByRole('listitem').filter({ hasText: 'make it snow' });
+    await friend.getByRole('button', { name: 'More', exact: true }).click();
+    await friend.getByRole('button', { name: 'Feedback', exact: true }).click();
+    await feedback.getByLabel('Suggest an improvement').fill('make it snow');
+    await feedback.getByRole('button', { name: 'Post feedback' }).click();
     await guestSignIn(friend, 'Friend');
-    await friend.getByText('make it snow').waitFor();
-    await friend.getByRole('button', { name: /^Vote/ }).click();
-    await friend.locator('.vote[aria-pressed=true]').waitFor();
+    await pitched.getByText('make it snow').waitFor();
+    await pitched.getByText('Open', { exact: true }).waitFor();
+    await pitched.getByRole('button', { name: /^Vote/ }).click();
+    await pitched.locator('button[aria-pressed=true]').waitFor();
 
-    await owner.getByLabel('Project tools').selectOption('board');
+    await pick(owner,'Wish board');
     await owner.getByRole('button', { name: 'Grant' }).click();
-    await owner.getByText('done: make it snow',{exact:true}).first().waitFor();
+    await owner.locator('.wish-answer').filter({ hasText: 'done: make it snow' }).waitFor(); // the page has her answer
+    await until(owner, 'she points at it in the game', async () => (await (await running(owner)).locator('#genie').innerText()).includes('Done! Have a look.'));
     await owner.locator('.board li.granted').waitFor();
     await owner.getByRole('button',{name:'Return to game',exact:true}).click();
     await publish(owner,4);
 
     await friend.reload();
+    await friend.getByRole('button', { name: 'Play the new version' }).click(); // the link was for v1
     await until(friend, 'granted wish is live', async () => (await (await running(friend)).getByText('GRANTED make it snow').count()) === 1);
+    await friend.getByRole('button', { name: 'More', exact: true }).click();
+    await friend.getByRole('button', { name: 'Feedback', exact: true }).click();
+    await pitched.getByText('Released', { exact: true }).waitFor(); // the player hears that it was granted
+    assert.equal(await pitched.getByRole('button', { name: /^Vote/ }).isDisabled(), true, 'a granted wish takes no more votes');
   });
 
   test('remix opens the friend\'s own copy; the original stays the owner\'s', async () => {
-    await friend.getByRole('button', { name: 'Remix' }).click();
+    // a new game cannot be remixed until its owner says so
+    const remix = friend.getByRole('button', { name: 'Remix', exact: true });
+    await friend.getByRole('button', { name: 'More', exact: true }).click();
+    await friend.getByRole('button', { name: 'Feedback', exact: true }).waitFor();
+    assert.equal(await remix.count(), 0);
+    await pick(owner, 'Community');
+    const allow = owner.getByRole('region', { name: 'Creator and player community' }).getByLabel('Allow players to remix');
+    assert.equal(await allow.isChecked(), false);
+    await allow.click();
+    await until(owner, 'remixing allowed', async () => (await store.getGame(id))!.remixAllowed === true);
+    await until(owner, 'the box is ticked', () => allow.isChecked());
+    await friend.reload();
+    await friend.getByRole('button', { name: 'More', exact: true }).click();
+    await remix.click();
     await friend.waitForURL((u) => u.pathname.startsWith('/g/') && !u.pathname.endsWith(id));
     const frame = await running(friend);
     await until(friend, 'remixed code', async () => (await frame.getByText('GRANTED make it snow').count()) === 1);
@@ -225,8 +251,8 @@ describe('end to end', { skip, timeout: 240_000 }, () => {
     const sent: string[] = [];
     page.on('request', (r) => { if (r.url().endsWith('/wish')) sent.push(r.url()); });
     await page.getByRole('button', { name: 'Fix this' }).click();
-    const text = await page.getByRole('button',{name:'Diagnostic ×',exact:true}).getAttribute('title') ?? '';
-    assert.match(await page.getByRole('textbox', { name: 'Your wish' }).inputValue(),/Fix the attached runtime error/);
+    const text = await page.getByRole('button',{name:'Remove the error from this wish',exact:true}).getAttribute('title') ?? '';
+    assert.match(await page.getByRole('textbox', { name: 'Your wish' }).inputValue(),/Fix the problem I attached/);
     assert.match(text, /<error_output>\n.*kaboom C:\/secret\.txt[\s\S]*<\/error_output>$/);
     assert.ok(!text.includes('?k='), 'the draft key stays out of the wish');
     await page.waitForTimeout(500);

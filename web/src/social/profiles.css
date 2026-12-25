@@ -59,3 +59,27 @@
 @media(max-width:800px){.sp-layout{grid-template-columns:minmax(0,1fr)}.sp-hero-seal{font-size:.68rem;min-width:75px;min-height:75px;padding:.5rem}}
 @media(max-width:420px){.sp-hero{align-items:flex-start}.sp-hero-seal{display:none}.sp-search>div{gap:.3rem}.sp-search button{padding-inline:.65rem}.sp-layout{gap:.75rem}.sp-panel{padding:.8rem}}
 @media(prefers-reduced-motion:reduce){.sp-page *{scroll-behavior:auto!important;transition:none!important}}
+
+.sp-v2 .sp-hero {background:linear-gradient(110deg,#111e2b,#183c42 100%);border-color:#3d626a;}
+.sp-v2 .sp-hero-actions {display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem;}
+.sp-v2 .sp-hero-actions a {display:inline-flex;align-items:center;min-height:44px;text-align:center;white-space:normal;}
+.sp-v2 .sp-avatar {overflow:hidden;background:#192b36;box-shadow:inset 0 0 8px #09131b;}
+.sp-v2 .sp-avatar svg {width:100%;height:100%;transform:scale(1.48) translateY(15%);}
+.sp-v2 .sp-profile-feature {border-top-color:#5f9b8f;background:linear-gradient(145deg,#142a35,#10202a 45%);}
+.sp-v2 .sp-player-feature {padding:1rem;border:1px solid #395963;background:radial-gradient(ellipse at 10% 20%,#294d53,#112331 65%);border-radius:.8rem;}
+.sp-v2 .sp-profile-portrait {width:clamp(78px,12vw,125px);height:clamp(115px,15vw,168px);flex:none;display:grid;place-items:center;border:1px solid #4d7375;border-radius:.6rem;background:#101f2b;}
+.sp-v2 .sp-profile-portrait svg {height:100%;width:100%;padding:5px;}
+.sp-v2 .sp-player-feature h3 {font-size:clamp(1.5rem,3.5vw,2.45rem);line-height:1.1;letter-spacing:-.045em;overflow-wrap:anywhere;}
+.sp-v2 .sp-player-feature .sp-kicker {color:#87ddca;}
+.sp-v2 .sp-profile-nav {display:flex;flex-wrap:wrap;gap:5px;margin-top:1rem;background:#0b1723;border:1px solid #35525c;border-radius:.65rem;padding:.4rem;}
+.sp-v2 .sp-profile-nav a {display:flex;align-items:center;min-height:44px;padding:.5rem .75rem;border:1px solid transparent;border-radius:.45rem;text-decoration:none!important;font-size:.9rem;font-weight:600;}
+.sp-v2 .sp-profile-nav a:is(:hover,:focus-visible) {border-color:#529b8b;background:#193b3a;}
+.sp-v2 .sp-public-modules {display:grid;gap:1rem;min-width:0;margin-top:1rem;}
+.sp-v2 .sp-public-modules > div {min-width:0;scroll-margin-top:90px;}
+@media (max-width:550px){
+  .sp-v2 .sp-profile-portrait {width:70px;height:105px;}
+  .sp-v2 .sp-player-feature {gap:.65rem;align-items:flex-start;flex-wrap:wrap;padding:.75rem;}
+  .sp-v2 .sp-player-feature > .sp-badge {margin-left:0;align-self:flex-start;}
+  .sp-v2 .sp-player-feature > div:nth-child(2){flex:1;min-width:110px;}
+  .sp-v2 .sp-profile-nav a {padding:.45rem;flex:1;justify-content:center;}
+}

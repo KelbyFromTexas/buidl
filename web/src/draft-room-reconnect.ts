@@ -27,6 +27,9 @@ export class DraftRoomReconnect {
       : ['genie.room.v1'];
   }
 
+  /** A receipt kept over a reload of this tab: the first connection asks for that place back. */
+  resumeWith(token: string): void { if (VALID_RESUME.test(token)) this.#token = token; }
+
   welcome(token: unknown): void {
     // The server rotates the bearer on admission. Don't keep an old one if
     // a spectator or older server doesn't provide a valid replacement.

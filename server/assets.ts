@@ -5,11 +5,12 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.ts';
 import { dataDir, readJson, withLock, writeAtomic } from './files.ts';
+import { checkModel, type ModelFacts } from './model-check.ts';
 import { cleanText } from './store.ts';
 
 export type Kind = 'model' | 'picture' | 'sound';
-export type Asset = { id: string; name: string; kind: Kind; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string };
-type Facts = { ext: string; kind: Kind } & Pick<Asset, 'clips' | 'triangles' | 'width' | 'height'>;
+export type Asset = { id: string; name: string; kind: Kind; size: number; at: number; clips?: string[]; triangles?: number; width?: number; height?: number; made?: string } & Partial<ModelFacts>;
+type Facts = { ext: string; kind: Kind } & Pick<Asset, 'clips' | 'triangles' | 'width' | 'height' | keyof ModelFacts>;
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_OWNED = 300;
@@ -75,8 +76,12 @@ function model(b: Buffer): Facts {
     const from = end + 8 + (Number(view?.byteOffset) || 0);
     if (!view || !picture(b.subarray(from, from + Number(view.byteLength)))) throw bad('A texture in the model is not a PNG, JPEG or WebP');
   }
+  if (end + 8 > b.length || b.toString('latin1', end + 4, end + 7) !== 'BIN') throw broken;
+  let facts: ModelFacts;
+  try { facts = checkModel(j, b.subarray(end + 8, end + 8 + b.readUInt32LE(end)), (why) => bad(`That .glb file is damaged: ${why}`)); }
+  catch (e) { throw e instanceof HttpError ? e : broken; }
   const clips = list(j.animations).slice(0, 40).map((a, i) => cleanText(String(a?.name ?? '').split('|').find((p) => p && !/^(armature|rig|root|scene|base ?layer)$/i.test(p)), 40) || `clip ${i + 1}`);
-  return { ext: 'glb', kind: 'model', triangles, ...(clips.length ? { clips } : {}) };
+  return { ext: 'glb', kind: 'model', triangles, ...facts, ...(clips.length ? { clips } : {}) };
 }
 
 /** What a file really is, by its bytes: its name and the type the browser claims are never trusted. */
@@ -118,6 +123,21 @@ export async function addAsset(userId: string, name: unknown, bytes: Buffer, mad
     await writeAtomic(libraryFile(userId), JSON.stringify([asset, ...all]));
     return asset;
   });
+}
+
+const older = new Map<string, Promise<Partial<ModelFacts>>>();
+/** Adds the measures to models that came in before models were measured, a few at a time. */
+export function withFacts(all: Asset[], most = 8): Promise<Asset[]> {
+  return Promise.all(all.map(async (a) => {
+    if (a.kind !== 'model' || a.metres) return a;
+    if (!older.has(a.id)) {
+      if (most-- <= 0) return a;
+      if (older.size > 5000) older.clear();
+      // what was let in stays usable, even if it would be refused today
+      older.set(a.id, readAsset(a.id).then((b) => { if (!b) return {}; const { metres, bones, skeleton, turn, lies, notes } = inspectFile(b); return { metres, bones, skeleton, turn, lies, notes }; }).catch(() => ({})));
+    }
+    return { ...a, ...await older.get(a.id)! };
+  }));
 }
 
 /** Puts files the server already holds into another library. Returns the ones that were new to it. */

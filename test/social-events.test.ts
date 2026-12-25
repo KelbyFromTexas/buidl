@@ -16,7 +16,7 @@ function fixture(db:DatabaseSync){
   const activities:string[]=[];
   const deps:SocialDeps={db,getGame:async id=>games.find(g=>g.id===id)??null,listGames:async()=>games,snapshot:()=>[] as never,publicActivity:()=>new Map(),recentActivity:()=>new Map(),recordActivity:(g,u)=>{activities.push(g+':'+u)},blocked:(a,b)=>block&&a!==b&&[a,b].includes('alice'),contactable:()=>true};
   const service=createEvents(deps,()=>now);
-  const call=async(method:string,route='',user:string|null='alice',body:Record<string,unknown>={})=>(await service.handle({method,parts:route?route.split('/'):[],query:new URLSearchParams(),user:user?{id:user,name:user}:null,body:async()=>body})).body as any;
+  const call=async(method:string,route='',user:string|null='alice',body:Record<string,unknown>={},query='')=>(await service.handle({method,parts:route?route.split('/'):[],query:new URLSearchParams(query),user:user?{id:user,name:user}:null,body:async()=>body})).body as any;
   return {call,games,activities,setTime:(n:number)=>{now=n},block:()=>{block=true}};
 }
 test('UTC Monday rollover deterministic, no mutation of closed jam',async()=>{
@@ -68,9 +68,67 @@ test('host bounds, RSVP cap and idempotency, owner cancellation and persistent s
     assert.equal((await f.call('GET','','bob')).sessions[0].rsvps,2);
     await f.call('POST','sessions/'+id+'/leave','bob');await f.call('POST',rsvp,'dan');
     await f.call('POST','sessions/'+id+'/cancel','alice');
-    assert.equal((await f.call('GET','','alice')).sessions[0].cancelled,true);
-    assert.equal((await f.call('GET','','dan')).sessions[0].cancelled,true);
+    assert.equal((await f.call('GET','','alice')).history[0].cancelled,true);
+    assert.equal((await f.call('GET','','dan')).history[0].cancelled,true);
     assert.equal((await f.call('GET','','eve')).sessions.length,0);
     await assert.rejects(f.call('POST',rsvp,'bob'),{status:409});
   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('sessions become unavailable when the world switches to private rooms, unlisted or unpublished; owner and RSVP holder keep controls only',async()=>{
+  const db=new DatabaseSync(':memory:');try{
+    const f=fixture(db);
+    const body={game:'one',title:'Public session',description:'Meet at the regular game page.',start:monday+3600_000,end:monday+7200_000,capacity:4};
+    const {id}=await f.call('POST','sessions','alice',body);
+    await f.call('POST','sessions/'+id+'/rsvp','bob');
+    assert.equal((await f.call('GET','','carol')).sessions[0].available,true);
+    f.games[0]!.hosting={access:'invite',maxPlayers:4};
+    assert.equal((await f.call('GET','','carol')).sessions.length,0);
+    for(const person of ['alice','bob']){
+      const s=(await f.call('GET','',person)).sessions[0];
+      assert.equal(s.available,false);assert.match(s.unavailableReason,/private rooms only/);
+      assert.equal(s.owned,person==='alice');assert.equal(s.joined,person==='bob');
+    }
+    await assert.rejects(f.call('POST','sessions/'+id+'/rsvp','carol'),{status:404});
+    f.games[0]!.unlisted=true;
+    f.games[0]!.title='Private newer game title';
+    for(const person of ['alice','bob']){
+      const s=(await f.call('GET','',person)).sessions[0];
+      assert.equal(s.available,false);assert.match(s.unavailableReason,/no longer publicly listed/);
+      assert.equal(s.game,null);assert.doesNotMatch(JSON.stringify(s),/Private newer game title/);
+    }
+    f.games[0]!.unlisted=false;f.games[0]!.live=null;
+    assert.equal((await f.call('GET','','bob')).sessions[0].game,null);
+    await f.call('POST','sessions/'+id+'/cancel','alice');
+    assert.equal((await f.call('GET','','bob')).sessions.length,0);
+    assert.equal((await f.call('GET','','bob')).history[0].cancelled,true);
+    await f.call('POST','sessions/'+id+'/leave','bob');
+    assert.equal((await f.call('GET','','bob')).history.length,0);
+  }finally{db.close();}
+});
+
+test('active events cannot be displaced by cancelled history, which is bounded and separately paginated',async()=>{
+  const db=new DatabaseSync(':memory:');try{
+    const f=fixture(db);
+    const insert=db.prepare('INSERT INTO social_sessions VALUES(?,?,?,?,?,?,?,?,?,?)');
+    for(let i=0;i<200;i++)insert.run('cancelled-'+i,'alice','one','Cancelled event','',monday+120_000+i,monday+800_000+i,4,1,monday);
+    insert.run('active','alice','one','Active event','',monday+900_000,monday+1800_000,4,0,monday);
+    insert.run('old','alice','one','Expired history','',monday-100*day,monday-99*day,4,1,monday-100*day);
+    const owner=await f.call('GET','','alice'),visitor=await f.call('GET','','bob');
+    assert.deepEqual(owner.sessions.map((s:any)=>s.id),['active']);
+    assert.deepEqual(visitor.sessions.map((s:any)=>s.id),['active']);
+    assert.equal(owner.history.length,25);assert.equal(owner.historyNextOffset,25);
+    assert.equal(visitor.history.length,0);assert.equal(visitor.historyNextOffset,null);
+    const page2=await f.call('GET','','alice',{},'historyOffset=25');
+    assert.equal(page2.history.length,25);assert.equal(page2.historyNextOffset,50);
+    assert.equal(page2.history.some((s:any)=>owner.history.some((r:any)=>r.id===s.id)),false);
+    const last=await f.call('GET','','alice',{},'historyOffset=175');
+    assert.equal(last.history.length,25);assert.equal(last.historyNextOffset,null);
+    assert.equal(last.history.some((s:any)=>s.id==='old'),false);
+    await assert.rejects(f.call('GET','','alice',{},'historyOffset=10001'),{status:400});
+    await assert.rejects(f.call('GET','','alice',{},'historyOffset=-1'),{status:400});
+    await f.call('POST','sessions/active/cancel','alice');
+    assert.equal((await f.call('GET','','alice')).sessions.length,0);
+  }finally{db.close();}
 });

@@ -4,8 +4,10 @@ export function wantsLargeWorld(goal:string):boolean{
   // User wish only, not diagnostic payloads appended by the service.
   return largeWorldIntent.test(goal.split(/\n\s*<(?:(?:error|selected|context|constraint|editor)_)/i)[0]!.slice(0,2000));
 }
-export function largeWorldGuidance(goal:string):string{
-  if(!wantsLargeWorld(goal))return '';
+export function largeWorldGuidance(goal:string,code=''):string{
+  const existing=/\.largeWorld\s*\.build\s*\(/.test(code);
+  if(!wantsLargeWorld(goal)&&!existing)return '';
+  if(existing&&!wantsLargeWorld(goal))return '## Existing streamed world foundation\n- New projects start in a bounded, almost 1,000-square-mile open field. Preserve its streamed terrain and absolute coordinate system for unrelated edits. Build a small complete gameplay slice around the spawn point first; the full world is available for expansion, not a requirement to fill it with props or missions. Only replace or intentionally restrict that world when the requested game design requires it. Avoid a second overlapping terrain mesh.\n- Keep local rendering and regional object work bounded across devices; validate actual gameplay and do not imply fully authored geography or unlimited concurrent players.';
   return `## Opt-in large-world construction
 - Only expand the world when explicitly requested; retain an existing map's size and art for unrelated changes. The supported maximum is exactly 1,000 square miles of area (about 50.89 km per side for a square), not 1,000 miles in width. Grid snapping can make the realized area slightly smaller; report the actual bounds. Do not claim an infinite world, 1,000 fully authored square miles, or massive concurrent-player support.
 - Use the engine's documented deterministic chunk-streamed terrain and regional decoration APIs, with a seeded geographic identity. Never instantiate a giant all-at-once mesh/grid or every prop/entity across the full area. Build terrain, collision, detail and interactions only as needed in bounded local regions; avoid one timer per distant object.

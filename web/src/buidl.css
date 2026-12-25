@@ -181,9 +181,9 @@ button.card:hover:not(:disabled) { background: none; border-color: transparent; 
   .shell nav a { min-height: var(--control-compact); padding: 0 var(--space-2); }
   .finder { display: inline-flex; }
   .finder kbd { display: none; }
-  .finder::before { content: 'Find'; }
 }
 @media (max-width: 760px) {
+  .finder::before { content: 'Find'; }
   .hero > img { height: 240px; object-position: center; }
   .hero-copy, .hero.featured .hero-copy { margin-top: -28px; }
   .rows .art { width: 96px; }

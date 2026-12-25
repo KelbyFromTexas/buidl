@@ -266,3 +266,18 @@ test('owner cancellation of an active automatic roadmap aborts only its exact ru
   assert.equal(receipts.json.find((r:any)=>r.id===running.stages[0].runId)?.status,'cancelled');
   await sleep(250);assert.equal(calls,1);
 });
+
+test('free-wish pool access cannot authorize a detached owner-funded roadmap', {timeout:35_000}, async t=>{
+  let calls=0;
+  const f=await fixture(t,{genieMode:()=> 'api',async grantWish(o){calls++;return{code:o.code,summary:'Unexpected call'};}},{mainGame:'maingame01',wishers:['w_boss']});
+  const owner=await f.guest('Pool guest'),game=await f.project(owner.token),base='games/'+game.id;
+  await f.fund(base,owner.token);
+  const proposed=await f.call(base+'/studio/roadmap',owner.token,draft(1,'automatic'));
+  assert.equal(proposed.status,201,proposed.text);
+  const action=await f.call(base+'/studio/roadmap/'+proposed.json.id+'/action',owner.token,{revision:proposed.json.revision,action:'approve'});
+  assert.equal(action.status,403,action.text);
+  await sleep(200);
+  assert.equal(calls,0);
+  assert.equal((await f.call(base+'/budget',owner.token)).json.held,'0');
+  assert.equal((await f.call('pool',owner.token)).json.used,'0');
+});

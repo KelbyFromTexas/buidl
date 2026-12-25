@@ -13,7 +13,7 @@ import type { User } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { dataDir, isId, newId, readJson, withLock, writeAtomic } from './files.ts';
 import { findSecret } from './secrets.ts';
-import { cleanText, getGame, readCode, saveVersion, setUses } from './store.ts';
+import { cleanText, getGame, packAncestor, readCode, readPackHistory, readPackRelease, saveVersion, writePackHistory } from './store.ts';
 import type { Game, Use } from './store.ts';
 import { checkSyntax } from './syntax.ts';
 
@@ -174,16 +174,104 @@ export async function getPack(user: User, id: string, game: Game | null, seen?: 
   return { pack, version };
 }
 
-/** Works out which packs a version really uses and writes that on the game, for its credits and shares. */
-export async function settle(game: Game, version: number): Promise<Use[]> {
-  const code = await readCode(game.id, version);
-  const names = new Set(findAddons(code).map((a) => a.name));
+/** Attribution lists only exact referenced items, not unrelated contents of
+ * a pack. Asset ids contain a dot; add-on names use the engine parser. */
+function referencedUses(known: Use[], code: string): Use[] {
+  const names = new Set(findAddons(code).map(a => a.name));
+  return known.flatMap(use => {
+    const items = [...new Set(use.items.filter(i => i.includes('.') ? code.includes(i) : names.has(i)))];
+    return items.length ? [{ ...snapshot(use), items }] : [];
+  });
+}
+const snapshot = ({ pack, title, by, license, share, items }: Use): Use => ({ pack, title, by, license, share, items: [...items] });
+/** Preserve separate terms in private history; a pack can travel through remix
+ * copies and also be separately acquired under different terms. */
+function compactHistory(records: Use[]): Use[] {
+  const same = new Map<string, Use>();
+  for (const use of records) {
+    const key = JSON.stringify([use.pack, use.title, use.by, use.license, use.share]);
+    const old = same.get(key);
+    if (old) old.items = [...new Set([...old.items, ...use.items])];
+    else same.set(key, snapshot(use));
+  }
+  return [...same.values()];
+}
+const restriction = (license: string) => license === 'CC0-1.0' ? 0 : license === 'CC-BY-4.0' ? 1 : 2;
+/** One public credit/share per pack. If active items carry differing terms,
+ * preserve stricter restrictions and count the share once. */
+function releaseCredits(records: Use[]): Use[] {
+  const known = new Map<string, Use>();
+  for (const use of records) {
+    const old = known.get(use.pack);
+    if (!old) { known.set(use.pack, snapshot(use)); continue; }
+    if (restriction(use.license) > restriction(old.license)) old.license = use.license;
+    old.share = Math.max(old.share, use.share);
+    old.items = [...new Set([...old.items, ...use.items])];
+  }
+  return [...known.values()];
+}
+/** Legacy remixes have only release-specific uses, possibly already erased by
+ * a release removing the items. Recover recorded snapshots from the original
+ * copy and ancestor metadata, including archived ancestors. Never consult
+ * today's marketplace license: lost historical terms are unknowable. */
+async function recoverLegacy(game: Game, history: Use[] | null, seed: string | null,
+  seen: Set<string> = new Set()): Promise<Use[]> {
+  if (history !== null) return history;
   const got = await readGot(game.ownerId);
-  const known = new Map<string, Use>((game.uses ?? []).map((u) => [u.pack, u])); // a remix brings its own
-  for (const { pack, title, by, license, share, items } of Object.values(got)) known.set(pack, { pack, title, by, license, share, items: [...new Set([...items, ...(known.get(pack)?.items ?? [])])] });
-  const uses = [...known.values()].filter((u) => u.items.some((i) => (i.includes('.') ? code.includes(i) : names.has(i)))); // an asset id has a dot
-  await setUses(game.id, uses);
-  return uses;
+  // Existing direct receipts preserve their terms. A legacy remix may instead
+  // have inherited these terms, so retain its recorded credit as a fallback.
+  const known = (game.uses ?? []).filter(u => !!game.remixOf || !got[u.pack]);
+  if (!game.remixOf || !seed || seen.has(game.id) || seen.size >= 64) return compactHistory(known);
+  seen.add(game.id);
+  if (seen.has(game.remixOf)) return compactHistory(known);
+  const ancestor = await packAncestor(game.remixOf);
+  if (ancestor && ancestor.game.createdAt <= game.createdAt) {
+    // A receipt acquired after the copy might belong to later unrelated items.
+    const acquired = Object.values(await readGot(ancestor.game.ownerId)).filter(u => u.at <= game.createdAt);
+    const inherited = await recoverLegacy(ancestor.game, ancestor.history, ancestor.seed, seen);
+    // Newer release terms cannot establish the terms on the old copied release.
+    const releaseAt = ancestor.game.releaseHistory?.find(r => r.version === ancestor.game.live)?.at;
+    const credits = releaseAt !== undefined && releaseAt > game.createdAt ? [] : (ancestor.game.uses ?? []);
+    known.push(...referencedUses([...inherited, ...credits, ...acquired], seed));
+  }
+  return compactHistory(known);
+}
+async function inheritedHistory(game: Game, persist = false): Promise<Use[]> {
+  const existing = await readPackHistory(game.id);
+  if (existing !== null) return existing;
+  const seed = game.remixOf ? await packAncestor(game.id) : null;
+  const history = await recoverLegacy(game, null, seed?.seed ?? null);
+  if (persist) await writePackHistory(game.id, history);
+  return history;
+}
+/** Freeze only the terms on items present in the exact copied code. A public
+ * copy keeps the release's recorded credits, not a later acquisition. */
+export async function remixPackHistory(source: Game, code: string, ownDraft: boolean): Promise<Use[]> {
+  if (!ownDraft) {
+    const release = await readPackRelease(source.id);
+    // Also check aggregate equality: an interrupted publication must not
+    // attach private terms from a different release to the live code.
+    if (release?.version === source.live && JSON.stringify(release.uses) === JSON.stringify(source.uses ?? []))
+      return compactHistory(referencedUses(release.terms, code));
+    const inherited = referencedUses(await inheritedHistory(source), code);
+    const used = referencedUses(source.uses ?? [], code);
+    // Legacy data may lack a published credit for a known receipt.
+    const covered = new Set([...used, ...inherited].flatMap(u => u.items.map(i => `${u.pack}:${i}`)));
+    const acquired = referencedUses(Object.values(await readGot(source.ownerId)), code).map(u => ({
+      ...u, items: u.items.filter(i => !covered.has(`${u.pack}:${i}`)),
+    })).filter(u => u.items.length);
+    return compactHistory([...inherited, ...used, ...acquired]);
+  }
+  const inherited = referencedUses(await inheritedHistory(source), code);
+  return compactHistory([...inherited, ...referencedUses(Object.values(await readGot(source.ownerId)), code)]);
+}
+/** Called inside the publication lock with the exact version being made live.
+ * Migrate private history once and derive only current-release active uses. */
+export async function releasePackUses(game: Game, code: string): Promise<{ uses: Use[]; terms: Use[] }> {
+  const inherited = await inheritedHistory(game, true);
+  const got = await readGot(game.ownerId);
+  const terms = compactHistory(referencedUses([...inherited, ...Object.values(got)], code));
+  return { uses: releaseCredits(terms), terms };
 }
 
 export type Part = { userId: string; name: string; why: string; percent: number };

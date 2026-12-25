@@ -27,7 +27,7 @@ const card=(g:Game):Omit<DiscoveryCard,'publicPlayers'|'publicRooms'|'recentAcco
   const h=hostingOf(g),d=readDiscovery(g.discovery);
   return {id:g.id,title:g.title,slug:g.slug,blurb:g.blurb,live:g.live!,
     // Existing cover is only useful if the public release still owns it.
-    cover:g.cover===g.live?g.cover:undefined,createdAt:g.createdAt,
+    cover:g.cover===g.live?g.cover:undefined,picture:g.picture,createdAt:g.createdAt,
     genre:d.genre,style:d.style,
     modes:d.modes??[],likes:count(g.likes),maxPlayers:h.maxPlayers,access:h.access};
 };

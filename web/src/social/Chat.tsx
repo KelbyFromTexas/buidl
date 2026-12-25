@@ -181,7 +181,7 @@ function ChatPanel({kind,id,account,session,onChanged}:{kind:'game'|'private';id
       <button type="submit" disabled={sending||!draft.trim()} className="primary">{sending?'Sending…':'Send'}</button>
     </form>:data&&<p className="social-chat-muted">This conversation is read-only. The other player must opt into contact to receive new messages.</p>}
     {kind==='game'&&data?.canModerate&&<Moderation gameId={id} session={session} onHidden={()=>void load()}/>}
-    <p className="social-chat-foot">Recent messages are retained for up to 30 days, with history and storage limits. Reports are retained for up to 90 days. Links and markup are displayed as plain text. Chat refreshes periodically while this panel is open.</p>
+    <p className="social-chat-foot">Messages are available for up to 30 days, with history and storage limits. Reports may retain a copy of the message for up to 90 days from reporting. Expired rows are removed on server startup and periodic cleanup. Backup copies are handled separately by the server operator. Links and markup are displayed as plain text. Chat refreshes periodically while this panel is open.</p>
   </section>;
 }
 

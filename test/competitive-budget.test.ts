@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {WebSocket} from 'ws';
+import * as THREE from 'three';
+import {createGame,publish} from '../server/store.ts';
+import {closeGameData} from '../server/game-data.ts';
+import {createRooms} from '../server/rooms.ts';
+import {createCompetitive,createReceiptSigner,configuredCompetitiveGames} from '../server/competitive.ts';
+import {createRoomBudget,ROOM_WINDOW_MS} from '../server/room-budget.ts';
+import {createWorld} from '../engine/runtime.js';
+import {parseCompetitiveStatus} from '../engine/competitive.js';
+const wait=(ms=150)=>new Promise(r=>setTimeout(r,ms));
+const scope='0123456789:1', secret='a-test-only-long-server-key-not-for-real-deployment';
+const A='111111111111',B='222222222222',C='333333333333';
+const packet=(action:string,extra:object={})=>({t:'competitive',action,...extra});
+
+test('server-only rule rejects fake score, replay, outsider and duplicate choices; timeout is void',()=>{
+  let now=0;
+  const players=new Set([A,B,C]),wire:{id:string;msg:any}[]=[];
+  const signer=createReceiptSigner(secret);
+  const controller=createCompetitive({scope,signer,now:()=>now,present:id=>players.has(id),send:(id,msg)=>wire.push({id,msg})});
+  try {
+    assert.equal(controller.handle(A,packet('join',{score:99})),false);
+    assert.equal(controller.handle(A,packet('join')),true);
+    assert.equal(controller.handle(B,packet('join')),true);
+    const id=wire.find(x=>x.msg.status==='round')!.msg.match;
+    assert.equal(controller.handle(C,packet('join')),true);
+    assert.equal(wire.at(-1)?.msg.status,'busy');
+    assert.equal(controller.handle(C,packet('choose',{match:id,round:1,choice:'wave'})),false);
+    assert.equal(controller.handle(A,packet('choose',{match:id,round:2,choice:'wave'})),false);
+    assert.equal(controller.handle(A,packet('choose',{match:id,round:1,choice:'wave',winner:A})),false);
+    assert.equal(controller.handle(A,packet('choose',{match:id,round:1,choice:'wave'})),true);
+    assert.equal(wire.at(-1)?.msg.status,'locked');assert.ok(!('choices' in wire.at(-1)?.msg));
+    assert.equal(controller.handle(A,packet('choose',{match:id,round:1,choice:'stone'})),false);
+    assert.equal(controller.handle(B,packet('choose',{match:id,round:1,choice:'spark'})),true);
+    assert.equal(controller.handle(A,packet('choose',{match:id,round:1,choice:'wave'})),false);
+    assert.deepEqual(wire.at(-1)?.msg.scores,[1,0]);
+    now=16_000;
+    controller.handle(A,packet('choose',{match:id,round:2,choice:'wave'}));
+    assert.equal(wire.at(-1)?.msg.reason,'round-timeout');
+    assert.equal(wire.some(x=>x.msg.receipt),false);
+  } finally {controller.close();}
+});
+test('signed canonical server receipts are scoped and tamper-evident; duplicate verification is read-only',()=>{
+  const signer=createReceiptSigner(secret);
+  const receipt=signer.sign(scope,'0'.repeat(32),{players:[A,B],scores:[2,1],winner:A,rounds:3});
+  assert.deepEqual(signer.verify(receipt,scope),receipt);
+  assert.deepEqual(createReceiptSigner(secret).verify(receipt,scope),receipt);
+  assert.deepEqual(signer.verify(receipt),receipt); // verification is not a redemption or side effect
+  assert.equal(signer.verify(receipt,'0123456789:2'),null);
+  assert.equal(signer.verify({...receipt,scores:[1,2],winner:B}),null);
+  assert.equal(signer.verify({...receipt,extra:1}),null);
+  assert.equal(createReceiptSigner().verify(receipt),null);
+  assert.throws(()=>createReceiptSigner('short'));
+  assert.deepEqual([...configuredCompetitiveGames(scope)], [scope]);
+  assert.throws(()=>configuredCompetitiveGames('0123456789:draft'));
+});
+test('rolling room budgets only suggest capacity after sustained resource pressure, never client drops alone',()=>{
+  const meter=createRoomBudget(0,{handlerFraction:.1,egressBytesPerSec:1000,dropsPerSec:1});
+  meter.record({received:100,dropped:130,sentBytes:20_000,handlerMs:2000},100);
+  const first=meter.snapshot(3,ROOM_WINDOW_MS);
+  assert.equal(first.status,'watch');assert.ok(first.reasons.includes('rate-limit-drops'));assert.equal(first.scaleRecommended,false);
+  meter.record({sentBytes:50_000,handlerMs:3000},ROOM_WINDOW_MS+50);
+  assert.equal(meter.snapshot(3,2*ROOM_WINDOW_MS).scaleRecommended,true);
+  assert.equal(meter.snapshot(1,2*ROOM_WINDOW_MS).scaleRecommended,false);
+  assert.equal(meter.snapshot(3,4*ROOM_WINDOW_MS).scaleRecommended,false);
+  meter.record({dropped:1000},4*ROOM_WINDOW_MS+50);
+  assert.equal(meter.snapshot(3,5*ROOM_WINDOW_MS).scaleRecommended,false);
+  assert.equal(meter.snapshot(3,5*ROOM_WINDOW_MS).previous.dropped,1000);
+});
+test('engine net emits only server status, validates scope/identity, and resets on welcome',()=>{
+  const wire:any[]=[], events:any[]=[];let time=0;
+  const world=createWorld({THREE,headless:true,transport:(m:any)=>wire.push(m),now:()=>time});
+  world.receive({t:'welcome',id:A,hostId:A,players:[],shared:{}});
+  world.on('competitive-status',(s:any)=>events.push(s));
+  assert.equal(world.net.competitive.join(),true);
+  assert.deepEqual(wire.at(-1),packet('join'));
+  const round={t:'competitive-status',rule:'circles-v1',status:'round',match:'a'.repeat(32),round:1,players:[A,B],scores:[0,0],timeMs:15000};
+  world.receive({t:'event',from:B,name:'competitive-status',data:round});
+  world.send('competitive-status',round);
+  assert.equal(events.length,0);
+  world.receive(round);assert.equal(events.length,1);
+  time=1;assert.equal(world.net.competitive.choose('invalid'),false);
+  assert.equal(world.net.competitive.choose('wave'),true);
+  assert.deepEqual(wire.at(-1),packet('choose',{match:round.match,round:1,choice:'wave'}));
+  const view=world.net.competitive.status;view.players[0]=C;
+  assert.equal(world.net.competitive.status.players[0],A);
+  assert.equal(parseCompetitiveStatus(round,C),null);
+  world.receive({t:'welcome',id:A,hostId:B,players:[],shared:{}});
+  assert.equal(world.net.competitive.status,null);
+});
+
+test('real room server signs only a completed allowed match, rejects spectators, old rounds and replay; disconnect aborts', {timeout:15000},async t=>{
+  const previous=process.env.DATA_DIR,dir=await mkdtemp(path.join(tmpdir(),'pump-competitive-'));process.env.DATA_DIR=dir;
+  const game=await createGame({ownerId:'owner',title:'Competitive',template:'blank'});await publish(game.id);
+  const exactScope=game.id+':1';
+  const rooms=createRooms({allowedOrigins:new Set(),checkDraftKey:()=>false,mayPlay:async()=>true,competitiveGames:new Set([exactScope]),competitiveReceiptSecret:secret});
+  const server=createServer();server.on('upgrade',(req,socket,head)=>void rooms.upgrade(req,socket,head).catch(()=>socket.destroy()));
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+  const url='ws://127.0.0.1:'+(server.address() as any).port+'/ws?g='+game.id+'&v=live';
+  const sockets:WebSocket[]=[];
+  t.after(async()=>{for(const s of sockets)s.terminate();rooms.close();await new Promise<void>(r=>server.close(()=>r()));closeGameData(dir);if(previous===undefined)delete process.env.DATA_DIR;else process.env.DATA_DIR=previous;await rm(dir,{recursive:true,force:true});});
+  async function dial(extra='',resume?:string){
+    const ws=new WebSocket(url+extra,resume?['genie.room.v1','genie.resume.'+resume]:['genie.room.v1']);sockets.push(ws);const wire:any[]=[];ws.on('message',d=>wire.push(JSON.parse(String(d))));
+    await once(ws,'open');
+    const send=(m:any)=>ws.send(JSON.stringify(m));send({t:'hello',name:'Player'});
+    const next=async(status:string)=>{for(let i=0;i<300;i++){const j=wire.findIndex(m=>m.status===status||m.t===status);if(j>=0)return wire.splice(j,1)[0];await wait(10);}throw Error('Missing '+status+': '+JSON.stringify(wire));};
+    const welcome=await next('welcome');return {ws,wire,send,next,welcome};
+  }
+  const a=await dial(),b=await dial(),watcher=await dial('&watch=1'),priv=await dial('&room=private99');
+  priv.send(packet('join'));assert.equal((await priv.next('unavailable')).rule,'circles-v1');
+  watcher.send(packet('join'));
+  a.send({t:'event',name:'competitive-status',data:{status:'finished',receipt:{fake:true}}});
+  a.send(packet('join'));await a.next('waiting');
+  b.send(packet('join'));const r=await a.next('round');await b.next('round');await wait();
+  const choose=(p:any,round:number,choice:string,match=r.match)=>p.send(packet('choose',{round,choice,match}));
+  choose(a,1,'wave');await a.next('locked');
+  await wait();choose(a,1,'stone');await wait();choose(b,1,'spark');
+  const first=await a.next('resolved');await b.next('resolved');assert.deepEqual(first.scores,[1,0]);assert.deepEqual(first.choices,['wave','spark']);
+  const r2=await a.next('round');await b.next('round');assert.equal(r2.round,2);
+  await wait();choose(a,1,'stone');await wait();choose(a,2,'wave');await a.next('locked');
+  choose(b,2,'spark');await a.next('resolved');await b.next('resolved');await a.next('round');await b.next('round');
+  await wait();choose(a,3,'wave');await a.next('locked');choose(b,3,'spark');
+  await a.next('resolved');await b.next('resolved');
+  const done=await a.next('finished'),other=await b.next('finished');
+  assert.deepEqual(done.receipt,other.receipt);assert.deepEqual(done.receipt.scores,[3,0]);assert.equal(done.receipt.winner,a.welcome.id);
+  assert.deepEqual(rooms.verifyCompetitiveReceipt(done.receipt,exactScope),done.receipt);
+  assert.equal(rooms.verifyCompetitiveReceipt({...done.receipt,winner:b.welcome.id}),null);
+  assert.ok(!watcher.wire.some(m=>m.t==='competitive-status'));
+  await wait();choose(a,3,'wave');await wait();
+  a.send(packet('join'));await a.next('waiting');b.send(packet('join'));const second=await a.next('round');await b.next('round');assert.notEqual(second.match,r.match);
+  await wait();choose(a,1,'wave',r.match);await wait();assert.equal(a.wire.filter(m=>m.status==='locked').length,0);
+  b.ws.terminate();assert.equal((await a.next('aborted')).reason,'left');
+  const back=await dial('',b.welcome.resume);assert.equal(back.welcome.resumed,true);assert.equal(back.welcome.id,b.welcome.id);
+  // Reconnect retains the seat, never the aborted match or a reusable outcome.
+  choose(back,1,'spark',second.match);await wait();assert.ok(!back.wire.some(m=>m.status==='locked'||m.status==='finished'));
+  a.send(packet('join'));await a.next('waiting');back.send(packet('join'));
+  const third=await a.next('round');await back.next('round');assert.notEqual(third.match,second.match);
+  // Live refresh replaces the admitted socket before closing the old one, preserving this match.
+  const refresh=await dial('',back.welcome.resume);assert.equal(refresh.welcome.id,back.welcome.id);assert.equal(refresh.welcome.resumed,true);
+  refresh.send(packet('join'));const restored=await refresh.next('round');assert.equal(restored.match,third.match);
+  await wait();choose(a,1,'wave',third.match);await a.next('locked');choose(refresh,1,'spark',third.match);
+  assert.deepEqual((await a.next('resolved')).scores,[1,0]);
+  const budget=rooms.performanceBudget();const publicRoom=budget.windows.find(x=>!x.private)!;
+  assert.ok(publicRoom.stats.received>0);assert.ok(publicRoom.stats.sentBytes>0);assert.ok(publicRoom.stats.handlerMs>=0);
+  assert.ok(budget.windows.some(x=>x.private&&x.seat===null));assert.ok(!JSON.stringify(budget).includes('private99'));
+});

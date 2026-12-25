@@ -1,12 +1,57 @@
 // Your projects: search, sort, grid or list.
-import { useEffect, useState } from 'react';
-import { api, type Game } from '../api.ts';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, type DeletedGame, type Game } from '../api.ts';
 import { auth, Cancelled, requireUser } from '../auth.ts';
 import { art, coverUrl, GameCards } from '../GameCards.tsx';
 import { Link } from '../router.tsx';
 import { Notice } from '../ui.tsx';
-import { defaultView, filterProjects, projectStatus, projectStatusLabel, readRecent, readView, uniqueProjects, writeView, type ViewPreferences } from '../creator-state.ts';
+import { defaultView, filterProjects, justDeleted, projectStatus, projectStatusLabel, readRecent, readView, uniqueProjects, writeView, type ViewPreferences } from '../creator-state.ts';
 import '../sitewide-create-games.css';
+
+type Binned = DeletedGame & { busy?: boolean; why?: string };
+/** The deleted games of one account, and what came of the last attempt to bring one back. */
+type Trash = { user: string; rows: Binned[]; all?: boolean; note?: { text: string; open?: string } };
+
+function deletedWhen(at: number, now = new Date()) {
+  const then = new Date(at), day = then.toDateString();
+  if (day === now.toDateString()) return 'today';
+  if (day === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return 'yesterday';
+  return `on ${then.toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+}
+
+function RecentlyDeleted({ rows, all, onAll, onRestore }: { rows: Binned[]; all?: boolean; onAll: () => void; onRestore: (row: Binned) => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  // the pressed button goes away: carry on at the first row it brought out
+  const opened = useRef(false);
+  useEffect(() => { if (all && opened.current) list.current?.querySelectorAll('button')[3]?.focus(); }, [all]);
+  // a disabled button lets go of the keyboard: hand it back with the reason
+  const busy = useRef('');
+  useEffect(() => {
+    const row = rows.find((r) => r.id === busy.current);
+    if (!row?.why || row.busy) return;
+    busy.current = '';
+    if (document.activeElement === document.body) list.current?.querySelector<HTMLButtonElement>(`[data-id="${row.id}"]`)?.focus();
+  }, [rows]);
+  if (!rows.length) return null;
+  return (
+    <section className="sitewide-deleted" aria-labelledby="sitewide-deleted-heading">
+      <h2 id="sitewide-deleted-heading">Recently deleted</h2>
+      <ul ref={list}>
+        {(all ? rows : rows.slice(0, 3)).map((row) => (
+          <li key={row.id}>
+            <div>
+              <strong id={`deleted-${row.id}`}>{row.title}</strong>
+              <small>Deleted {deletedWhen(row.deletedAt)}{row.published && ' · It was published'}</small>
+            </div>
+            <button data-id={row.id} disabled={row.busy} aria-describedby={`deleted-${row.id}`} onClick={() => { busy.current = row.id; onRestore(row); }}>{row.busy ? 'Bringing it back…' : 'Bring it back'}</button>
+            {row.why && <p role="alert">{row.why}</p>}
+          </li>
+        ))}
+      </ul>
+      {!all && rows.length > 3 && <button className="quiet" onClick={() => { opened.current = true; onAll(); }}>Show all</button>}
+    </section>
+  );
+}
 
 export function Games() {
   const { user, restoring } = auth.use();
@@ -18,6 +63,29 @@ export function Games() {
   const view = preferred.user === owner ? preferred.view : owner ? readView(owner) : defaultView;
   const games = result?.user === owner ? result?.games ?? null : null;
   const recent = owner ? readRecent(owner) : {};
+  const [trash, setTrash] = useState<Trash | null>(null);
+  const bin = trash && trash.user === owner ? trash : null;
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (bin?.note) (said.current?.querySelector('a') ?? said.current)?.focus(); }, [bin?.note]);
+  const restore = (row: Binned) => {
+    const asked = owner!;
+    // a reply for an account that has since been left changes nothing
+    const change = (next: (t: Trash) => Trash) => setTrash((t) => t?.user === asked ? next(t) : t);
+    const patch = (p: Partial<Binned>) => change((t) => ({ ...t, rows: t.rows.map((r) => r.id === row.id ? { ...r, ...p } : r) }));
+    const leave = (note: Trash['note']) => {
+      if (justDeleted.current?.id === row.id) justDeleted.current = null; // the front page must not offer it again
+      change((t) => ({ ...t, rows: t.rows.filter((r) => r.id !== row.id), note }));
+    };
+    patch({ busy: true, why: undefined });
+    api.restore(row.id).then((g) => {
+      setResult((r) => r?.user === asked ? { ...r, games: [g, ...r.games.filter((x) => x.id !== g.id)] } : r);
+      leave({ text: `${g.title} is back.${g.live !== null ? ' Players can open it again.' : ''}`, open: g.id });
+    }, (e) => {
+      if (e instanceof ApiError && e.status === 404) leave({ text: `${row.title} can no longer be brought back.` });
+      else patch({ busy: false, why: e instanceof Error ? e.message : String(e) });
+    });
+  };
+  const showAll = () => setTrash((t) => t && { ...t, all: true });
   const update = (next: Partial<ViewPreferences>) => {
     const value = { ...view, ...next };
     setPreferred({user:owner,view:value});
@@ -27,10 +95,12 @@ export function Games() {
   useEffect(() => { document.title = 'Projects · BUIDL'; }, []);
   useEffect(() => {
     if (restoring) return;
-    setResult(null); setError('');
+    setResult(null); setTrash(null); setError('');
     let stale = false;
-    if (owner) Promise.allSettled([api.games(true),api.building()]).then(([owned,shared]) => {
+    if (owner) Promise.allSettled([api.games(true),api.building(),api.deleted()]).then(([owned,shared,deleted]) => {
       if (stale) return;
+      // only an extra: without it the page is as it always was
+      setTrash({user:owner,rows:deleted.status === 'fulfilled' ? deleted.value : []});
       if (owned.status === 'rejected' && shared.status === 'rejected') { setError('Projects could not be loaded.'); return; }
       setResult({user:owner,games:uniqueProjects(owned.status === 'fulfilled' ? owned.value : [],shared.status==='fulfilled' ? shared.value : [])});
       if (owned.status === 'rejected' || shared.status === 'rejected') setError('Some projects could not be loaded.');
@@ -48,6 +118,7 @@ export function Games() {
         <Link className="button primary large sitewide-new-game" href="/create">+ New game <span aria-hidden="true">↗</span></Link>
       </div>
       {error && <Notice bad>{error} <button onClick={() => setRetry(n=>n+1)}>Retry</button></Notice>}
+      <p className="sitewide-deleted-said" role="status" tabIndex={-1} ref={said}>{bin?.note && <>{bin.note.text}{bin.note.open && <> <Link href={`/g/${bin.note.open}`}>Open it</Link></>}</>}</p>
       {!restoring && !user ? (
         <div className="empty sitewide-project-empty">
           <span className="sitewide-empty-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="8" y="7" width="24" height="26" rx="3"/><path d="M14 15h12M14 21h12M14 27h7"/></svg></span>
@@ -59,8 +130,9 @@ export function Games() {
       ) : !games.length ? (
         <div className="empty sitewide-project-empty">
           <span className="sitewide-empty-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m20 5 14 8v14l-14 8L6 27V13Z"/><path d="m6 13 14 8 14-8M20 21v14M20 11v6M17 14h6"/></svg></span>
-          <h2>Start your first project</h2><p>No games yet. Start from a playable world, build manually, or use Genie when available.</p>
-          <div className="sitewide-first-project-actions"><Link className="button primary" href="/create?mode=template">Start from a playable world</Link><Link className="button" href="/create?mode=prompt">Describe your own game</Link></div><p className="muted">Starting from an existing world does not make an AI request.</p>
+          <h2>Start your first project</h2><p>{bin?.rows.length || bin?.note ? 'You have no games right now.' : 'No games yet.'} Start in the open field, build manually, or use Genie when available.</p>
+          {bin && <RecentlyDeleted key={bin.user} rows={bin.rows} all={bin.all} onAll={showAll} onRestore={restore} />}
+          <div className="sitewide-first-project-actions"><Link className="button primary" href="/create?mode=manual">Start in the open field</Link><Link className="button" href="/create?mode=prompt">Describe your own game</Link></div><p className="muted">Starting from an existing world does not make an AI request.</p>
         </div>
       ) : (
         <>
@@ -97,6 +169,7 @@ export function Games() {
           </div>
           {shown.length ? <GameCards games={shown} mine list={view.list} projectOwner={owner} actions /> : <p className="empty">No projects match these filters.</p>}
           </section>
+          {bin && <RecentlyDeleted key={bin.user} rows={bin.rows} all={bin.all} onAll={showAll} onRestore={restore} />}
         </>
       )}
     </main>

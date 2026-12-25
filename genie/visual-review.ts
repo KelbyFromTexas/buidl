@@ -1,19 +1,36 @@
 /** Bounded pixel evidence from trusted browser screenshots, never an aesthetic quality score. */
 import { inflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { CRAFT_KEYS } from '../engine/visual-scene-review.js';
 
 export type VisualFrame = {
   phase: 'opening' | 'progress'; sha256: string; width: number; height: number;
   luminanceRange: number; contrast: number; occupiedTiles: number; totalTiles: number; centerContrast: number; centerOccupiedTiles: number;
   status: 'observed' | 'blank';
 };
+export type SceneCraft = {phase:VisualFrame['phase']; counts:Record<string,number>};
+export function parseSceneCraft(raw:unknown,phase:VisualFrame['phase']):SceneCraft|undefined {
+  if(typeof raw!=='string'||raw.length>2048)return;
+  try{
+    const value=JSON.parse(raw);
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==CRAFT_KEYS.length)return;
+    const counts:Record<string,number>={};
+    for(const key of CRAFT_KEYS){
+      if(!Object.hasOwn(value,key)||!Number.isSafeInteger(value[key])||value[key]<0||value[key]>(key==='instances'?1_000_000:2500))return;
+      if(['environment','fog','truncated'].includes(key)&&value[key]>1)return;
+      counts[key]=value[key];
+    }
+    if(counts.pbr>counts.materials||counts.mapped>counts.materials||counts.normalMapped>counts.materials||counts.roughnessMapped>counts.materials||counts.lightmapped>counts.materials||counts.scanned>counts.materials||counts.blended>counts.materials||counts.shader>counts.materials||counts.meshes>counts.visited||counts.shadowLights>counts.lights||counts.skinned>counts.meshes||counts.instanced>counts.meshes)return;
+    return {phase,counts};
+  }catch{return;}
+}
 export type VisualReport = {
   version: 1; method: 'screenshot-pixels'; frames: VisualFrame[];
-  status: 'observed' | 'blank' | 'unverified'; notes: string[];
+  status: 'observed' | 'blank' | 'unverified'; notes: string[]; sceneCraft?: SceneCraft[];
 };
 const MAX_PIXELS = 4096 * 4096;
 const signature = Buffer.from([137,80,78,71,13,10,26,10]);
-function pixels(png: Buffer): {width:number;height:number;data:Uint8Array;channels:number} {
+export function pngPixels(png: Buffer): {width:number;height:number;data:Uint8Array;channels:number} {
   if (png.length > 16_000_000 || !png.subarray(0,8).equals(signature)) throw Error('Invalid screenshot PNG');
   let width=0,height=0,channels=0,offset=8,ended=false;
   const chunks:Buffer[]=[];
@@ -44,7 +61,7 @@ function pixels(png: Buffer): {width:number;height:number;data:Uint8Array;channe
   return {width,height,data,channels};
 }
 export function inspectScreenshot(png: Buffer,phase:VisualFrame['phase']):VisualFrame {
-  const {width,height,data,channels}=pixels(png);
+  const {width,height,data,channels}=pngPixels(png);
   // Uniform 96x54 sample grid, independent of image resolution. 8x6 spatial tiles.
   let sum=0,sum2=0,min=255,max=0,n=0,centerSum=0,centerSum2=0,centerN=0;
   const low=new Float64Array(48).fill(255),high=new Float64Array(48);
@@ -67,7 +84,7 @@ export function inspectScreenshot(png: Buffer,phase:VisualFrame['phase']):Visual
     centerContrast:Math.round(centerContrast*100)/100,centerOccupiedTiles,
     status:range<4&&contrast<1.5 || centerContrast<1.2&&centerOccupiedTiles===0?'blank':'observed'};
 }
-export function reviewScreenshots(shots:{phase:VisualFrame['phase'];image?:Buffer}[]):VisualReport {
+export function reviewScreenshots(shots:{phase:VisualFrame['phase'];image?:Buffer}[],sceneCraft:SceneCraft[]=[]):VisualReport {
   const frames:VisualFrame[]=[],notes:string[]=[];
   for(const phase of ['opening','progress'] as const){
     const image=shots.find(s=>s.phase===phase)?.image;
@@ -78,9 +95,15 @@ export function reviewScreenshots(shots:{phase:VisualFrame['phase'];image?:Buffe
   if(status==='blank')notes.push('At least one observed frame has a nearly uniform playable area. Show a readable playable scene or intentional interface, then retest.');
   if(frames.some(f=>f.status==='observed'&&f.occupiedTiles<4))notes.push('Visible contrast occupies few tiles; inspect framing and focal readability. This is advisory, not an aesthetic verdict.');
   notes.push('Pixel evidence cannot certify beauty, originality, UI usability, requested content, gameplay completeness or physical-device performance.');
-  return {version:1,method:'screenshot-pixels',frames,status,notes};
+  if(sceneCraft.length){
+    notes.push('Scene craft is bounded advisory graph evidence, not a camera visibility or art quality score.');
+    const c=sceneCraft.at(-1)!.counts;
+    if(c.meshes>=10&&c.mapped===0&&c.blended===0&&c.scanned===0&&c.shader===0)notes.push('No ready base-color texture was observed in the sampled scene. For grounded 3D only, assess whether authored props and coherent scan materials would improve the look.');
+    if(c.meshes>=10&&c.shadowLights===0&&!c.environment&&!c.probes)notes.push('No shadow-casting light or environment/probe was observed; if this is meant to be realistic, evaluate grounding and indirect lighting. Intentional unlit styles may be correct.');
+  }
+  return {version:1,method:'screenshot-pixels',frames,status,notes,...(sceneCraft.length?{sceneCraft:sceneCraft.slice(0,2)}:{})};
 }
 export function describeVisualReview(report?:VisualReport):string {
   if(!report)return 'Visual review: unverified; no screenshot pixel evidence.';
-  return `Visual review (${report.method}): ${report.status}. `+report.frames.map(f=>`${f.phase}: ${f.width}x${f.height}, luminance range ${f.luminanceRange}, contrast ${f.contrast}, ${f.occupiedTiles}/${f.totalTiles} tiles with contrast; central contrast ${f.centerContrast}.`).join(' ')+` ${report.notes.join(' ')}`;
+  return `Visual review (${report.method}): ${report.status}. `+report.frames.map(f=>`${f.phase}: ${f.width}x${f.height}, luminance range ${f.luminanceRange}, contrast ${f.contrast}, ${f.occupiedTiles}/${f.totalTiles} tiles with contrast; central contrast ${f.centerContrast}.`).join(' ')+ (report.sceneCraft?.map(s=>{const c=s.counts;return ` ${s.phase} scene graph: ${c.meshes} visible-flagged meshes, ${c.skinned} skinned, ${c.instanced} instanced (${c.instances} instances), ${c.materials} material families, ${c.pbr} PBR, ${c.mapped} mapped, ${c.normalMapped} normal/bump mapped, ${c.roughnessMapped} roughness mapped, ${c.lightmapped} lightmapped, ${c.scanned} scanned, ${c.blended} terrain blends, ${c.shader} shader materials, ${c.shadowLights} shadow-casting lights, ${c.probes} probes, environment ${c.environment?'yes':'no'}, fog ${c.fog?'yes':'no'}${c.truncated?' (bounded partial sample)':''}.`;}).join('')??'')+` ${report.notes.join(' ')}`;
 }

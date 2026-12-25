@@ -95,6 +95,7 @@ test('real web entry ignores stale marketplace queries and removes an old accoun
     const u = new URL(r.request().url());
     if (u.origin !== origin) return r.abort();
     if (u.pathname === '/api/config') return json(r, { gameOrigin: origin, privyAppId: null, genie: 'off', networks: [] });
+    if (u.pathname === '/api/genre-mods') return json(r, { genres: {}, mods: [], recipes: {} });
     if (u.pathname === '/api/packs') {
       const query = u.searchParams.get('q');
       if (query === 'old') {

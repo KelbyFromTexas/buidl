@@ -1,0 +1,118 @@
+/* The studio is the game. It fills the window; the only thing over it is a line to type on. The genie answers
+   in the bubble over her head, which the game draws. Panels take their space from the game, never cover it. */
+#root:has(> main.studio) > header.shell.landing-shell { display: none; }
+main.studio.creator-workspace { position: fixed; inset: 0; min-height: 0; overflow: hidden; }
+main.studio { --side: 0px; --tray: 0px; }
+main.studio.creator-has-inspector { --side: clamp(300px, 30vw, 440px); }
+main.studio.creator-has-tray { --tray: 48dvh; }
+.creator-grid { position: absolute; inset: 0; }
+.creator-grid .creator-viewport { position: absolute; inset: 0 var(--side) var(--tray) 0; isolation: isolate; overflow: hidden; }
+.creator-grid .creator-inspector { position: absolute; inset: 0 0 0 auto; width: var(--side); }
+.creator-grid .creator-tray { position: absolute; inset: auto var(--side) 0 0; height: var(--tray); }
+
+.studio-quiet { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* An update on its way needs no badge here: she is dancing. One that fails gets a notice. */
+main.studio .frame-badge.handoff { display: none; }
+.studio-toasts { position: absolute; z-index: 6; top: max(10px, env(safe-area-inset-top)); left: 0; right: var(--side); display: grid; justify-items: center; gap: 6px; padding-inline: 10px; pointer-events: none; }
+.studio-toasts > .notice { pointer-events: auto; margin: 0; max-width: min(560px, 100%); padding: 6px 12px; font-size: .86rem; }
+/* Above the world editor (4) and its note (5), so its offer to fix can be pressed. A note's words and
+   button move up out of its way. */
+main.studio .creator-viewport .errors { z-index: 6; bottom: calc(96px + env(safe-area-inset-bottom)); }
+main.studio .creator-viewport:has(> .errors) .frame-note.solid { box-sizing: border-box; justify-content: safe center; padding: 8px 12px calc(168px + env(safe-area-inset-bottom)); overflow: auto; text-align: center; }
+.editor-failed { gap: 8px; text-align: center; }
+.editor-failed p { margin: 0; max-width: 46ch; }
+.editor-failed small { max-width: 100%; max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+
+.wish-line { position: absolute; z-index: 5; bottom: calc(var(--tray) + max(10px, env(safe-area-inset-bottom))); left: calc((100% - var(--side)) / 2); width: min(620px, calc(100% - var(--side) - 24px)); transform: translateX(-50%); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; pointer-events: none; }
+.wish-line > *, .wish-row > * { pointer-events: auto; }
+/* A chat box: it has to look like a place to type over any game. */
+.wish-row { display: flex; align-items: flex-end; gap: 2px; padding: 4px 4px 4px 16px; background: #0c131ceb; border: 1px solid #ffffff59; border-radius: 26px; box-shadow: 0 6px 24px #0007; }
+.wish-row:hover { border-color: #ffffff8c; }
+.wish-row:focus-within { border-color: var(--brand-primary); box-shadow: 0 6px 24px #0007, 0 0 0 3px #35f3da40; }
+.wish-row textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 7.5em; padding: 10px 6px 8px 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; resize: none; field-sizing: content; scrollbar-width: none; font-size: 1rem; font-weight: 500; line-height: 1.5; }
+.wish-row textarea::placeholder { color: #c3cedb; opacity: 1; }
+.wish-row textarea:focus, .wish-row textarea:focus-visible { outline: none; }
+.wish-row button { flex: none; width: 42px; min-width: 42px; height: 42px; min-height: 42px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; box-shadow: none; color: #fff; }
+.wish-row button:hover:not(:disabled) { background: #ffffff1f; }
+.wish-row .wish-send { background: var(--brand-primary); color: #05080c; }
+.wish-row .wish-send:hover:not(:disabled) { background: var(--brand-highlight); }
+.wish-row .wish-send:disabled { background: #ffffff24; color: #ffffff8c; opacity: 1; }
+.wish-help { margin: 0; min-height: 1.5em; color: #fff; font-size: .82rem; font-weight: 600; line-height: 1.5; text-align: center; text-shadow: 0 1px 2px #000, 0 0 8px #000b; }
+.wish-help kbd { padding: 0 5px; color: #fff; border-color: #fff8; background: #0009; text-shadow: none; }
+.wish-help-typing, .wish-touch, .wish-line:has(textarea:focus) .wish-help-idle { display: none; }
+.wish-line:has(textarea:focus) .wish-help-typing { display: inline; }
+/* No keyboard, no keys to press. */
+@media (hover: none), (max-width: 700px) { .wish-keys { display: none; } .wish-touch { display: inline; } }
+.studio-more { font-size: 1.6rem; line-height: 1; }
+.wish-line .said { margin: 0; color: #fff; text-align: center; text-shadow: 0 1px 2px #000, 0 0 8px #000b; }
+/* The stage of a wish with Stop, or what can be done about the last one. Two rows at most. */
+.wish-state { justify-self: stretch; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; min-width: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 2px #000, 0 0 8px #000b; font-weight: 600; }
+.wish-state p { margin: 0; min-width: 0; font-size: .9rem; }
+.wish-state button { flex: none; pointer-events: auto; min-height: 40px; min-width: 44px; padding: 4px 12px; border-radius: 99px; background: #1c1433e6; color: #fff; font-size: .9rem; }
+.wish-state small { flex-basis: 100%; text-align: center; font-size: .72rem; }
+/* One row with Stop: the stage gives way, on two lines if it must. The time and Stop stay whole. */
+.wish-state:has(> .wish-progress) { flex-wrap: nowrap; }
+.wish-progress { display: flex; flex: 0 1 auto; align-items: center; gap: .35em; }
+.wish-stage { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
+.wish-time { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Her answer to the last wish. Closed, it lets clicks through to the game. */
+.wish-answer { flex-basis: 100%; box-sizing: border-box; min-width: 0; padding: 6px 12px; border-radius: 12px; background: #1c1433e6; text-align: center; font-weight: 500; }
+.wish-state .wish-answer p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.4; }
+.wish-answer.open { max-height: 33dvh; overflow: auto; pointer-events: auto; text-align: left; }
+.wish-state .wish-answer.open p { display: block; }
+.delete-ask { display: flex; flex-wrap: wrap; gap: 8px; }
+.delete-ask p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.delete-ask button { min-height: 40px; }
+/* Pause leaves a picture that ignores every key: this says why, and is the way back. It gives way to a frame's
+   own "Try again" note, and stays above the box about an error so as not to cover its buttons. */
+.studio-paused { position: absolute; z-index: 2; inset: 0; display: grid; place-content: center; justify-items: center; padding: 12px; pointer-events: none; }
+.creator-viewport:has(> .errors) > .studio-paused { bottom: 212px; }
+.creator-viewport:has(.frame-note.solid) > .studio-paused { display: none; }
+.studio-paused > div { display: grid; justify-items: center; gap: 8px; padding: 14px 22px; border-radius: 14px; background: #1c1433e6; color: #fff; text-align: center; pointer-events: auto; }
+.studio-paused p { margin: 0; }
+.studio-paused button { min-width: 120px; min-height: 44px; }
+/* A wish that was not granted: it has to be readable over any game. */
+.wish-trouble { justify-self: center; box-sizing: border-box; width: 100%; max-width: 560px; margin: 0 auto 8px; padding: 12px 16px; border-radius: 14px; background: #1c1433f2; color: #fff; pointer-events: auto; text-align: left; }
+.wish-trouble p { margin: 4px 0 10px; max-height: 34dvh; overflow: auto; overflow-wrap: anywhere; line-height: 1.45; }
+.wish-trouble .row { display: flex; gap: 8px; justify-content: flex-end; }
+.wish-line .bad[role=alert] { margin: 0; padding: 4px 10px; background: var(--surface-error); border-radius: 8px; }
+/* What is attached and what is left to press, readable over any game. Nothing attached, nothing drawn. */
+.wish-attached { justify-self: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; max-width: 100%; box-sizing: border-box; }
+.wish-attached:has(.creator-chips) { padding: 6px 12px; border-radius: 12px; background: #1c1433e6; }
+.wish-attached:not(:has(.creator-chips)) { position: absolute; }
+.wish-line .creator-chips { justify-content: center; }
+.wish-line :is(.wish-fix, .wish-unsaved):empty { position: absolute; } /* no gap while there is nothing to say */
+.wish-line :is(.wish-fix, .wish-unsaved) { justify-self: center; margin: 0; color: #fff; font-size: .9rem; font-weight: 600; text-shadow: 0 1px 2px #000, 0 0 8px #000b; }
+.wish-chip { justify-self: center; border-radius: 99px; }
+
+.studio-menu { position: absolute; z-index: 7; right: calc(var(--side) + max(12px, (100% - var(--side) - 620px) / 2)); bottom: calc(var(--tray) + 98px + env(safe-area-inset-bottom)); width: min(380px, calc(100% - 24px)); max-height: calc(100% - var(--tray) - 122px); overflow: auto; display: grid; gap: 12px; padding: 14px; background: var(--background-secondary); border: 1px solid var(--border-control); border-radius: 14px; box-shadow: 0 12px 40px #000a; }
+.creator-has-tray .studio-menu { bottom: 98px; max-height: calc(100% - 122px); z-index: 8; }
+/* The same menu from the top right corner, over any game. The game keeps its own top right words below it. */
+.studio-burger { position: absolute; z-index: 7; top: max(10px, env(safe-area-inset-top)); right: calc(var(--side) + max(12px, env(safe-area-inset-right))); width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; color: #fff; background: #1c1433d9; border: 1px solid #fff6; border-radius: 12px; }
+.studio-burger:hover, .studio-burger[aria-expanded=true] { color: var(--brand-highlight); border-color: var(--brand-primary); background: #1c1433; }
+.studio-menu.from-corner { top: calc(max(10px, env(safe-area-inset-top)) + 52px); bottom: auto; right: calc(var(--side) + 12px); max-height: calc(100% - var(--tray) - 76px); }
+.studio-menu:focus { outline: none; }
+.studio-menu > button { min-height: 44px; }
+.studio-menu header { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 0; background: none; border: 0; }
+.studio-menu header strong { overflow-wrap: anywhere; }
+.studio-menu header small { grid-column: 1; color: var(--text-secondary); }
+.studio-menu header .primary { grid-column: 2; grid-row: 1 / span 2; }
+.studio-menu-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.studio-menu-tools button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 4px 6px; font-size: .84rem; }
+.studio-menu-tools button[aria-pressed=true] { color: var(--brand-highlight); border-color: var(--brand-primary); }
+.studio-menu-tools svg { flex: none; }
+.code-unsaved { display: grid; text-align: left; line-height: 1.2; }
+.code-unsaved small { white-space: nowrap; color: var(--brand-highlight); }
+/* Typed in Code and not saved: said where a version is about to be tested or published. */
+.unsaved-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--brand-primary); border-radius: 8px; }
+.unsaved-code p { flex: 1 1 200px; margin: 0; }
+.unsaved-code button { min-height: 40px; }
+.studio-menu nav { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .84rem; }
+.studio-menu nav a { min-height: 32px; display: inline-flex; align-items: center; color: var(--text-secondary); }
+
+/* No room for columns: a panel becomes the lower part of the screen, the game stays above it. */
+@media (max-width: 700px) {
+  main.studio.creator-has-inspector { --side: 0px; --tray: 52dvh; }
+  .creator-grid .creator-inspector { inset: auto 0 0; width: auto; height: var(--tray); z-index: 1; }
+  .wish-row textarea { font-size: 16px; } /* smaller makes phones zoom in */
+}
