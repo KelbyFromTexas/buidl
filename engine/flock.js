@@ -3,7 +3,7 @@
 // Equal means the same geometry and material, or separate ones with exactly the same content.
 const LEAST = 6, ROOMS = [64, 256, 1024]; // things that are worth it; how many the first, second and later stand-ins hold
 const MOST = 400, LARGEST = 20_000, NUMBERS_A_FRAME = 60_000; // stand-ins in all; numbers in a geometry that is compared; and looked at in a frame
-const BOUND = new Set(['water', 'sky', 'halo', 'points', 'sway']); // effects that ask where the object itself stands
+const BOUND = new Set(['water', 'sky', 'halo', 'points', 'sway', 'treeWind']); // effects that ask where the object itself stands
 const NOT_LOOKS = new Set(['uuid', 'name', 'version', 'userData', '_listeners', 'id', '_id']);
 const CELL = 512; // metres
 
